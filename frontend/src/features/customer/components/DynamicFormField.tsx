@@ -1,4 +1,6 @@
 import { DateInput } from "@/components/forms/DateInput";
+import { BirthDateInput } from "@/components/forms/BirthDateInput";
+import { isBirthDate } from "@/shared/birthDate";
 import { useQuery } from "@tanstack/react-query";
 import { normalizeFieldValue } from "@/components/forms/fieldValidation";
 import type { FormField } from "@/features/customer/api";
@@ -48,10 +50,10 @@ export function DynamicFormField({
   return (
     <div className={`mb-4 ${field.field_type === "textarea" ? "md:col-span-2" : ""}`}>
       <label htmlFor={field.key} className="block text-sm font-medium text-text mb-1">
-        {field.label}
+        {isBirthDate(field.key, field.label) ? "Date of Birth" : field.label}
         {field.required && <span className="text-danger"> *</span>}
       </label>
-      {field.field_type === "select" ? (
+      {isBirthDate(field.key, field.label) ? <BirthDateInput {...commonProps} value={String(value ?? "")} onChange={v => onChange(field.key, v)} /> : field.field_type === "select" ? (
         <select
           {...commonProps}
           value={(value as string) ?? ""}

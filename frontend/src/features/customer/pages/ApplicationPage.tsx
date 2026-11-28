@@ -5,6 +5,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useBlocker, useNavigate, useParams } from "react-router-dom";
 import { ErrorBanner } from "@/components/forms/ErrorBanner";
 import { computeProgress, validateFormData } from "@/components/forms/fieldValidation";
+import { isBirthDate, displayBirthDate } from "@/shared/birthDate";
 import { FormField } from "@/components/forms/FormField";
 import { ProductSchemaForm, RepeatableGroupsForm, groupBySection } from "@/components/forms/ProductSchemaForm";
 import { SubmitButton } from "@/components/forms/SubmitButton";
@@ -514,7 +515,7 @@ export function ApplicationPage() {
                       {fields.map((f) => (
                         <div key={f.key}>
                           <dt className="text-xs text-text/50">{f.label}</dt>
-                          <dd className="text-sm text-text">{String(formData[f.key] ?? "—")}</dd>
+                          <dd className="text-sm text-text">{isBirthDate(f.key, f.label) ? displayBirthDate(String(formData[f.key] ?? "—")) : String(formData[f.key] ?? "—")}</dd>
                         </div>
                       ))}
                     </dl>

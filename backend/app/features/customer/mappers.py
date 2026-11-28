@@ -183,7 +183,15 @@ def application_to_detail(
     application: Application, customer_name: str | None, product_name: str, employee_name: str | None, progress_percent: int = 0,
     case: ApplicationWorkflow | None = None, case_status_label: str | None = None,
 ) -> ApplicationDetailResponse:
+    dob = next((value for key, value in application.form_data.items()
+                if key.lower().replace("_", "") in {"dob", "dateofbirth"} and isinstance(value, str)), None)
+    from datetime import date
+    try:
+        dob_display = date.fromisoformat(dob).strftime("%d-%m-%Y") if dob else None
+    except ValueError:
+        dob_display = None
     return ApplicationDetailResponse(
+        date_of_birth_display=dob_display,
         **application_to_list_item(
             application,
             customer_name,

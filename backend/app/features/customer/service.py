@@ -39,6 +39,8 @@ from app.features.customer.constants import (
     SecureLinkStatus,
 )
 from app.features.customer.field_validation import (
+    is_birth_date,
+    validate_field_value,
     is_field_visible,
     normalize_field_value,
     validate_form_data,
@@ -1506,6 +1508,18 @@ class CustomerService:
             form_data = dict(payload.form_data)
             form_def = await self._form_defs.find_by_id(application.form_definition_id)
             if form_def is not None:
+                def check_birth_dates(fields, values):
+                    for field in fields:
+                        if is_birth_date(field) and values.get(field.key) not in (None, ""):
+                            error = validate_field_value(field, values[field.key])
+                            if error:
+                                raise ValidationError(error)
+
+                check_birth_dates(form_def.fields, form_data)
+                for group in form_def.repeatable_groups:
+                    for block in form_data.get(group.key) or []:
+                        if isinstance(block, dict):
+                            check_birth_dates(group.fields, block)
                 for field in form_def.fields:
                     if field.key in form_data:
                         form_data[field.key] = normalize_field_value(field, form_data[field.key])

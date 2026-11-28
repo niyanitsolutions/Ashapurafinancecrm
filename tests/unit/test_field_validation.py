@@ -20,6 +20,14 @@ def test_field_with_no_condition_is_always_visible():
     assert is_field_visible(field, {"anything": "x"}) is True
 
 
+def test_application_birth_date_is_a_real_nonfuture_iso_day():
+    field = _field("date_of_birth", field_type="date", required=False)
+    for valid in ("", "2000-02-29", "2004-05-29"):
+        assert validate_field_value(field, valid) is None
+    for invalid in ("1900-02-29", "2004-04-31", "9999-01-01", "05-06-2004", "20040529"):
+        assert validate_field_value(field, invalid)
+
+
 def test_equals_condition_visibility():
     field = _field("partner_name", visible_when=FieldCondition(field_key="business_type", operator="equals", value="Partnership"))
     assert is_field_visible(field, {"business_type": "Partnership"}) is True

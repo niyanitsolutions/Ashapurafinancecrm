@@ -483,6 +483,7 @@ class ApplicationListItem(BaseModel):
 
 
 class ApplicationDetailResponse(ApplicationListItem):
+    date_of_birth_display: str | None = None
     version: int = 1
     form_definition_id: str
     form_data: dict[str, Any]

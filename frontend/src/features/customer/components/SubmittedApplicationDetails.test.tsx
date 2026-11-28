@@ -16,11 +16,21 @@ beforeEach(()=>{allowed=true;vi.mocked(updateSubmittedApplication).mockReset();v
 function mount(){const saved=vi.fn();render(<QueryClientProvider client={new QueryClient({defaultOptions:{queries:{retry:false}}})}><MemoryRouter><SubmittedApplicationDetails application={application} schema={schema} onSaved={saved}/></MemoryRouter></QueryClientProvider>);return saved;}
 it("edits every saved schema field and sends only changed application answers",async()=>{
  const saved=mount();const user=userEvent.setup();await user.click(screen.getByRole("button",{name:"Edit Details"}));
- for(const field of fields)expect(screen.getByLabelText(new RegExp(field.label))).toBeVisible();
+ for(const field of fields)expect(screen.getByLabelText(new RegExp("^"+field.label,"i"))).toBeVisible();
+ expect(screen.getByPlaceholderText("DD-MM-YYYY")).toHaveValue("26-08-2003");
  expect(screen.getByLabelText(/Full Name/)).toHaveValue("Original Applicant");expect(screen.getByLabelText("Monthly Net Salary")).toHaveValue(30000);
  await user.clear(screen.getByLabelText("Monthly Net Salary"));await user.type(screen.getByLabelText("Monthly Net Salary"),"45000");await user.type(screen.getByLabelText("Reason for correction"),"Correct the submitted salary");await user.click(screen.getByRole("button",{name:"Save Changes"}));
  await waitFor(()=>expect(updateSubmittedApplication).toHaveBeenCalledWith("app-1",{salary:45000},4,"Correct the submitted salary"));expect(saved).toHaveBeenCalledWith(expect.objectContaining({version:5}));expect(await screen.findByText("Application details saved.")).toBeVisible();
  expect(application.form_data.salary).toBe(30000);
+});
+it("shows the stored DOB day-first and saves a calendar selection as ISO",async()=>{
+ mount();expect(screen.getByText("26-08-2003")).toBeVisible();
+ const user=userEvent.setup();await user.click(screen.getByRole("button",{name:"Edit Details"}));
+ fireEvent.change(screen.getByLabelText("Choose Date of Birth"),{target:{value:"2004-02-29"}});
+ expect(screen.getByPlaceholderText("DD-MM-YYYY")).toHaveValue("29-02-2004");
+ await user.type(screen.getByLabelText("Reason for correction"),"Correct birth date");
+ await user.click(screen.getByRole("button",{name:"Save Changes"}));
+ expect(updateSubmittedApplication).toHaveBeenCalledWith("app-1",{dob:"2004-02-29"},4,"Correct birth date");
 });
 it("cancel restores the original display without saving",async()=>{mount();const user=userEvent.setup();await user.click(screen.getByRole("button",{name:"Edit Details"}));await user.clear(screen.getByLabelText(/Full Name/));await user.type(screen.getByLabelText(/Full Name/),"Unsaved replacement");await user.click(screen.getByRole("button",{name:"Cancel"}));expect(screen.getByText("Original Applicant")).toBeVisible();expect(screen.queryByText("Unsaved replacement")).not.toBeInTheDocument();expect(updateSubmittedApplication).not.toHaveBeenCalled();});
 it("retains entered values and displays server field-level validation errors",async()=>{vi.mocked(updateSubmittedApplication).mockRejectedValue(new ApiError("validation_error","Check fields",{field_errors:{salary:"Salary needs review."}}));mount();const user=userEvent.setup();await user.click(screen.getByRole("button",{name:"Edit Details"}));fireEvent.change(screen.getByLabelText("Monthly Net Salary"),{target:{value:"45000"}});await user.type(screen.getByLabelText("Reason for correction"),"Review salary");await user.click(screen.getByRole("button",{name:"Save Changes"}));expect(await screen.findByText("Salary needs review.")).toBeVisible();expect(screen.getByLabelText("Monthly Net Salary")).toHaveValue(45000);});

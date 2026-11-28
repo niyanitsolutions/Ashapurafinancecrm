@@ -6,10 +6,12 @@ and Lead entry points — mirrored (not re-derived) on the frontend in
 """
 
 import re
+from datetime import date
 from typing import Any
 
 from app.features.customer.constants import ConditionOperator, FieldFormat, FieldType, OptionsSource
 from app.features.customer.models import FormFieldDefinition
+from app.utils.datetime import now_ist
 
 # One regex per FieldFormat value — the engine-code half of the "engine is code, catalog
 # is data" split (a field only ever *names* one of these). Deliberately the common
@@ -83,6 +85,15 @@ def validate_field_value(field: FormFieldDefinition, value: Any) -> str | None:
         return f"{field.label} is required." if field.required else None
 
     text = str(value)
+    if is_birth_date(field):
+        try:
+            parsed = date.fromisoformat(text)
+            if parsed.isoformat() != text:
+                raise ValueError
+        except ValueError:
+            return "Enter a valid Date of Birth in DD-MM-YYYY format."
+        if parsed > now_ist().date():
+            return "Date of Birth cannot be in the future."
     # Production fix — the frontend dropdown alone isn't sufficient: a static-options
     # Select (the standardized Gender field included, since `FormFieldDefinition`'s own
     # model_validator always gives it exactly Male/Female/Other) must reject any value
@@ -125,6 +136,10 @@ def validate_field_value(field: FormFieldDefinition, value: Any) -> str | None:
         if validation.max_date is not None and text > validation.max_date:
             return f"{field.label} must be on or before {validation.max_date}."
     return None
+
+
+def is_birth_date(field: FormFieldDefinition) -> bool:
+    return any(re.sub(r"[ _-]", "", name.lower()) in {"dob", "dateofbirth"} for name in (field.key, field.label))
 
 
 def validate_form_data(fields: list[FormFieldDefinition], form_data: dict[str, Any]) -> list[str]:
