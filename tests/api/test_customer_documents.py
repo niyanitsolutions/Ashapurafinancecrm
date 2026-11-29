@@ -344,6 +344,31 @@ async def test_multiple_upload_false_supersedes_instead_of_duplicating(client, m
     assert history.json()["data"][1]["is_current"] is False
 
 
+async def test_same_filename_creates_independent_write_once_versions(client, mock_db, owner_headers):
+    from urllib.parse import parse_qs, urlsplit
+
+    product = await _seed_rich_product_and_form(mock_db)
+    headers, application_id = await _start_application(client, product, mobile="9800000590")
+    endpoint = f"/api/v1/applications/{application_id}/documents"
+    payload = {"document_type_id": product["pan_doc_id"], "file_name": "same.pdf", "content_type": "application/pdf"}
+    keys = []
+    for _ in range(2):
+        issued = await client.post(endpoint + "/upload-url", headers=headers, json=payload)
+        assert issued.status_code == 200, issued.text
+        grant = issued.json()["data"]
+        params = parse_qs(urlsplit(grant["upload_url"]).query)
+        assert "if-none-match" in params["X-Amz-SignedHeaders"][0].split(";")
+        keys.append(grant["s3_key"])
+        saved = await client.post(endpoint, headers=headers, json={**payload, "s3_key": keys[-1]})
+        assert saved.status_code == 200, saved.text
+    assert keys[0] != keys[1]
+    replay = await client.post(endpoint, headers=headers, json={**payload, "s3_key": keys[0]})
+    assert replay.status_code == 422
+    docs = await mock_db.application_documents.find({"application_id": application_id}).sort("doc_version", 1).to_list(2)
+    assert [doc["s3_key"] for doc in docs] == keys
+    assert [doc["is_current"] for doc in docs] == [False, True]
+
+
 async def test_multiple_upload_true_keeps_all_uploads_current(client, mock_db, owner_headers):
     product = await _seed_rich_product_and_form(mock_db)
     headers, application_id = await _start_application(client, product, mobile="9800000007")
@@ -414,8 +439,17 @@ async def test_unassigned_employee_denied_assigned_employee_and_owner_allowed(cl
     assert r.status_code == 200, r.text
     assignee_headers = await _login(client, "9500000022", "InitialPass1!")
 
+    assert (await client.get(f"/api/v1/applications/{application_id}/documents", headers=assignee_headers)).status_code == 403
+    await _grant_customer_permission(client, owner_headers, assignee["id"], ["view"], resource="application_documents")
     r = await client.get(f"/api/v1/applications/{application_id}/documents", headers=assignee_headers)
     assert r.status_code == 200, r.text
+    row = r.json()["data"][0]
+    assert row["authorized_actions"] == ["preview"] and row["download_url"] is None and row["attachment_url"] is None
+    access = f"/api/v1/applications/{application_id}/documents/{row['id']}/access"
+    assert (await client.get(access + "/download", headers=assignee_headers)).status_code == 403
+    preview = await client.get(access + "/preview", headers=assignee_headers)
+    assert preview.status_code == 200, preview.text
+    assert "no-store" in preview.headers["cache-control"]
     r = await _upload(client, application_id, product["gst_doc_id"], assignee_headers, file_name="gst.pdf")
     assert r.status_code == 200, r.text  # staff re-upload/upload on an assigned application
 
@@ -634,6 +668,7 @@ async def test_staff_can_reject_and_reupload_a_document(client, mock_db, owner_h
     assignee = await _create_employee(client, owner_headers, master_data, mobile="9500000202", email="assignee-reupload@example.com")
     await client.post(f"/api/v1/applications/{application_id}/assign", json={"employee_id": assignee["id"]}, headers=owner_headers)
     await _grant_customer_permission(client, owner_headers, assignee["id"], ["view", "edit"], role_name="Reupload Access")
+    await _grant_customer_permission(client, owner_headers, assignee["id"], ["view"], role_name="Reupload Document View", resource="application_documents")
     assignee_headers = await _login(client, "9500000202", "InitialPass1!")
 
     r = await client.get(f"/api/v1/applications/{application_id}/documents", headers=assignee_headers)

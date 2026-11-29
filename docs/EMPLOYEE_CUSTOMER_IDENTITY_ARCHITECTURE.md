@@ -1,0 +1,7 @@
+# Employee and Customer identity
+
+Employee and Customer are independent profiles. Both can reference the same User when a verified Customer receives Employee membership. The global mobile index continues to identify the underlying User. Employee password login resolves the Employee role and its separate credential. Customer authentication resolves Customer access. Grants are evaluated for the authenticated role.
+
+Applications retain their Customer ID. Assignments retain the Employee profile ID in `assigned_to`. The allocator now recognizes eligible Employee memberships, including Users whose primary role is Customer or Partner. No identity backfill is required for this change. Reconcile ambiguous historical relationships through Owner review before any data correction.
+
+Employee-first enrollment uses the existing Customer registration OTP and an active Employee profile check. The transaction consumes the proof and adds `customer_pin_access` and the Customer PIN verifier to the existing User. The primary role, Employee password, Employee ID and unique mobile index stay intact. Customer PIN login issues a Customer session. Completing the Customer profile creates the independent Customer row through the existing profile flow. Employment deactivation checks the Employee profile and leaves Customer PIN access intact. For rollback after this enrollment has been used, keep a compatible session resolver until affected Customer identities have a supported login path.

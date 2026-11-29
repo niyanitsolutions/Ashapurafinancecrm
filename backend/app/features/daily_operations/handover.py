@@ -92,14 +92,20 @@ async def permit(
         if child and action in child.get("actions", []):
             resource += "." + stage
     engine = PermissionEngine(db)
-    if not await engine.has_permission(
+    permitted = await engine.has_permission(
         actor,
         module=module,
         resource=resource,
         action=action,
         branch_id=row.get("branch_id"),
         department_id=row.get("department_id"),
-    ):
+    )
+    if not permitted and collection == "applications" and action == "view":
+        permitted = await engine.has_permission(
+            actor, module="leads", resource="leads.document_collection", action="view",
+            branch_id=row.get("branch_id"), department_id=row.get("department_id"),
+        )
+    if not permitted:
         raise ForbiddenError("Required transfer or record permission is missing.")
     if cache is not None:
         cache[key] = True

@@ -65,7 +65,7 @@ class BaseRepository(Generic[TModel]):
         result = await self.collection.insert_one(payload)
         return str(result.inserted_id)
 
-    async def update(self, doc_id: str, updates: dict[str, Any], *, updated_by: str | None = None) -> TModel | None:
+    async def update(self, doc_id: str, updates: dict[str, Any], *, updated_by: str | None = None, session: Any = None) -> TModel | None:
         doc = await self.collection.find_one_and_update(
             {"_id": to_object_id(doc_id), **_NOT_DELETED},
             {
@@ -73,6 +73,7 @@ class BaseRepository(Generic[TModel]):
                 "$inc": {"version": 1},
             },
             return_document=ReturnDocument.AFTER,
+            session=session,
         )
         return self.model.model_validate(doc) if doc else None
 

@@ -33,6 +33,7 @@ from app.features.employee.models import (
     Employee,
     EmployeeDocument,
 )
+from app.features.employee.reporting_scope import ReportingScope
 from app.features.employee.repository import (
     BranchRepository,
     DepartmentRepository,
@@ -203,11 +204,18 @@ class EmployeeService:
 
         for field in (
             "first_name", "last_name", "display_name", "gender", "blood_group",
-            "alternative_mobile", "employment_type", "reporting_manager_id",
+            "alternative_mobile", "employment_type",
         ):
             value = getattr(payload, field)
             if value is not None:
                 updates[field] = value
+        if "reporting_manager_id" in payload.model_fields_set:
+            manager_id = payload.reporting_manager_id
+            if manager_id:
+                manager = await self._employees.find_by_id(manager_id)
+                if manager is None or manager.status != EmploymentStatus.ACTIVE or manager_id == employee_id:
+                    raise ValidationError("Choose a different active employee as reporting manager.")
+            updates["reporting_manager_id"] = manager_id
         if payload.date_of_birth is not None:
             updates["date_of_birth"] = _date_to_datetime_required(payload.date_of_birth)
         if payload.joining_date is not None:
@@ -247,7 +255,10 @@ class EmployeeService:
         updated = await self._employees.update(employee_id, updates, updated_by=owner.require_id())
         await write_audit_log(
             self._db, event_type=AuditEvent.EMPLOYEE_UPDATED, user_id=owner.require_id(),
-            metadata={"employee_id": employee_id, "fields": list(updates.keys())},
+            metadata={"employee_id": employee_id, "fields": list(updates.keys()),
+                      **({"reporting_manager_before": employee.reporting_manager_id,
+                          "reporting_manager_after": updates["reporting_manager_id"]}
+                         if "reporting_manager_id" in updates else {})},
         )
         return updated or employee
 
@@ -308,14 +319,98 @@ class EmployeeService:
         from bson import ObjectId
         raw=await self._db.employees.find_one({"_id":ObjectId(employee_id)})
         values:dict[str,Any]={"status":EmploymentStatus.ACTIVE}
-        if (raw or {}).get("onboarding") and not raw["onboarding"].get("account_created_at"):
+        if raw and raw.get("onboarding") and not raw["onboarding"].get("account_created_at"):
             values["onboarding.account_created_at"]=utc_now()
         updated = await self._employees.update(employee_id, values, updated_by=owner.require_id())
         await write_audit_log(self._db, event_type=AuditEvent.EMPLOYEE_ACTIVATED, user_id=owner.require_id(), metadata={"employee_id": employee_id})
         return updated or employee
 
-    async def deactivate_employee(self, employee_id: str, owner: User) -> Employee:
+    async def get_reporting_scope(self, employee_id: str) -> ReportingScope:
+        from bson import ObjectId
+
+        row = await self._db.employees.find_one({"_id": ObjectId(employee_id), "is_deleted": False}, {"reporting_team_leads": 1})
+        if not row:
+            raise NotFoundError("Employee not found.")
+        return ReportingScope(team_leads=row.get("reporting_team_leads", []))
+
+    async def set_reporting_scope(self, employee_id: str, payload: ReportingScope, actor: User) -> ReportingScope:
+        from bson import ObjectId
+
+        from app.shared.audit_log import AuditLog
+
+        if actor.role != OWNER:
+            raise ForbiddenError("Owner access is required.")
+        before = await self.get_reporting_scope(employee_id)
+        leads = sorted(set(payload.team_leads))
+        if any(not ObjectId.is_valid(value) for value in leads):
+            raise ValidationError("Choose valid team leads.")
+        if await self._db.employees.count_documents(
+            {"_id": {"$in": [ObjectId(value) for value in leads]}, "status": "active", "is_deleted": False}
+        ) != len(leads):
+            raise ValidationError("Choose active team leads.")
+        async with await self._db.client.start_session() as session, session.start_transaction():
+            result = await self._db.employees.update_one(
+                {"_id": ObjectId(employee_id), "is_deleted": False,
+                 "$or": [{"reporting_team_leads": before.team_leads},
+                         *([{"reporting_team_leads": {"$exists": False}}] if not before.team_leads else [])]},
+                {"$set": {"reporting_team_leads": leads}}, session=session,
+            )
+            if not result.matched_count:
+                raise ConflictError("Reporting scope changed. Reload and review the current scope.")
+            audit = AuditLog(event_type="employee_reporting_scope_changed", user_id=actor.require_id(),
+                             metadata={"employee_id": employee_id, "before": before.team_leads, "after": leads})
+            await self._db.audit_logs.insert_one(audit.model_dump(exclude={"id"}), session=session)
+        return ReportingScope(team_leads=leads)
+
+    async def offboarding_workload(self, employee_id: str, *, session: Any = None) -> dict[str, Any]:
+        groups: dict[str, tuple[str, dict[str, Any]]] = {
+            "leads": ("lead_code", {"stage": {"$nin": ["rejected", "loan_management"]}}),
+            "applications": ("application_code", {"status": {"$in": ["draft", "submitted"]}}),
+            "application_workflows": ("case_code", {"case_type": "loan", "current_status": {"$nin": ["rejected", "cancelled", "disbursed"]}}),
+            "daily_follow_ups": ("customer_name", {"status": {"$nin": ["DISBURSE", "REJECTED WITH REASON"]}}),
+        }
+        result = {}
+        for collection, (label, criteria) in groups.items():
+            query = {"assigned_to": employee_id, "is_deleted": False, **criteria}
+            rows = await self._db[collection].find(query, {label: 1, "status": 1, "due_date": 1}, session=session).sort("_id", 1).limit(50).to_list(50)
+            result[collection] = {"total": await self._db[collection].count_documents(query, session=session), "items": [
+                {"id": str(row["_id"]), "label": row.get(label) or str(row["_id"]),
+                 "status": row.get("status"), "due_date": row.get("due_date")} for row in rows
+            ]}
+        return result
+
+    async def deactivate_employee(self, employee_id: str, owner: User, *, review_workload: bool = False) -> Employee:
         employee = await self._get_or_404(employee_id)
+        if review_workload:
+            from bson import ObjectId
+            from pymongo.errors import OperationFailure
+
+            try:
+                async with await self._db.client.start_session() as session, session.start_transaction():
+                    changed = await self._db.employees.update_one(
+                        {"_id": ObjectId(employee_id), "is_deleted": False, "status": "active"},
+                        {"$set": {"status": EmploymentStatus.INACTIVE, "updated_at": utc_now(),
+                                  "updated_by": owner.require_id()}}, session=session,
+                    )
+                    if not changed.matched_count:
+                        raise ConflictError("Employee status changed. Refresh the offboarding review.")
+                    workload = await self.offboarding_workload(employee_id, session=session)
+                    if any(group["total"] for group in workload.values()):
+                        raise ConflictError("Assigned work changed. Review and transfer the remaining items before deactivation.")
+                    identity = await self._db.users.find_one({"_id": ObjectId(employee.user_id)}, session=session)
+                    if identity and not identity.get("customer_pin_access"):
+                        settings = {"employee_access.enabled": False} if identity.get("employee_access") else {"status": ACCOUNT_STATUS_DISABLED}
+                        await self._db.users.update_one({"_id": identity["_id"]}, {"$set": settings}, session=session)
+                    from app.shared.audit_log import AuditLog
+
+                    entry = AuditLog(event_type=AuditEvent.EMPLOYEE_DEACTIVATED, user_id=owner.require_id(),
+                                     metadata={"employee_id": employee_id})
+                    await self._db.audit_logs.insert_one(entry.model_dump(exclude={"id"}), session=session)
+            except OperationFailure as error:
+                if error.code == 112 or error.has_error_label("TransientTransactionError"):
+                    raise ConflictError("Assignment or employee access changed. Refresh the offboarding review.") from None
+                raise
+            return await self._get_or_404(employee_id)
         await self._sync_login_status(employee.user_id, EmploymentStatus.INACTIVE)
         updated = await self._employees.update(employee_id, {"status": EmploymentStatus.INACTIVE}, updated_by=owner.require_id())
         await write_audit_log(self._db, event_type=AuditEvent.EMPLOYEE_DEACTIVATED, user_id=owner.require_id(), metadata={"employee_id": employee_id})
@@ -330,7 +425,7 @@ class EmployeeService:
             await self._users.update(
                 user_id, {"employee_access.enabled": new_account_status == ACCOUNT_STATUS_ACTIVE}
             )
-        else:
+        elif not (user and user.customer_pin_access):
             await self._users.update(user_id, {"status": new_account_status})
 
     # ---------------------------------------------------------------- read / list / export
@@ -420,7 +515,13 @@ class EmployeeService:
         SessionRepository directly (its collection property + inherited find_many /
         update are already part of the frozen module's public surface)."""
         employee = await self._get_or_404(employee_id)
-        active_sessions = await self._sessions.find_many({"user_id": employee.user_id, "status": SESSION_STATUS_ACTIVE}, limit=1000)
+        identity = await self._users.find_by_id(employee.user_id)
+        query: dict[str, Any] = {"user_id": employee.user_id, "status": SESSION_STATUS_ACTIVE}
+        if identity and identity.employee_access:
+            query["active_role"] = EMPLOYEE
+        elif identity and identity.customer_pin_access:
+            query["active_role"] = {"$in": [EMPLOYEE, None]}
+        active_sessions = await self._sessions.find_many(query, limit=1000)
         for session in active_sessions:
             await self._sessions.update(session.require_id(), {"status": SESSION_STATUS_REVOKED, "logout_at": utc_now(), "end_reason": "administrative_revocation"})
         await write_audit_log(

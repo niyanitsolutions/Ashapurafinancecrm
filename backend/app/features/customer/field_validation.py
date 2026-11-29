@@ -51,9 +51,9 @@ def is_field_visible(field: FormFieldDefinition, form_data: dict[str, Any]) -> b
         return True
     current = form_data.get(condition.field_key)
     if condition.operator == ConditionOperator.EQUALS:
-        return current == condition.value
+        return bool(current == condition.value)
     if condition.operator == ConditionOperator.NOT_EQUALS:
-        return current != condition.value
+        return bool(current != condition.value)
     if condition.operator == ConditionOperator.IN:
         return current in (condition.value or [])
     return True
@@ -64,6 +64,14 @@ def normalize_field_value(field: FormFieldDefinition, value: Any) -> Any:
     `validate_field_value` (and before it's persisted), so a value normalized on the
     way in is what's actually validated and stored — not just cosmetically displayed.
     Non-string values (numbers, booleans, dates) pass through unchanged."""
+    if is_birth_date(field) and isinstance(value, str):
+        parts = re.fullmatch(r"(\d{2})([-/])(\d{2})\2(\d{4})", value)
+        if parts:
+            day, _, month, year = parts.groups()
+            try:
+                value = date(int(year), int(month), int(day)).isoformat()
+            except ValueError:
+                pass
     validation = field.validation
     if validation is None or not isinstance(value, str):
         return value

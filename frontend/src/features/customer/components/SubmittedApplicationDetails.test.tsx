@@ -26,6 +26,8 @@ it("edits every saved schema field and sends only changed application answers",a
 it("shows the stored DOB day-first and saves a calendar selection as ISO",async()=>{
  mount();expect(screen.getByText("26-08-2003")).toBeVisible();
  const user=userEvent.setup();await user.click(screen.getByRole("button",{name:"Edit Details"}));
+ fireEvent.change(screen.getByPlaceholderText("DD-MM-YYYY"),{target:{value:"04/05/2004"}});
+ expect(screen.getByPlaceholderText("DD-MM-YYYY")).toHaveValue("04-05-2004");
  fireEvent.change(screen.getByLabelText("Choose Date of Birth"),{target:{value:"2004-02-29"}});
  expect(screen.getByPlaceholderText("DD-MM-YYYY")).toHaveValue("29-02-2004");
  await user.type(screen.getByLabelText("Reason for correction"),"Correct birth date");

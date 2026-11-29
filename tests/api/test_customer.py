@@ -90,20 +90,20 @@ async def _login(client, mobile, password):
     return {"Authorization": f"Bearer {r.json()['data']['access_token']}"}
 
 
-async def _grant_customer_permission(client, owner_headers, employee_id, actions, role_name="Customer Access"):
+async def _grant_customer_permission(client, owner_headers, employee_id, actions, role_name="Customer Access", *, resource="customers"):
     # Employee Permission Matrix redesign — GET /customers, /applications (list),
     # document verify/reject now require an explicit `customer:customers` grant (see
     # CustomerViewDep/CustomerEditDep in customer/router.py), additive in front of the
     # existing assigned-application-derived scoping this file's other tests exercise.
     r = await client.post(
-        "/api/v1/permissions", json={"module": "customer", "resource": "customers", "actions": ["view", "create", "edit"]},
+        "/api/v1/permissions", json={"module": "customer", "resource": resource, "actions": ["view", "create", "edit"] if resource == "customers" else ["view", "download"]},
         headers=owner_headers,
     )
     if r.status_code == 200:
         permission_id = r.json()["data"]["id"]
     else:
         existing = await client.get("/api/v1/permissions", headers=owner_headers)
-        permission_id = next(p["id"] for p in existing.json()["data"] if p["module"] == "customer" and p["resource"] == "customers")
+        permission_id = next(p["id"] for p in existing.json()["data"] if p["module"] == "customer" and p["resource"] == resource)
 
     role = await client.post("/api/v1/roles", json={"name": role_name}, headers=owner_headers)
     role_id = role.json()["data"]["id"]

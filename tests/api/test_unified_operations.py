@@ -234,7 +234,7 @@ async def test_manual_ownership_and_replayed_outbox_are_preserved(team):
 
 async def test_employee_creator_is_unassigned_when_rotation_disabled_and_owner_controls_are_forbidden(team):
     db, _, employees, master = team
-    employee, user = employees[0]
+    _, user = employees[0]
     lead = await LeadService(db).create_lead(
         CreateLeadRequest(**_lead_payload(master)), user
     )
@@ -402,18 +402,148 @@ async def test_operational_dashboard_scopes_employee_and_tab_counts(team):
         product_category=None,
         source_id=None,
     )
-    summary = await operational_summary(
-        db, employees[0][1], filters, employee=employees[1][0].require_id()
-    )
+    with pytest.raises(ForbiddenError):
+        await operational_summary(db, employees[0][1], filters, employee=employees[1][0].require_id())
+    summary = await operational_summary(db, employees[0][1], filters)
     assert summary["cohort_leads"] == 1
+    assert summary["lead_ownership"] == {"assigned": 1, "unassigned": 0}
     assert summary["followups"]["overdue"] == 1
+    overdue = await operational_summary(db, employees[0][1], filters, lead_bucket="followups_overdue")
+    assert overdue["lead_records"]["total"] == summary["followups"]["overdue"]
+    assert overdue["lead_records"]["items"][0]["id"] == lead.require_id()
     assert summary["priorities"][0]["id"] == lead.require_id()
     assert "assignment" not in summary
     assert (
         summary["tabs"]
         == (await LeadService(db).get_tab_counts(employees[0][1])).model_dump()
     )
-    assert (await operational_summary(db, owner, filters))["cohort_leads"] == 2
+    company = await operational_summary(db, owner, filters)
+    assert company["cohort_leads"] == 2
+    assert company["lead_ownership"] == {"assigned": 1, "unassigned": 1}
+    await db.leads.update_one({"_id": ObjectId(lead.require_id())}, {"$set": {"stage": "loan_management"}})
+    completed = await operational_summary(db, employees[0][1], filters, lead_bucket="stage_loan_management")
+    assert completed["lead_records"]["total"] == 1
+    assert completed["lead_records"]["items"][0]["id"] == lead.require_id()
+    assert (await operational_summary(db, employees[0][1], filters))["lead_cohort_stages"]["loan_management"] == 1
+    at = filters.start + timedelta(hours=1)
+    await db.application_workflows.insert_many([
+        {"case_type": "loan", "is_deleted": False, "assigned_to": employees[0][0].require_id(),
+         "loan_details": {"disbursed_amount": 300, "disbursed_at": at,
+                          "disbursement_events": [{"at": at, "amount": 100}, {"at": at, "amount": 200}]}},
+        {"case_type": "loan", "is_deleted": False, "assigned_to": employees[1][0].require_id(),
+         "loan_details": {"disbursed_amount": 400, "disbursed_at": at}},
+    ])
+    totals = (await operational_summary(db, owner, filters))["disbursements"]
+    assert totals == {"cases": 2, "transactions": 3, "amount": 700}
+    drill = (await operational_summary(db, owner, filters, lead_bucket="disbursements"))["disbursement_records"]
+    assert drill["total"] == totals["cases"]
+    assert sum(row["transactions"] for row in drill["items"]) == totals["transactions"]
+    assert sum(row["amount"] for row in drill["items"]) == totals["amount"]
+
+
+async def test_reporting_scope_direct_api_follows_current_membership(team, client, owner_headers):
+    from test_leads import _login
+
+    db, owner, employees, _ = team
+    manager, member, outsider = [pair[0].require_id() for pair in employees]
+    lead = await make_lead(team)
+    await LeadService(db).assign_lead(lead.require_id(), member, owner)
+    await db.employees.update_one({"_id": ObjectId(member)}, {"$set": {"reporting_manager_id": manager}})
+    staff = await _login(client, employees[0][1].mobile, "InitialPass1!")
+    scope_url = f"/api/v1/employees/{manager}/reporting-scope"
+    operations_url = "/api/v1/dashboard/operations"
+    params = {"team_lead": manager, "employee": member, "lead_bucket": "assigned"}
+    assert (await client.get(operations_url, headers=staff, params=params)).status_code == 403
+    assert (await client.put(scope_url, headers=staff, json={"team_leads": [manager]})).status_code == 403
+    grant = await client.put(scope_url, headers=owner_headers, json={"team_leads": [manager]})
+    assert grant.status_code == 200, grant.text
+    elapsed = await client.get(operations_url, headers=staff, params=params)
+    assert elapsed.status_code == 200, elapsed.text
+    records = elapsed.json()["data"]["lead_records"]
+    assert records["total"] == 1 and records["items"][0]["id"] == lead.require_id()
+    assert records["items"][0]["can_open"] is False
+    export_params = {**params, "export_page": "true"}
+    assert (await client.get(operations_url, headers=staff, params=export_params)).status_code == 403
+    export = await client.get(operations_url, headers=owner_headers, params=export_params)
+    assert export.status_code == 200, export.text
+    assert export.text.splitlines() == ["code,stage,status,transactions,amount", f"{records['items'][0]['code']},assigned,,,"]
+    permission = await db.permissions.find_one({"module": "leads", "resource": "leads"})
+    await db.permissions.update_one({"_id": permission["_id"]}, {"$addToSet": {"actions": "export"}})
+    manager_role = await db.employee_roles.find_one({"employee_id": manager})
+    await db.role_permissions.update_one(
+        {"role_id": manager_role["role_id"], "permission_id": str(permission["_id"])},
+        {"$addToSet": {"granted_actions": "export"}},
+    )
+    permitted_export = await client.get(operations_url, headers=staff, params=export_params)
+    assert permitted_export.status_code == 200, permitted_export.text
+    assert permitted_export.text == export.text
+    _, application = await seed_identity(db)
+    await db.applications.update_one({"_id": ObjectId(application.require_id())}, {"$set": {
+        "assigned_to": member, "status": "submitted",
+    }})
+    app_params = {**params, "lead_bucket": "applications_submitted"}
+    report = await client.get(operations_url, headers=staff, params=app_params)
+    assert report.status_code == 200, report.text
+    apps = report.json()["data"]["application_records"]
+    assert apps["total"] == 1 and apps["items"][0]["can_open"] is False
+    summary_params = {"team_lead": manager, "employee": member}
+    summary = await client.get(operations_url, headers=staff, params=summary_params)
+    assert summary.status_code == 200, summary.text
+    assert {option["id"] for option in summary.json()["data"]["employee_options"]} == {manager, member}
+    all_apps = await client.get(operations_url, headers=staff, params={**summary_params, "lead_bucket": "applications_all"})
+    assert all_apps.status_code == 200, all_apps.text
+    assert all_apps.json()["data"]["application_records"]["total"] == summary.json()["data"]["applications"]["total"] == 1
+    assert (await client.get(f"/api/v1/applications/{application.require_id()}", headers=staff)).status_code == 403
+    assert (await client.get(operations_url, headers=staff, params={**params, "team_lead": outsider})).status_code == 403
+    changed = await client.patch(f"/api/v1/employees/{member}", headers=owner_headers, json={"reporting_manager_id": outsider})
+    assert changed.status_code == 200, changed.text
+    assert (await client.get(operations_url, headers=staff, params=params)).status_code == 403
+    assert (await client.get(operations_url, headers=staff, params=export_params)).status_code == 403
+    assert await db.audit_logs.count_documents({"event_type": "employee_reporting_scope_changed"}) == 1
+    cross_team = await client.put(scope_url, headers=owner_headers, json={"team_leads": [manager, outsider]})
+    assert cross_team.status_code == 200, cross_team.text
+    new_params = {**params, "team_lead": outsider}
+    assert (await client.get(operations_url, headers=staff, params=new_params)).json()["data"]["lead_records"]["total"] == 1
+    await db.employees.update_one({"_id": ObjectId(outsider)}, {"$set": {"status": "inactive"}})
+    assert (await client.get(operations_url, headers=staff, params=new_params)).status_code == 403
+
+
+async def test_assigned_document_link_permissions(team, mock_redis, monkeypatch):
+    from app.features.customer.models import ApplicationDocument
+    from app.features.customer.service import CustomerService
+
+    db, owner, employees, _ = team
+    _, application = await seed_identity(db)
+    employee, actor = employees[0]
+    aid = application.require_id()
+    await db.applications.update_one({"_id": ObjectId(aid)}, {"$set": {"assigned_to": employee.require_id()}})
+    service = CustomerService(db, mock_redis)
+    document = ApplicationDocument(application_id=aid, document_type_id=str(ObjectId()), s3_key="synthetic-private-key")
+    document_id = str((await db.application_documents.insert_one(document.model_dump(exclude={"id"}))).inserted_id)
+    grants = set()
+
+    async def permission(_engine, _actor, *, module, resource, action):
+        assert (module, resource) == ("customer", "application_documents")
+        return action in grants
+
+    monkeypatch.setattr("app.features.access_control.permission_engine.PermissionEngine.has_permission", permission)
+    monkeypatch.setattr(service, "document_download_url", lambda _: "https://example.invalid/preview")
+    monkeypatch.setattr(service, "document_attachment_url", lambda _: "https://example.invalid/download")
+    with pytest.raises(ForbiddenError):
+        await service.authorize_document_links(aid, actor, [])
+    grants.add("view")
+    assert not await service.authorize_document_links(aid, actor, [])
+    assert (await service.issue_document_access(aid, document_id, "preview", actor)).endswith("/preview")
+    with pytest.raises(ForbiddenError):
+        await service.issue_document_access(aid, document_id, "download", actor)
+    grants.add("download")
+    assert await service.authorize_document_links(aid, actor, [])
+    assert (await service.issue_document_access(aid, document_id, "download", actor)).endswith("/download")
+    assert await db.audit_logs.count_documents({"event_type": "application_document_download", "metadata.result": "denied"}) == 1
+    with pytest.raises(ForbiddenError):
+        await service.authorize_document_links(aid, employees[1][1], [])
+    assert await service.authorize_document_links(aid, owner, [])
+    assert await db.audit_logs.count_documents({"event_type": "application_document_links_requested"}) == 3
 
 
 async def test_assignment_settings_endpoint_rejects_non_owner(

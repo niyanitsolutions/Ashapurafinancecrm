@@ -40,9 +40,9 @@ from app.features.customer.constants import (
 )
 from app.features.customer.field_validation import (
     is_birth_date,
-    validate_field_value,
     is_field_visible,
     normalize_field_value,
+    validate_field_value,
     validate_form_data,
 )
 from app.features.customer.mappers import field_to_response, required_document_to_response
@@ -479,19 +479,26 @@ class CustomerService:
         from app.features.referral_partner_management.referrals import activate_reserved_identity
         if await activate_reserved_identity(self._db, payload, proof, proof_filter):
             return
-        if await self._db.users.find_one({"mobile": payload.mobile}, {"_id": 1}):
+        existing = await self._db.users.find_one({"mobile": payload.mobile})
+        if existing and not (
+            existing.get("role") == EMPLOYEE and existing.get("status") == "active"
+            and not existing.get("is_deleted") and not existing.get("customer_pin_access")
+        ):
             raise ConflictError("An account already exists. Log in or recover your PIN.")
         from app.shared.customer_identity import mobile_match_pattern
 
+        customer_matches: list[dict[str, Any]] = [{"mobile": {"$regex": mobile_match_pattern(payload.mobile)}}]
+        if existing:
+            customer_matches.append({"user_id": str(existing["_id"])})
         if await self._db.customers.find_one(
-            {"mobile": {"$regex": mobile_match_pattern(payload.mobile)}, "is_deleted": False},
+            {"$or": customer_matches, "is_deleted": False},
             {"_id": 1},
         ):
             raise ConflictError(
                 "An existing customer identity requires staff ownership review before registration."
             )
         hashed = hash_pin(payload.pin)
-        user_id = ObjectId()
+        user_id = existing["_id"] if existing else ObjectId()
         user = User(mobile=payload.mobile, role=CUSTOMER, status="active",
                     pin_hash=hashed, pin_epoch=1, pin_updated_at=now,
                     mobile_verified_at=now, is_mobile_verified=True, created_by=None)
@@ -504,12 +511,27 @@ class CustomerService:
                 )
                 if not proof:
                     raise ValidationError("Mobile verification is invalid, expired or already used.")
-                await self._users.require_available_mobile(payload.mobile, session=session)
-                await self._db.users.insert_one(
-                    user.model_dump(by_alias=True, exclude={"id"})
-                    | {"_id": user_id, "registration_method": "mobile_pin"},
-                    session=session,
-                )
+                if existing:
+                    employee = await self._db.employees.find_one(
+                        {"user_id": str(user_id), "is_deleted": False, "status": "active"}, session=session
+                    )
+                    if not employee:
+                        raise ConflictError("An active Employee identity is required.")
+                    updated = await self._db.users.update_one(
+                        {"_id": user_id, "role": EMPLOYEE, "status": "active", "is_deleted": False,
+                         "customer_pin_access": {"$ne": True}},
+                        {"$set": {"customer_pin_access": True, "pin_hash": hashed, "pin_updated_at": now},
+                         "$inc": {"pin_epoch": 1}}, session=session,
+                    )
+                    if not updated.modified_count:
+                        raise ConflictError("Customer registration changed. Start verification again.")
+                else:
+                    await self._users.require_available_mobile(payload.mobile, session=session)
+                    await self._db.users.insert_one(
+                        user.model_dump(by_alias=True, exclude={"id"})
+                        | {"_id": user_id, "registration_method": "mobile_pin"},
+                        session=session,
+                    )
                 # Public signup never claims historical Leads by mobile-only matching.
                 # Existing identity ownership requires staff review or the secure-link flow.
                 audit = AuditLog(
@@ -1508,9 +1530,10 @@ class CustomerService:
             form_data = dict(payload.form_data)
             form_def = await self._form_defs.find_by_id(application.form_definition_id)
             if form_def is not None:
-                def check_birth_dates(fields, values):
+                def check_birth_dates(fields: list[FormFieldDefinition], values: dict[str, Any]) -> None:
                     for field in fields:
                         if is_birth_date(field) and values.get(field.key) not in (None, ""):
+                            values[field.key] = normalize_field_value(field, values[field.key])
                             error = validate_field_value(field, values[field.key])
                             if error:
                                 raise ValidationError(error)
@@ -1764,21 +1787,20 @@ class CustomerService:
             raise ValidationError("Unknown document_type_id.")
         rd = await self._required_document_definition(application, document_type_id)
         self._assert_document_upload_allowed(rd, file_name)
-        s3_key = f"application-documents/{application.application_code}/{document_type_id}/{file_name}"
-        url = generate_presigned_upload_url(s3_key, expires_in=_UPLOAD_URL_EXPIRE_SECONDS, content_type=content_type)
+        s3_key = f"application-documents/{application.application_code}/{document_type_id}/{secrets.token_hex(24)}"
+        url = generate_presigned_upload_url(s3_key, expires_in=_UPLOAD_URL_EXPIRE_SECONDS, content_type=content_type, create_only=True)
+        await self._db.application_document_upload_tickets.insert_one({
+            "_id": s3_key, "application_id": application_id, "document_type_id": document_type_id,
+            "user_id": actor.require_id(), "role": actor.role, "file_name": file_name, "content_type": content_type,
+            "expires_at": utc_now() + timedelta(seconds=_UPLOAD_URL_EXPIRE_SECONDS + 120),
+        })
         return url, s3_key
 
     async def confirm_document(
         self, application_id: str, payload: ConfirmDocumentRequest, actor: User, *,
         _authorized_application: Application | None = None,
     ) -> ApplicationDocument:
-        # `s3_key` is never trusted from the client (see the request schema's own
-        # docstring on this field): a caller could otherwise point this at ANY key in the
-        # shared bucket (e.g. another customer's document, or an employee-documents key)
-        # and immediately read it back via `document_download_url`. Re-derive it
-        # server-side with the exact same expression `get_document_upload_url` used to
-        # mint the presigned PUT, so the only key ever persisted is the one this
-        # application's own upload flow actually issued.
+        # The ticket binds the write-once upload to the actor, record, type and filename.
         application = _authorized_application or await self._resolve_application_for_actor(application_id, actor)
         if application.require_id() != application_id:
             raise NotFoundError("Application not found.")
@@ -1808,12 +1830,31 @@ class CustomerService:
         if not front_back and payload.side is not None:
             raise ValidationError("This document does not support front/back upload.")
 
-        s3_key = f"application-documents/{application.application_code}/{payload.document_type_id}/{payload.file_name}"
-        size = get_object_size(s3_key)
+        s3_key = payload.s3_key
+        ticket = {
+            "_id": s3_key, "application_id": application_id, "document_type_id": payload.document_type_id,
+            "user_id": actor.require_id(), "role": actor.role, "file_name": payload.file_name,
+            "expires_at": {"$gt": utc_now()}, "used_at": {"$exists": False},
+        }
+        stored_ticket = await self._db.application_document_upload_tickets.find_one(ticket)
+        if not stored_ticket:
+            raise ValidationError("Upload authorization is invalid or already used. Request a new upload.")
+        from botocore.exceptions import BotoCoreError, ClientError
+
+        try:
+            size = get_object_size(s3_key)
+        except (BotoCoreError, ClientError):
+            raise ValidationError("Could not verify the uploaded document. Try again.") from None
         if size is None:
             raise ValidationError("Upload did not complete — please try again.")
         if rd is not None and rd.max_size_mb is not None and size > rd.max_size_mb * 1024 * 1024:
             raise ValidationError(f"File exceeds the maximum size of {rd.max_size_mb}MB.")
+        claim_time = utc_now()
+        claimed = await self._db.application_document_upload_tickets.update_one(
+            {**ticket, "expires_at": {"$gt": claim_time}}, {"$set": {"used_at": claim_time}}
+        )
+        if not claimed.modified_count:
+            raise ConflictError("Upload was already confirmed. Refresh the document list.")
 
         # A document type outside the Product Schema (the Case pipeline's ad-hoc
         # "additional documents requested" flow — see `_required_document_definition`)
@@ -1844,7 +1885,7 @@ class CustomerService:
         password_encrypted = encrypt(payload.password) if (effective_supports_password and payload.password) else None
         document = ApplicationDocument(
             application_id=application_id, document_type_id=payload.document_type_id, file_name=payload.file_name,
-            s3_key=s3_key, content_type=payload.content_type, created_by=actor.require_id(),
+            s3_key=s3_key, content_type=stored_ticket.get("content_type"), created_by=actor.require_id(),
             file_size_bytes=size, doc_version=doc_version, replaces_document_id=replaces_id,
             password_encrypted=password_encrypted, side=payload.side,
         )
@@ -1871,7 +1912,12 @@ class CustomerService:
             await self._documents.supersede_current(
                 application_id, payload.document_type_id, keep_document_id=document_id, updated_by=actor.require_id(), side=payload.side,
             )
-        await write_audit_log(self._db, event_type=AuditEvent.DOCUMENT_UPLOADED, user_id=actor.require_id(), metadata={"application_id": application_id})
+        await write_audit_log(
+            self._db, event_type=AuditEvent.DOCUMENT_UPLOADED, user_id=actor.require_id(),
+            metadata={"application_id": application_id, "customer_id": application.customer_id,
+                      "employee_id": await self._acting_employee_id(actor), "document_id": document_id,
+                      "replaces_document_id": replaces_id, "document_version": doc_version, "result": "success"},
+        )
         if actor.role == CUSTOMER:
             await self._applications.update(application_id, {"last_customer_activity_at": utc_now()}, updated_by=actor.require_id())
         return await self._documents.find_by_id(document_id) or document
@@ -1941,6 +1987,71 @@ class CustomerService:
             raise NotFoundError("Application not found.")
         history = await self._documents.find_for_application_and_type(application_id, document_type_id)
         return sorted(history, key=lambda d: d.created_at, reverse=True)
+
+    async def authorize_document_links(self, application_id: str, actor: User, documents: list[ApplicationDocument]) -> bool:
+        if actor.role != EMPLOYEE:
+            return True
+        from app.features.access_control.permission_engine import PermissionEngine
+
+        application = await self.get_application_for_staff(application_id, actor)
+        engine = PermissionEngine(self._db)
+        permission = {"module": "customer", "resource": "application_documents"}
+        allowed = await engine.has_permission(actor, **permission, action="view")
+        download = allowed and await engine.has_permission(actor, **permission, action="download")
+        await write_audit_log(self._db, user_id=actor.require_id(), event_type="application_document_links_requested",
+                              metadata={"employee_id": application.assigned_to, "application_id": application_id,
+                                        "customer_id": application.customer_id, "document_ids": [d.require_id() for d in documents],
+                                        "preview_authorized": allowed, "download_authorized": download,
+                                        "result": "authorized" if allowed else "denied"})
+        if not allowed:
+            raise ForbiddenError("Assigned application document viewing permission is required.")
+        return download
+
+    async def audit_denied_document_lookup(self, application_id: str, actor: User) -> None:
+        employee_id = await self._acting_employee_id(actor)
+        await write_audit_log(
+            self._db, user_id=actor.require_id(), event_type="application_document_lookup_denied",
+            metadata={"application_id": application_id, "employee_id": None if employee_id == _NO_ASSIGNMENT_SENTINEL else employee_id,
+                      "result": "denied"},
+        )
+
+    async def issue_document_access(self, application_id: str, document_id: str, action: str, actor: User) -> str:
+        from app.features.access_control.permission_engine import PermissionEngine
+
+        application = None
+        document = None
+        employee_id = await self._acting_employee_id(actor)
+        metadata = {"application_id": application_id, "document_id": document_id,
+                    "actor_role": actor.role, "employee_id": None if employee_id == _NO_ASSIGNMENT_SENTINEL else employee_id}
+        try:
+            if actor.role not in {OWNER, EMPLOYEE, CUSTOMER} or action not in {"preview", "download"}:
+                raise ForbiddenError("Document access is not permitted.")
+            application = await self._resolve_application_for_actor(application_id, actor)
+            if actor.role == EMPLOYEE:
+                engine = PermissionEngine(self._db)
+                permission = {"module": "customer", "resource": "application_documents"}
+                if not await engine.has_permission(actor, **permission, action="view") or (
+                    action == "download" and not await engine.has_permission(actor, **permission, action="download")
+                ):
+                    raise ForbiddenError("The requested document action requires permission.")
+            document = await self._documents.find_by_id(document_id)
+            if not document or document.application_id != application_id or not document.s3_key:
+                raise NotFoundError("Document not found.")
+            if action == "preview":
+                requirement = await self._required_document_definition(application, document.document_type_id)
+                if requirement and requirement.preview_enabled is False:
+                    raise ForbiddenError("Preview is disabled for this document type.")
+        except (ForbiddenError, NotFoundError):
+            await write_audit_log(self._db, event_type=f"application_document_{action}", user_id=actor.require_id(),
+                                  metadata={**metadata, "result": "denied"})
+            raise
+        url = self.document_attachment_url(document) if action == "download" else self.document_download_url(document)
+        if not url:
+            raise NotFoundError("Document not found.")
+        await write_audit_log(self._db, event_type=f"application_document_{action}", user_id=actor.require_id(),
+                              metadata={**metadata, "customer_id": application.customer_id,
+                                        "document_version": document.doc_version, "result": "authorized"})
+        return url
 
     def document_download_url(self, document: ApplicationDocument) -> str | None:
         if document.s3_key is None:
@@ -2114,14 +2225,24 @@ class CustomerService:
         )
 
     async def assign_application(self, application_id: str, employee_id: str, actor: User) -> Application:
+        from app.features.employee.assignment_guard import assignment_transaction
+
         previous = await self._applications.find_by_id(application_id)
         if previous is None:
             raise NotFoundError("Application not found.")
         if await self._employees.find_by_id(employee_id) is None:
             raise ValidationError("Unknown employee_id.")
-        updated = await self._applications.update(application_id, {"assigned_to": employee_id, "assigned_by": actor.require_id(), "assigned_at": utc_now()}, updated_by=actor.require_id())
-        if updated is None:
-            raise NotFoundError("Application not found.")
+        async with assignment_transaction(self._db, employee_id) as session:
+            updated = await self._applications.update(application_id, {"assigned_to": employee_id, "assigned_by": actor.require_id(),
+                "assigned_at": utc_now()}, updated_by=actor.require_id(), session=session)
+            if updated is None:
+                raise NotFoundError("Application not found.")
+            case = await self._workflows.find_by_application_id(application_id, session=session)
+            mirror_case = case if case and case.case_type == "loan" and case.assigned_to != employee_id else None
+            if mirror_case and not await self._workflows.update(
+                mirror_case.require_id(), {"assigned_to": employee_id}, updated_by=actor.require_id(), session=session
+            ):
+                raise ConflictError("Linked loan case changed. Refresh before reassigning.")
         await write_audit_log(
             self._db, event_type=AuditEvent.APPLICATION_ASSIGNED, user_id=actor.require_id(),
             metadata={"application_id": application_id, "employee_id": employee_id, "old_employee_id": previous.assigned_to, "source": "manual"},
@@ -2133,15 +2254,13 @@ class CustomerService:
         # could show "Satyaa K" while Customer Applications showed "Unassigned" for the
         # same case. Mirrored in the other direction by
         # LoanCaseService/InsuranceCaseService.assign_case.
-        case = await self._workflows.find_by_application_id(application_id)
         # Insurance case.assigned_to is an Advisor. Application.assigned_to remains its
         # independent employee-visibility assignment, so only Loan cases are mirrored.
-        if case is not None and case.case_type == "loan" and case.assigned_to != employee_id:
-            is_reassignment = case.assigned_to is not None
-            await self._workflows.update(case.require_id(), {"assigned_to": employee_id}, updated_by=actor.require_id())
+        if mirror_case:
+            is_reassignment = mirror_case.assigned_to is not None
             await write_audit_log(
                 self._db, event_type=WorkflowAuditEvent.CASE_REASSIGNED if is_reassignment else WorkflowAuditEvent.CASE_ASSIGNED,
-                user_id=actor.require_id(), metadata={"application_workflow_id": case.require_id(), "employee_id": employee_id},
+                user_id=actor.require_id(), metadata={"application_workflow_id": mirror_case.require_id(), "employee_id": employee_id},
             )
         return updated
 

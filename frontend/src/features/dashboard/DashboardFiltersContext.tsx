@@ -1,6 +1,6 @@
 import { createContext, useContext, useMemo, useState, type ReactNode } from "react";
 
-export type DashboardRange = "this_week" | "last_week" | "this_month" | "last_month" | "last_3_months" | "last_6_months" | "last_1_year" | "custom";
+export type DashboardRange = "today" | "yesterday" | "last_30_days" | "this_week" | "last_week" | "this_month" | "last_month" | "last_3_months" | "last_6_months" | "last_1_year" | "custom";
 
 export interface DashboardFilters {
   range: DashboardRange;

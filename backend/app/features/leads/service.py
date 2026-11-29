@@ -899,12 +899,15 @@ class LeadService:
         recipient_user_id = await self._assignment_recipient(assignee_id)
         previous = await self.get_lead(lead_id)
 
-        updated = await self._leads.update(
-            lead_id,
-            {"assigned_to": assignee_id, "stage": LeadStage.ASSIGNED, "assigned_by": actor.require_id(), "assigned_at": utc_now(),
-             "assignment_origin": "manual", "auto_assignment_eligible": False, "assignment_pending": False, "assignment_token": None},
-            updated_by=actor.require_id(),
-        )
+        fields = {"assigned_to": assignee_id, "stage": LeadStage.ASSIGNED, "assigned_by": actor.require_id(), "assigned_at": utc_now(),
+                  "assignment_origin": "manual", "auto_assignment_eligible": False, "assignment_pending": False, "assignment_token": None}
+        if recipient_user_id == assignee_id:  # Existing Owner self-assignment representation.
+            updated = await self._leads.update(lead_id, fields, updated_by=actor.require_id())
+        else:
+            from app.features.employee.assignment_guard import assignment_transaction
+
+            async with assignment_transaction(self._db, assignee_id) as session:
+                updated = await self._leads.update(lead_id, fields, updated_by=actor.require_id(), session=session)
         if updated is None:
             raise NotFoundError("Lead not found.")
         await self._log_activity(lead_id, LeadActivityType.ASSIGNED, actor, {"employee_id": assignee_id, "old_employee_id": previous.assigned_to, "source": "manual"})

@@ -47,11 +47,11 @@ async def registration(client, pin_mongo, monkeypatch):
     return client, db, sent
 
 
-async def verified(registration, existing_customers=0):
+async def verified(registration, existing_customers=0, existing_users=0):
     client, db, sent = registration
     r = await client.post(BASE + "/start", json=DETAILS)
     assert r.status_code == 200, r.text
-    assert await db.users.count_documents({}) == 0
+    assert await db.users.count_documents({}) == existing_users
     assert await db.customers.count_documents({}) == existing_customers
     challenge = r.json()["data"]["challenge_id"]
     code = sent[-1]["message"].split(" is ")[1].split(".")[0]
@@ -59,8 +59,116 @@ async def verified(registration, existing_customers=0):
     body = {"mobile": DETAILS["mobile"], "purpose": "REGISTRATION", "challenge_id": challenge, "otp": code}
     r = await client.post("/api/v1/auth/pin/verify", json=body)
     assert r.status_code == 200, r.text
-    assert await db.users.count_documents({}) == 0
+    assert await db.users.count_documents({}) == existing_users
     return r.json()["data"]["authorization"], body
+
+
+async def test_employee_first_registration_preserves_employee_credentials(registration):
+    from app.core.exceptions import UnauthorizedError
+    from app.features.auth.models import User
+    from app.features.auth.role_context import effective_user
+    from app.security.password import hash_password
+
+    client, db, _ = registration
+    original = User(role="employee", mobile=DETAILS["mobile"], password_hash=hash_password("SyntheticStaff1!"))
+    uid = (await db.users.insert_one(original.model_dump(exclude={"id"}))).inserted_id
+    eid = (await db.employees.insert_one({"user_id": str(uid), "status": "active", "is_deleted": False})).inserted_id
+    proof, _ = await verified(registration, existing_users=1)
+    result = await client.post(BASE + "/complete", json=DETAILS | {"authorization": proof})
+    assert result.status_code == 200, result.text
+    row = await db.users.find_one({"_id": uid})
+    assert row["role"] == "employee" and row["password_hash"] == original.password_hash
+    assert await db.users.count_documents({"mobile": DETAILS["mobile"]}) == 1
+    login = await client.post("/api/v1/auth/pin/login", json={"mobile": DETAILS["mobile"], "pin": DETAILS["pin"]})
+    assert login.status_code == 200 and login.json()["data"]["role"] == "customer"
+    identity = User.model_validate(row)
+    assert (await effective_user(db, identity, "employee")).role == "employee"
+    profile = await client.post("/api/v1/customers/me", json={"full_name": "Synthetic Dual Account"}, headers={
+        "Authorization": "Bearer " + login.json()["data"]["access_token"],
+    })
+    assert profile.status_code == 200, profile.text
+    customer = await db.customers.find_one({"user_id": str(uid)})
+    assert customer and customer["_id"] != eid
+    await db.employees.update_one({"_id": eid}, {"$set": {"status": "inactive"}})
+    with pytest.raises(UnauthorizedError):
+        await effective_user(db, identity, "employee")
+    assert (await effective_user(db, identity, "customer")).role == "customer"
+
+
+async def test_document_permission_migration_is_additive(registration):
+    from app.features.customer.models import ApplicationDocument, Customer
+    from app.features.workflow_engine.constants import CaseType, LoanStatus
+    from app.features.workflow_engine.indexes import ensure_workflow_engine_indexes
+    from app.features.workflow_engine.models import ApplicationWorkflow, LoanCaseDetails
+    from app.shared.audit_log import AuditLog
+    from bson import ObjectId
+    from test_leads import _lead_master_data
+    from test_unified_operations import make_lead, seed_identity, seed_team
+
+    from scripts.migrate_application_document_permission import register_permission
+
+    _, db, _ = registration
+    owner, employees = await seed_team(db)
+    employee, login = employees[0]
+    owner_id, employee_id, user_id = owner.require_id(), employee.require_id(), login.require_id()
+    team_lead_id = employees[1][0].require_id()
+    await db.employees.update_one({"_id": ObjectId(employee_id)}, {"$set": {
+        "reporting_manager_id": team_lead_id, "reporting_team_leads": [team_lead_id],
+    }})
+    await db.users.update_one({"_id": ObjectId(user_id)}, {"$set": {"customer_pin_access": True, "pin_hash": "synthetic-fixture-pin-hash"}})
+    dual = Customer(customer_code="DUAL-MIGRATION", full_name="Synthetic Dual", mobile=login.mobile, user_id=user_id)
+    dual_id = str((await db.customers.insert_one(dual.model_dump(exclude={"id"}))).inserted_id)
+    _, application = await seed_identity(db)
+    lead = await make_lead((db, owner, employees, await _lead_master_data(db)), 91)
+    lead_id, app_id = lead.require_id(), application.require_id()
+    await db.leads.update_one({"_id": ObjectId(lead_id)}, {"$set": {"assigned_to": employee_id}})
+    await db.applications.update_one({"_id": ObjectId(app_id)}, {"$set": {
+        "customer_id": dual_id, "user_id": user_id, "lead_id": lead_id, "assigned_to": employee_id,
+    }})
+    await db.daily_follow_ups.insert_one({"application_id": app_id, "customer_id": dual_id, "assigned_to": employee_id,
+                                        "status": "FOLLOW UP PENDING", "is_deleted": False, "due_date": utc_now()})
+    await ensure_workflow_engine_indexes(db)
+    event_date = utc_now()
+    case = ApplicationWorkflow(
+        case_code="AFS-LOAN-MIGRATION", case_type=CaseType.LOAN, application_id=app_id,
+        customer_id=dual_id, product_id=application.product_id, product_category="loan",
+        current_status=LoanStatus.DISBURSED, assigned_to=employee_id,
+        loan_details=LoanCaseDetails(
+            disbursed_amount=50000, disbursed_at=event_date,
+            disbursement_events=[
+                {"amount": 20000, "at": event_date},
+                {"amount": 30000, "at": event_date},
+            ],
+        ),
+    )
+    await db.application_workflows.insert_one(case.model_dump(exclude={"id"}))
+    doc_type = str(ObjectId())
+    old_doc = ApplicationDocument(application_id=app_id, document_type_id=doc_type,
+                                  s3_key="migration-fixture/one", is_current=False, file_name="same.pdf")
+    old_id = str((await db.application_documents.insert_one(old_doc.model_dump(exclude={"id"}))).inserted_id)
+    new_doc = old_doc.model_copy(update={"s3_key": "migration-fixture/two", "is_current": True,
+                                         "doc_version": 2, "replaces_document_id": old_id})
+    await db.application_documents.insert_one(new_doc.model_dump(exclude={"id"}))
+    transfer = AuditLog(event_type="crm_record_transferred", user_id=owner_id, metadata={
+        "collection": "leads", "record_id": lead_id, "from_employee_id": team_lead_id,
+        "to_employee_id": employee_id, "remarks": "Synthetic migration fixture",
+    })
+    await db.audit_logs.insert_one(transfer.model_dump(exclude={"id"}))
+    await db.users.create_index("mobile", unique=True)
+    collections = ("users", "employees", "customers", "applications", "leads", "daily_follow_ups",
+                   "application_workflows", "application_documents", "audit_logs", "role_permissions", "permissions")
+    before = {name: await db[name].find().sort("_id", 1).to_list(None) for name in collections}
+    indexes = {name: await db[name].index_information() for name in collections}
+    await register_permission(db)
+    await register_permission(db)
+    assert await db.permissions.count_documents({"module": "customer", "resource": "application_documents"}) == 1
+    for name in collections:
+        query = {"resource": {"$ne": "application_documents"}} if name == "permissions" else {}
+        assert await db[name].find(query).sort("_id", 1).to_list(None) == before[name]
+        assert await db[name].index_information() == indexes[name]
+    assert (await db.applications.find_one({"_id": ObjectId(app_id)}))["customer_id"] == dual_id
+    assert (await db.customers.find_one({"_id": ObjectId(dual_id)}))["user_id"] == user_id
+    assert (await db.application_documents.find_one({"application_id": app_id, "is_current": True}))["replaces_document_id"] == old_id
 
 
 async def test_register_login_and_single_use(registration):

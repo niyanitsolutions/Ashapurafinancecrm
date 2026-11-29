@@ -17,9 +17,8 @@ import { useAuth } from "@/features/auth/useAuth";
 import { DocumentChecklist } from "@/features/customer/components/DocumentChecklist";
 import {
   assignApplication,
-  confirmDocument,
   getApplication,
-  getDocumentUploadUrl,
+  uploadApplicationDocument,
   listDocuments,
   rejectDocument,
   verifyDocument,
@@ -112,7 +111,7 @@ export function StaffApplicationDetailsPage({applicationIdOverride,onClose,onApp
       .catch((err) => {if(epoch.current===current)setError(getErrorMessage(err));});
     listDocuments(applicationId)
       .then(docs=>{if(epoch.current===current)setDocuments(docs);})
-      .catch(() => {if(epoch.current===current)setDocuments([]);});
+      .catch(err => {if(epoch.current===current){setDocuments([]);setError(getErrorMessage(err));}});
   },[applicationId]);
 
   useEffect(()=>{activeId.current=applicationId;setApplication(null);setDocuments([]);setError(null);load();const invalidate=()=>{activeId.current=undefined;epoch.current++;};return invalidate;},[applicationId,load]);
@@ -174,9 +173,7 @@ export function StaffApplicationDetailsPage({applicationIdOverride,onClose,onApp
     setError(null);
     setUploadingFor(documentTypeId);
     try {
-      const { upload_url, s3_key } = await getDocumentUploadUrl(applicationId, documentTypeId, file.name, file.type);
-      await fetch(upload_url, { method: "PUT", body: file, headers: { "Content-Type": file.type || "application/octet-stream" } });
-      await confirmDocument(applicationId, documentTypeId, file.name, s3_key, file.type, password, side);
+      await uploadApplicationDocument(applicationId, documentTypeId, file, password, side);
       setMessage("Document uploaded.");
       load();
     } catch (err) {

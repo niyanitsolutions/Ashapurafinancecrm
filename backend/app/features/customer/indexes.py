@@ -5,6 +5,7 @@ from pymongo.errors import OperationFailure
 
 
 async def ensure_customer_indexes(db: AsyncIOMotorDatabase[Any]) -> None:
+    await db.application_document_upload_tickets.create_index("expires_at", expireAfterSeconds=0)
     await db["customers"].create_index("customer_code", unique=True)
     await db.customers.create_index("pan_search_digest", sparse=True)
     await db.audit_logs.create_index([("metadata.application_id", 1), ("event_type", 1), ("created_at", -1)], name="application_assignment_history")

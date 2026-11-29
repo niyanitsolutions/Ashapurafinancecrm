@@ -51,11 +51,11 @@ class ApplicationWorkflowRepository(BaseRepository[ApplicationWorkflow]):
         )
         return self.model.model_validate(doc) if doc else None
 
-    async def find_by_application_id(self, application_id: str, *, include_deleted: bool = False) -> ApplicationWorkflow | None:
+    async def find_by_application_id(self, application_id: str, *, include_deleted: bool = False, session: Any = None) -> ApplicationWorkflow | None:
         query: dict[str, Any] = {"application_id": application_id}
         if not include_deleted:
             query["is_deleted"] = False
-        doc = await self.collection.find_one(query)
+        doc = await self.collection.find_one(query, session=session)
         return self.model.model_validate(doc) if doc else None
 
     async def find_existing_application_ids(self, case_type: str, *, include_deleted: bool = False) -> set[str]:

@@ -8,6 +8,7 @@ from app.core.response import ApiResponse, ResponseMeta
 from app.features.auth.models import Session
 from app.features.employee import mappers
 from app.features.employee.dependencies import CurrentUserDep, get_employee_service, require_owner
+from app.features.employee.reporting_scope import ReportingScope
 from app.features.employee.schemas import (
     ActivitySummaryResponse,
     BranchCreateRequest,
@@ -213,9 +214,26 @@ async def activate_employee(employee_id: str, service: EmployeeServiceDep, curre
     return ApiResponse[EmployeeDetailResponse].ok(mappers.to_detail(employee, *names))
 
 
+@router.get("/{employee_id}/reporting-scope", dependencies=[Depends(require_owner)])
+async def get_reporting_scope(employee_id: str, service: EmployeeServiceDep, current_user: CurrentUserDep) -> ApiResponse[ReportingScope]:
+    await service.get_employee(employee_id, current_user)
+    return ApiResponse.ok(await service.get_reporting_scope(employee_id))
+
+
+@router.put("/{employee_id}/reporting-scope", dependencies=[Depends(require_owner)])
+async def set_reporting_scope(employee_id: str, payload: ReportingScope, service: EmployeeServiceDep, current_user: CurrentUserDep) -> ApiResponse[ReportingScope]:
+    return ApiResponse.ok(await service.set_reporting_scope(employee_id, payload, current_user))
+
+
+@router.get("/{employee_id}/offboarding", dependencies=[Depends(require_owner)])
+async def offboarding_workload(employee_id: str, service: EmployeeServiceDep, current_user: CurrentUserDep) -> ApiResponse[dict[str, Any]]:
+    await service.get_employee(employee_id, current_user)
+    return ApiResponse.ok(await service.offboarding_workload(employee_id))
+
+
 @router.patch("/{employee_id}/deactivate", dependencies=[Depends(require_owner)])
-async def deactivate_employee(employee_id: str, service: EmployeeServiceDep, current_user: CurrentUserDep) -> ApiResponse[EmployeeDetailResponse]:
-    employee = await service.deactivate_employee(employee_id, current_user)
+async def deactivate_employee(employee_id: str, service: EmployeeServiceDep, current_user: CurrentUserDep, review_workload: bool = False) -> ApiResponse[EmployeeDetailResponse]:
+    employee = await service.deactivate_employee(employee_id, current_user, review_workload=review_workload)
     names = await service.resolve_master_data_names(employee)
     return ApiResponse[EmployeeDetailResponse].ok(mappers.to_detail(employee, *names))
 

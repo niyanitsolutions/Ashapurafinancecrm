@@ -27,6 +27,20 @@ async def call_bulk(client, headers, path, ids, employee, *, reassign=False):
     )
 
 
+async def test_rotation_includes_enabled_employee_membership(team):
+    db, owner, employees, _ = team
+    employee, _ = employees[0]
+    eid = employee.require_id()
+    await db.users.update_one({"_id": ObjectId(employee.user_id)}, {"$set": {
+        "role": "customer", "employee_access": {"enabled": True},
+    }})
+    assignment = AutoAssignment(db)
+    await assignment.save(AssignmentSettings(enabled=True, employee_ids=[eid]), owner)
+    assert (await make_lead(team, 88)).assigned_to == eid
+    await db.users.update_one({"_id": ObjectId(employee.user_id)}, {"$set": {"employee_access.enabled": False}})
+    assert not await assignment.active(eid)
+
+
 async def test_bulk_fresh_partial_preview_commit_idempotency_and_stage(
     team, client, owner_headers
 ):

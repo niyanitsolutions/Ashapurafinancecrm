@@ -1,4 +1,7 @@
 import { useEffect, useState } from "react";
+import { OffboardingWorkload } from "../components/OffboardingWorkload";
+import { ReportingScopeEditor } from "../components/ReportingScopeEditor";
+import { useAuth } from "@/features/auth/useAuth";
 import { useNavigate, useParams } from "react-router-dom";
 import { Button } from "@/components/buttons/Button";
 import { SimplePageLayout } from "@/components/layout/SimplePageLayout";
@@ -46,10 +49,12 @@ const TABS: { key: Tab; label: string }[] = [
 ];
 
 export function EmployeeDetailsPage() {
+  const { role } = useAuth();
   const { employeeId } = useParams<{ employeeId: string }>();
   const navigate = useNavigate();
   const [employee, setEmployee] = useState<EmployeeDetail | null>(null);
   const [tab, setTab] = useState<Tab>("basic");
+  const [offboarding, setOffboarding] = useState(false);
   const [message, setMessage] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [confirmAction, setConfirmAction] = useState<"reset-password" | "force-logout" | null>(null);
@@ -132,7 +137,7 @@ export function EmployeeDetailsPage() {
           <h3 className="text-sm font-semibold text-text/70">Actions</h3>
 
           {employee.status === "active" ? (
-            <ActionButton onClick={() => runAction(() => deactivateEmployee(employeeId), "Employee deactivated.")}>Deactivate</ActionButton>
+            <ActionButton onClick={() => setOffboarding(true)}>Review offboarding</ActionButton>
           ) : (
             <ActionButton onClick={() => runAction(() => activateEmployee(employeeId), "Employee activated.")}>Activate</ActionButton>
           )}
@@ -140,6 +145,15 @@ export function EmployeeDetailsPage() {
           <ActionButton onClick={() => setConfirmAction("force-logout")}>Force Logout</ActionButton>
         </div>
       </div>
+
+      {role === "owner" && <ReportingScopeEditor key={employeeId} employeeId={employeeId} />}
+      {offboarding && <section className="rounded-card border border-border bg-card p-4" aria-label="Review offboarding">
+        <h2 className="mb-3 font-semibold">Review offboarding</h2>
+        <OffboardingWorkload id={employeeId} deactivate={async () => {
+          await runAction(() => deactivateEmployee(employeeId, true), "Employee deactivated.");
+          setOffboarding(false);
+        }} />
+      </section>}
 
       <ConfirmDialog
         open={confirmAction === "reset-password"}

@@ -59,7 +59,7 @@ def _perm(action: str) -> Any:
     return require_permission(_MODULE, _RESOURCE, action)
 
 
-async def _detail(service: LeadService, lead: Any, source_map: dict, product_map: dict, employee_map: dict, actor_name_map: dict) -> LeadDetailResponse:
+async def _detail(service: LeadService, lead: Any, source_map: dict[str, str], product_map: dict[str, str], employee_map: dict[str, str], actor_name_map: dict[str, str]) -> LeadDetailResponse:
     # Phase 3 (decision 126) — document-collection summary always computed for the detail
     # response (cheap at single-lead granularity); zeros/None when no Application exists.
     summary = await service.get_document_collection_summary(lead)

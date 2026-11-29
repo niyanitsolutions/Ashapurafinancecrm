@@ -193,12 +193,15 @@ class AuthService:
             raise InvalidTicketError("This link/ticket is invalid or has expired.")
 
         jti = payload.get("jti")
+        mobile = payload.get("sub")
+        if not isinstance(jti, str) or not jti or not isinstance(mobile, str) or not mobile:
+            raise InvalidTicketError("This link/ticket is invalid or has expired.")
         used_key = f"{_USED_TICKET_KEY_PREFIX}:{jti}"
         first_use = await self._redis.set(used_key, 1, nx=True, ex=60 * 60)
         if not first_use:
             raise InvalidTicketError("This link/ticket has already been used.")
 
-        return payload["sub"]
+        return mobile
 
     async def activate_user_with_password(self, *, mobile: str, new_password: str) -> User:
         """Sets a password and marks the account active + mobile-verified — the shared
@@ -294,7 +297,7 @@ class AuthService:
             raise AccountLockedError("Account is temporarily locked due to too many failed attempts.")
 
         user = await self._users.find_by_mobile(mobile)
-        if user and login_role:
+        if user and (login_role or user.customer_pin_access):
             from app.features.auth.role_context import effective_user
 
             try:
@@ -352,7 +355,7 @@ class AuthService:
             if user.role != "customer":
                 raise InvalidCredentialsError("PIN sign-in is available only for customers.")
             current = await self._users.find_by_id(user.require_id())
-            if not current or current.role != "customer" or current.status != "active" or current.pin_hash != user.pin_hash or current.pin_epoch != user.pin_epoch:
+            if not current or not (current.role == "customer" or (current.role == "employee" and current.customer_pin_access)) or current.status != "active" or current.pin_hash != user.pin_hash or current.pin_epoch != user.pin_epoch:
                 raise InvalidCredentialsError("PIN changed. Please log in again.")
         user_id = user.require_id()
         request_key = (

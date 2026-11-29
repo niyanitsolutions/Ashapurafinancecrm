@@ -16,8 +16,8 @@ export function BirthDateInput({ id, value, required, onChange }: {
         onChange={event => {
           const text = event.target.value;
           setDraft(text);
-          const parts = /^(\d{2})-(\d{2})-(\d{4})$/.exec(text);
-          onChange(parts ? `${parts[3]}-${parts[2]}-${parts[1]}` : text ? "invalid date" : "");
+          const parts = /^(\d{2})([-/])(\d{2})\2(\d{4})$/.exec(text);
+          onChange(parts ? `${parts[4]}-${parts[3]}-${parts[1]}` : text ? "invalid date" : "");
         }} />
       <label className="relative flex h-10 w-10 items-center justify-center rounded border border-border">
         <span aria-hidden="true">📅</span>

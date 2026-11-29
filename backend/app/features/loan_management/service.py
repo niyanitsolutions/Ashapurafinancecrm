@@ -314,6 +314,8 @@ class LoanCaseService:
     # ---------------------------------------------------------------- assignment
 
     async def assign_case(self, case_id: str, employee_id: str, actor: User) -> ApplicationWorkflow:
+        from app.features.employee.assignment_guard import assignment_transaction
+
         case = await self._workflows.find_by_id(case_id)
         if case is None or case.case_type != CaseType.LOAN:
             raise NotFoundError("Loan case not found.")
@@ -327,10 +329,18 @@ class LoanCaseService:
             raise ForbiddenError("Only an Owner can reassign a case that's already assigned to someone.")
         if await self._employees.find_by_id(employee_id) is None:
             raise ValidationError("Unknown employee_id.")
-        is_reassignment = case.assigned_to is not None
-        updated = await self._workflows.update(case_id, {"assigned_to": employee_id}, updated_by=actor.require_id())
-        if updated is None:
-            raise NotFoundError("Loan case not found.")
+        async with assignment_transaction(self._db, employee_id) as session:
+            current = await self._workflows.find_by_application_id(case.application_id, session=session)
+            if current is None or current.id != case.id:
+                raise NotFoundError("Loan case not found.")
+            if actor.role != OWNER and current.assigned_to is not None:
+                raise ForbiddenError("Only an Owner can reassign a case that's already assigned to someone.")
+            is_reassignment = current.assigned_to is not None
+            updated = await self._workflows.update(case_id, {"assigned_to": employee_id}, updated_by=actor.require_id(), session=session)
+            if updated is None:
+                raise NotFoundError("Loan case not found.")
+            mirrored = await self._applications.update(case.application_id, {"assigned_to": employee_id},
+                                                       updated_by=actor.require_id(), session=session)
         await write_audit_log(
             self._db, event_type=WorkflowAuditEvent.CASE_REASSIGNED if is_reassignment else WorkflowAuditEvent.CASE_ASSIGNED,
             user_id=actor.require_id(), metadata={"application_workflow_id": case_id, "employee_id": employee_id},
@@ -338,7 +348,7 @@ class LoanCaseService:
         # Assignment-consistency fix — see module docstring. Mirrors this reassignment
         # onto the Application the case came from, so Customer Applications / the
         # Customer View can never show a different assignee than this case does.
-        if await self._applications.update(case.application_id, {"assigned_to": employee_id}, updated_by=actor.require_id()) is not None:
+        if mirrored is not None:
             await write_audit_log(
                 self._db, event_type=AuditEvent.APPLICATION_ASSIGNED, user_id=actor.require_id(),
                 metadata={"application_id": case.application_id, "employee_id": employee_id},
@@ -423,8 +433,9 @@ class LoanCaseService:
                 await self._assert_additional_documents_complete(case_id)
             updated = await self._engine.transition(case, new_status, actor, remarks=remarks)
             if new_status == LoanStatus.REJECTED:
-                updated = await self._workflows.update(case_id, {"rejection_reason": remarks}, updated_by=actor.require_id())
-                assert updated is not None
+                rejected = await self._workflows.update(case_id, {"rejection_reason": remarks}, updated_by=actor.require_id())
+                assert rejected is not None
+                updated = rejected
                 # Reject → Re-Eligibility scheduling (production add-on). The frontend
                 # popup always sends an explicit choice; a caller that omits it defaults
                 # to "No" (never automatically Re-Eligible) — the safe default, never a

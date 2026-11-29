@@ -3,6 +3,7 @@ import { useDashboardFilters, type DashboardFilters, type DashboardRange } from 
 import { Icon } from "@/theme/icons";
 
 const RANGE_LABELS: Record<DashboardRange, string> = {
+  today: "Today", yesterday: "Yesterday", last_30_days: "Last 30 Days",
   this_week: "This Week", last_week: "Last Week", this_month: "This Month",
   last_month: "Last Month", last_3_months: "Last 3 Months", last_6_months: "Last 6 Months",
   last_1_year: "Last 1 Year", custom: "Custom",

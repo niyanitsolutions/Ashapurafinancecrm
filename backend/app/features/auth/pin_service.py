@@ -102,6 +102,9 @@ async def limit(db: Any, key: str, maximum: int, seconds: int) -> None:
         raise RateLimitedError("Too many attempts. Please wait before trying again.")
 
 
+CUSTOMER_PIN_IDENTITY = {"$or": [{"role": "customer"}, {"role": "employee", "customer_pin_access": True}]}
+
+
 class PinService:
     def __init__(self, auth: Any):
         self.auth = auth
@@ -110,7 +113,7 @@ class PinService:
     async def account(self, mobile: str) -> dict[str, Any] | None:
         row = await self.db.users.find_one(
             {
-                "role": "customer",
+                **CUSTOMER_PIN_IDENTITY,
                 "mobile": mobile,
                 "is_deleted": False,
                 "status": {"$in": ["active", "pending_password"]},
@@ -260,7 +263,15 @@ class PinService:
             and not existing_identity.get("pin_hash")
             and not existing_identity.get("is_mobile_verified")
         )
-        if registration and existing_identity and not reserved_referral:
+        employee_registration = bool(existing_identity and existing_identity.get("role") == "employee"
+                                     and existing_identity.get("status") == "active"
+                                     and not existing_identity.get("is_deleted")
+                                     and not existing_identity.get("customer_pin_access"))
+        if employee_registration and existing_identity:
+            employee_registration = bool(await self.db.employees.find_one(
+                {"user_id": str(existing_identity["_id"]), "is_deleted": False, "status": "active"}, {"_id": 1}
+            ))
+        if registration and existing_identity and not reserved_referral and not employee_registration:
             await self.db.auth_pin_challenges.update_one(
                 {"_id": slot, "authorization_hash": digest(token), "state": "verified"},
                 {"$set": {"state": "consumed"}, "$unset": {"authorization_hash": ""}},
@@ -287,7 +298,7 @@ class PinService:
             await self.db.users.find_one(
                 {
                     "_id": ObjectId(proof["user_id"]),
-                    "role": "customer",
+                    **CUSTOMER_PIN_IDENTITY,
                     "is_deleted": False,
                     "status": {"$in": ["active", "pending_password"]},
                 }
@@ -334,7 +345,7 @@ class PinService:
         changed = await self.db.users.find_one_and_update(
             {
                 "_id": user["_id"],
-                "role": "customer",
+                "role": user["role"],
                 "pin_hash": user.get("pin_hash"),
                 "status": user["status"],
                 "is_deleted": False,
@@ -346,7 +357,7 @@ class PinService:
                     "pin_updated_at": now,
                     "mobile_verified_at": now,
                     "is_mobile_verified": True,
-                    "must_change_password": False,
+                    **({"must_change_password": False} if user["role"] == "customer" else {}),
                     "status": "active",
                     "failed_pin_attempts": 0,
                     "pin_locked_until": None,
@@ -357,7 +368,8 @@ class PinService:
         )
         if not changed:
             raise ConflictError("Account changed. Request a new verification.")
-        await self.auth.revoke_all_sessions_for_user(str(user["_id"]))
+        if user["role"] == "customer" and not user.get("employee_access"):
+            await self.auth.revoke_all_sessions_for_user(str(user["_id"]))
         await write_audit_log(
             self.db,
             event_type="pin_configured" if initial else "pin_reset",
@@ -374,13 +386,13 @@ class PinService:
         await limit(self.db, "pin-login-mobile:" + body.mobile, 10, 900)
         now = utc_now()
         await self.db.users.update_one(
-            {"mobile": body.mobile, "role": "customer", "pin_locked_until": {"$lte": now}},
+            {"mobile": body.mobile, **CUSTOMER_PIN_IDENTITY, "pin_locked_until": {"$lte": now}},
             {"$set": {"failed_pin_attempts": 0, "pin_locked_until": None}},
         )
         user = await self.db.users.find_one_and_update(
             {
                 "mobile": body.mobile,
-                "role": "customer",
+                **CUSTOMER_PIN_IDENTITY,
                 "status": "active",
                 "is_deleted": False,
                 "pin_hash": {"$type": "string"},
@@ -428,7 +440,7 @@ class PinService:
         fresh = await self.db.users.find_one_and_update(
             {
                 "_id": user["_id"],
-                "role": "customer",
+                **CUSTOMER_PIN_IDENTITY,
                 "pin_hash": user["pin_hash"],
                 "status": "active",
                 "is_deleted": False,
@@ -441,13 +453,16 @@ class PinService:
         )
         if not fresh:
             raise UnauthorizedError("Account changed. Please log in again.")
+        from app.features.auth.role_context import effective_user
+
+        customer = await effective_user(self.db, User.model_validate(fresh), "customer")
         await enforce_geo_fence(
             self.db,
-            actor=User.model_validate(fresh),
+            actor=customer,
             activity=GeoActivity.LOGIN,
             latitude=body.latitude,
             longitude=body.longitude,
         )
         return await self.auth.issue_session(
-            user=User.model_validate(fresh), ctx=ctx, login_method="pin"
+            user=customer, ctx=ctx, login_method="pin"
         )

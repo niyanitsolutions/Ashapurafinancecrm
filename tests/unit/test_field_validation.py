@@ -6,8 +6,16 @@ logic permanent regression protection, since it's the one piece every portal's d
 form relies on to reject bad data.
 """
 
-from app.features.customer.field_validation import is_field_visible, validate_field_value, validate_form_data
-from app.features.customer.models import FieldCondition, FieldValidation, FormFieldDefinition
+from app.features.customer.field_validation import (
+    is_field_visible,
+    validate_field_value,
+    validate_form_data,
+)
+from app.features.customer.models import (
+    FieldCondition,
+    FieldValidation,
+    FormFieldDefinition,
+)
 
 
 def _field(key: str, **kwargs) -> FormFieldDefinition:
@@ -21,7 +29,13 @@ def test_field_with_no_condition_is_always_visible():
 
 
 def test_application_birth_date_is_a_real_nonfuture_iso_day():
+    from app.features.customer.field_validation import normalize_field_value
+
     field = _field("date_of_birth", field_type="date", required=False)
+    for text in ("29/02/2004", "29-02-2004"):
+        assert normalize_field_value(field, text) == "2004-02-29"
+    for text in ("29/02-2004", "29/02/1900"):
+        assert validate_field_value(field, normalize_field_value(field, text))
     for valid in ("", "2000-02-29", "2004-05-29"):
         assert validate_field_value(field, valid) is None
     for invalid in ("1900-02-29", "2004-04-31", "9999-01-01", "05-06-2004", "20040529"):

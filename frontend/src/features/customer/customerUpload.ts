@@ -10,6 +10,7 @@ export async function uploadCustomerDocument(applicationId: string, typeId: stri
     const xhr = new XMLHttpRequest();
     xhr.open("PUT", upload_url);
     xhr.setRequestHeader("Content-Type", file.type || "application/octet-stream");
+    xhr.setRequestHeader("If-None-Match", "*");
     xhr.timeout = 120000;
     xhr.upload.onprogress = event => {
       if (event.lengthComputable) onProgress?.(Math.min(99, Math.round(event.loaded / event.total * 100)));

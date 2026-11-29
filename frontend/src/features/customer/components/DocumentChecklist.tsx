@@ -3,6 +3,7 @@ import { groupBySection } from "@/components/forms/ProductSchemaForm";
 import { FileDropZone } from "@/components/uploads/FileDropZone";
 import { Button } from "@/components/buttons/Button";
 import type { ApplicationDocument, RequiredDocument } from "@/features/customer/api";
+import { apiRequest } from "@/shared/api/client";
 import { formatISTDateTime } from "@/shared/dateFormat";
 import { Icon, type IconName } from "@/theme/icons";
 
@@ -35,6 +36,30 @@ function UploadedDocumentCard({
 }) {
   const badge = STATUS_BADGE[doc.verification_status];
   const size = formatFileSize(doc.file_size_bytes);
+  const [accessError, setAccessError] = useState("");
+  const [opening, setOpening] = useState(false);
+
+  async function openDocument(action: "preview" | "download") {
+    const tab = window.open("about:blank", "_blank");
+    if (!tab) {
+      setAccessError("Allow pop-ups to open this document.");
+      return;
+    }
+    tab.opener = null;
+    setOpening(true);
+    setAccessError("");
+    try {
+      const { url } = await apiRequest<{ url: string }>(
+        `/applications/${doc.application_id}/documents/${doc.id}/access/${action}`,
+      );
+      tab.location.replace(url);
+    } catch {
+      tab.close();
+      setAccessError("Could not open this document. Check your access or try again.");
+    } finally {
+      setOpening(false);
+    }
+  }
   return (
     <div className="mt-2 flex items-start gap-3 rounded-md bg-text/5 p-2.5">
       {isImage(doc.content_type) && previewEnabled && doc.download_url ? (
@@ -66,8 +91,15 @@ function UploadedDocumentCard({
               Download
             </a>
           )}
+          {doc.authorized_actions?.filter(action => action !== "preview" || previewEnabled).map(action => (
+            <button key={action} type="button" disabled={opening} onClick={() => void openDocument(action)}
+              className="text-primary hover:underline text-xs font-medium">
+              {action === "preview" ? "Preview" : "Download"}
+            </button>
+          ))}
           {extraActions?.(doc)}
         </div>
+        {accessError && <p role="alert" className="text-xs text-danger">{accessError}</p>}
         {doc.verification_status === "rejected" && doc.rejection_reason && (
           <p className="mt-1 text-xs text-danger">Rejected — {doc.rejection_reason}. Please re-upload this document.</p>
         )}

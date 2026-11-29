@@ -507,9 +507,7 @@ class DocumentUploadUrlResponse(BaseModel):
 class ConfirmDocumentRequest(BaseModel):
     document_type_id: str
     file_name: str
-    # Accepted for backward compatibility with existing frontend callers, but never
-    # trusted — CustomerService.confirm_document re-derives the real S3 key server-side
-    # instead of persisting whatever a client sends here (see that method's docstring).
+    # Must identify the single-use upload ticket issued to the current actor.
     s3_key: str
     content_type: str | None = None
     # Bank Statement password — OPTIONAL, only meaningful when this document_type's own
@@ -525,6 +523,7 @@ class ConfirmDocumentRequest(BaseModel):
 
 
 class ApplicationDocumentResponse(BaseModel):
+    authorized_actions: list[str] | None = None
     id: str
     application_id: str
     document_type_id: str

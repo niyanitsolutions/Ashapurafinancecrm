@@ -3,7 +3,7 @@ import {mkdir,writeFile} from 'node:fs/promises';
 import {chromium} from '../frontend/node_modules/.cache/voice-ui-audit/node_modules/playwright/index.mjs';
 const origin='http://127.0.0.1:5175';
 const fixture=JSON.parse(process.env.AFS_ASSIGNMENT_FIXTURE);
-const output='docs/screenshots/assignment-enhancement-2026-11-20';
+const output=process.env.AFS_ASSIGNMENT_BROWSER_OUTPUT || 'docs/screenshots/assignment-enhancement-2026-11-20';
 await mkdir(output,{recursive:true});
 const browser=await chromium.launch({executablePath:'C:/Program Files/Google/Chrome/Application/chrome.exe',headless:true});
 const results=[];let stage='start';let activePage=null;const apiFailures=[];
@@ -22,16 +22,20 @@ try{
   await page.locator('#internal-mobile').fill('9000080000');await page.locator('#internal-password').fill('InitialPass1!');await page.getByRole('button',{name:'Log in',exact:true}).click();await page.waitForURL('**/dashboard');
   const employee=fixture.employees[(index+1)%fixture.employees.length];
   for(const [path,noun] of [['/leads','Leads'],['/leads/document-collection','Applications']]){
-   stage=`${noun}-${width}`;await page.goto(origin+path);await page.getByRole('checkbox',{name:'Select all',exact:true}).waitFor();
-   if(noun==='Applications')await page.getByText('Actual Applicant',{exact:true}).waitFor();
-   await page.getByRole('checkbox',{name:'Select all',exact:true}).check();await page.getByText(`1 ${noun} Selected`,{exact:true}).waitFor();
+   stage=`${noun}-${width}`;await page.goto(origin+path);
+   const isApplication=noun==='Applications';
+   const selection=page.getByRole('checkbox',{name:isApplication?'Select Actual Applicant':'Select all',exact:true});
+   const selectionSummary=isApplication?'1 Applications selected (maximum 100)':`1 ${noun} Selected`;
+   await selection.check();await page.getByText(selectionSummary,{exact:true}).waitFor();
    await page.getByRole('button',{name:'Assign Selected',exact:true}).click();
    await page.getByLabel('Select Employee',{exact:true}).selectOption(employee);
    await page.getByRole('checkbox',{name:'I explicitly authorize replacing existing assignments on the selected records.',exact:true}).check();
    await page.getByRole('button',{name:'Review assignments',exact:true}).click();await page.getByRole('button',{name:`Assign 1 ${noun}`,exact:true}).waitFor();
    await capture(page,`${noun.toLowerCase()}-preview`,width);
-   await page.getByRole('button',{name:`Assign 1 ${noun}`,exact:true}).click();await page.getByText('Successfully assigned: 1 · Skipped: 0 · Failed: 0',{exact:true}).waitFor();
-   assert.equal(await page.getByText(`1 ${noun} Selected`,{exact:true}).count(),0);
+   await page.getByRole('button',{name:`Assign 1 ${noun}`,exact:true}).click();
+   const resultText=isApplication?'Assigned: 1 | Skipped: 0 | Failed: 0':'Successfully assigned: 1 · Skipped: 0 · Failed: 0';
+   await page.getByText(resultText,{exact:true}).waitFor();
+   assert.equal(await page.getByText(selectionSummary,{exact:true}).count(),0);
    await capture(page,`${noun.toLowerCase()}-assigned`,width);
   }
   assert.deepEqual(errors,[]);results.push({width,result:'passed',journeys:['Fresh bulk preview/confirm','Document Collection actual seeded applicant name','Application bulk preview/confirm','selection cleared']});

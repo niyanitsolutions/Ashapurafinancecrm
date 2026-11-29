@@ -243,38 +243,52 @@ async def execute(
             else:
                 await service.deliver_event(collection, rid)
                 now = utc_now()
-                changed = await db[collection].find_one_and_update(
-                    {
-                        "_id": row["_id"],
-                        "is_deleted": False,
-                        "version": snapshot["version"],
-                        "assigned_to": snapshot["previous_employee"],
-                        "assignment_event_pending": {"$exists": False},
-                        **intake_filter(collection),
-                    },
-                    {
-                        "$set": {
-                            "assigned_to": employee,
-                            "assigned_by": actor.require_id(),
-                            "assigned_at": now,
-                            "assignment_origin": "bulk",
-                            "assignment_token": None,
-                            "assignment_pending": False,
-                            "auto_assignment_eligible": False,
-                            "assignment_event_pending": {
-                                "employee_id": employee,
-                                "old_employee_id": snapshot["previous_employee"],
-                                "sequence": operation,
-                                "source": "bulk",
-                                "actor_id": actor.require_id(),
-                                "at": now,
-                                "mirrors": snapshot.get("mirrors", []),
-                            },
+                async with await db.client.start_session() as session, session.start_transaction():
+                    active = await db.employees.update_one(
+                        {"_id": ObjectId(employee), "status": "active", "is_deleted": False},
+                        {"$inc": {"assignment_epoch": 1}},
+                        session=session,
+                    )
+                    if not active.matched_count:
+                        raise ConflictError("The receiving employee is no longer active.")
+                    changed = await db[collection].find_one_and_update(
+                        {
+                            "_id": row["_id"],
+                            "is_deleted": False,
+                            "version": snapshot["version"],
+                            "assigned_to": snapshot["previous_employee"],
+                            "assignment_event_pending": {"$exists": False},
+                            **intake_filter(collection),
                         },
-                        "$inc": {"version": 1},
-                    },
-                    return_document=ReturnDocument.AFTER,
-                )
+                        {
+                            "$set": {
+                                "assigned_to": employee,
+                                "assigned_by": actor.require_id(),
+                                "assigned_at": now,
+                                "assignment_origin": "bulk",
+                                "assignment_token": None,
+                                "assignment_pending": False,
+                                "auto_assignment_eligible": False,
+                                "assignment_event_pending": {
+                                    "employee_id": employee,
+                                    "old_employee_id": snapshot["previous_employee"],
+                                    "sequence": operation,
+                                    "source": "bulk",
+                                    "actor_id": actor.require_id(),
+                                    "at": now,
+                                    "mirrors": snapshot.get("mirrors", []),
+                                    "mirrors_committed": True,
+                                },
+                            },
+                            "$inc": {"version": 1},
+                        },
+                        return_document=ReturnDocument.AFTER,
+                        session=session,
+                    )
+                    if changed:
+                        await service.sync_assignment_mirrors(
+                            changed["assignment_event_pending"], session=session
+                        )
                 if changed:
                     await service.deliver_event(collection, rid)
                     result.update(status="assigned", reason="Assigned")
@@ -291,7 +305,13 @@ async def execute(
                 reason="Assignment could not be completed; refresh to review before retrying",
             )
             try:
-                current = await db[collection].find_one({"_id": ObjectId(rid)}, {"assignment_event_pending": 1}) if ObjectId.is_valid(rid) else None
+                current = (
+                    await db[collection].find_one(
+                        {"_id": ObjectId(rid)}, {"assignment_event_pending": 1}
+                    )
+                    if ObjectId.is_valid(rid)
+                    else None
+                )
             except PyMongoError:
                 current = None
             if (current or {}).get("assignment_event_pending", {}).get("sequence") == operation:

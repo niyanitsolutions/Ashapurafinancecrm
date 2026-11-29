@@ -32,6 +32,7 @@ class User(BaseDocument):
     mobile: str
     provisioning_source: str | None = None
     employee_access: dict[str, Any] | None = Field(default=None, repr=False)
+    customer_pin_access: bool = False
     role: str = Field(pattern=f"^({'|'.join(ALL_ROLES)})$")
     password_hash: str | None = None
     pin_hash: str | None = Field(default=None, repr=False)
