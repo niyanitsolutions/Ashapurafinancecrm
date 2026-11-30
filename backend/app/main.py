@@ -97,36 +97,40 @@ from app.middleware.security_headers import SecurityHeadersMiddleware
 @asynccontextmanager
 async def lifespan(_app: FastAPI) -> AsyncIterator[None]:
     configure_logging(process="app")
-    await ensure_auth_indexes(get_database())
-    await ensure_employee_indexes(get_database())
-    await ensure_access_control_indexes(get_database())
-    await ensure_geo_fencing_indexes(get_database())
-    await ensure_system_settings_indexes(get_database())
-    await ensure_dashboard_indexes(get_database())
-    # Catalog entries are code-backed definitions, not grants or business data.
-    # Installing them here prevents a normal release from silently hiding the module
-    # when an environment has not separately run the manual seed/migration script.
-    await install_daily_operations_catalog(get_database())
-    await ensure_invoice_indexes(get_database())
-    await initialize_voice_module(get_database())
-    await ensure_lead_indexes(get_database())
-    await ensure_customer_indexes(get_database())
-    await ensure_workflow_engine_indexes(get_database())
-    await ensure_loan_management_indexes(get_database())
-    await ensure_reminders_indexes(get_database())
-    await ensure_referral_partner_management_indexes(get_database())
-    await ensure_reporting_indexes(get_database())
-    await ensure_integrations_indexes(get_database())
-    await ensure_lead_capture_indexes(get_database())
-    await ensure_communication_indexes(get_database())
-    await ensure_owner_indexes(get_database())
-    await ensure_support_indexes(get_database())
-    await ensure_messaging_indexes(get_database())
-    await ensure_recruitment_indexes(get_database())
-    await ensure_bin_indexes(get_database())
-    yield
-    await close_client()
-    await close_redis()
+    try:
+        await ensure_auth_indexes(get_database())
+        await ensure_employee_indexes(get_database())
+        await ensure_access_control_indexes(get_database())
+        await ensure_geo_fencing_indexes(get_database())
+        await ensure_system_settings_indexes(get_database())
+        await ensure_dashboard_indexes(get_database())
+        # Catalog entries are code-backed definitions, not grants or business data.
+        # Installing them here prevents a normal release from silently hiding the module
+        # when an environment has not separately run the manual seed/migration script.
+        await install_daily_operations_catalog(get_database())
+        await ensure_invoice_indexes(get_database())
+        await initialize_voice_module(get_database())
+        await ensure_lead_indexes(get_database())
+        await ensure_customer_indexes(get_database())
+        await ensure_workflow_engine_indexes(get_database())
+        await ensure_loan_management_indexes(get_database())
+        await ensure_reminders_indexes(get_database())
+        await ensure_referral_partner_management_indexes(get_database())
+        await ensure_reporting_indexes(get_database())
+        await ensure_integrations_indexes(get_database())
+        await ensure_lead_capture_indexes(get_database())
+        await ensure_communication_indexes(get_database())
+        await ensure_owner_indexes(get_database())
+        await ensure_support_indexes(get_database())
+        await ensure_messaging_indexes(get_database())
+        await ensure_recruitment_indexes(get_database())
+        await ensure_bin_indexes(get_database())
+        yield
+    finally:
+        try:
+            await close_client()
+        finally:
+            await close_redis()
 
 
 def create_app() -> FastAPI:

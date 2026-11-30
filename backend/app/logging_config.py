@@ -16,7 +16,10 @@ _FORMAT = "%(asctime)s %(levelname)s [%(name)s] %(message)s"
 def _rotating_handler(filename: str, level: int) -> logging.Handler:
     LOG_DIR.mkdir(exist_ok=True)
     handler = logging.handlers.RotatingFileHandler(
-        LOG_DIR / filename, maxBytes=_MAX_BYTES, backupCount=_BACKUP_COUNT
+        LOG_DIR / filename,
+        maxBytes=_MAX_BYTES,
+        backupCount=_BACKUP_COUNT,
+        encoding="utf-8",
     )
     handler.setLevel(level)
     handler.setFormatter(logging.Formatter(_FORMAT))
@@ -27,16 +30,23 @@ def configure_logging(*, process: str = "app") -> None:
     root = logging.getLogger()
     root.setLevel(logging.INFO)
 
-    root.addHandler(_rotating_handler("application.log", logging.INFO))
-    root.addHandler(_rotating_handler("error.log", logging.ERROR))
+    # App factories/lifespan restarts must not duplicate handlers or file writes.
+    if any(getattr(handler, "afs_process", None) == process for handler in root.handlers):
+        return
+
+    application = _rotating_handler(
+        "worker.log" if process == "worker" else "application.log", logging.INFO
+    )
+    application.afs_process = process  # type: ignore[attr-defined]
+    root.addHandler(application)
+    root.addHandler(
+        _rotating_handler("worker-error.log" if process == "worker" else "error.log", logging.ERROR)
+    )
 
     console = logging.StreamHandler()
     console.setFormatter(logging.Formatter(_FORMAT))
     root.addHandler(console)
 
-    if process == "worker":
-        worker_logger = logging.getLogger("afs.worker")
-        worker_logger.addHandler(_rotating_handler("worker.log", logging.INFO))
-    else:
+    if process != "worker":
         access_logger = logging.getLogger("afs.access")
         access_logger.addHandler(_rotating_handler("access.log", logging.INFO))

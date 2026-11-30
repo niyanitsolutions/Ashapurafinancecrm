@@ -115,7 +115,11 @@ class Settings(BaseSettings):
                 "refusing to start with the placeholder or a short value."
             )
         if self.debug:
-            raise ValueError("DEBUG must be false in production — it disables the app's safe error handler.")
+            raise ValueError(
+                "DEBUG must be false in production — it disables the app's safe error handler."
+            )
+        if self.otp_mode != "production":
+            raise ValueError("OTP_MODE must be production in production.")
         if not self.encryption_key or len(self.encryption_key) < 32:
             raise ValueError(
                 "ENCRYPTION_KEY must be a real, high-entropy secret (>= 32 characters) in production — "

@@ -1,0 +1,89 @@
+name: afs-crm-production
+
+# Standalone production topology. MongoDB must be an authenticated replica set;
+# Redis must be a private, persistent service. Neither database is published here.
+x-backend: &backend
+  image: afs-crm-backend:${AFS_IMAGE_TAG:?Set an immutable release tag}
+  build:
+    context: ..
+    dockerfile: docker/backend/Dockerfile
+  env_file:
+    - ${AFS_ENV_FILE:?Set the absolute path of the secured production environment file}
+  environment:
+    APP_ENV: production
+    DEBUG: "false"
+    OTP_MODE: production
+    TRUSTED_PROXY_IPS: ${AFS_PROXY_IP:?Set the reserved nginx IP in the isolated application network}
+  networks: [application]
+  init: true
+  restart: unless-stopped
+  stop_grace_period: 60s
+  security_opt:
+    - no-new-privileges:true
+  cap_drop: [ALL]
+  volumes:
+    - voice_recordings:/var/lib/afs/voice-recordings
+
+services:
+  backend:
+    <<: *backend
+    volumes:
+      - voice_recordings:/var/lib/afs/voice-recordings
+      - api_logs:/app/logs
+    healthcheck:
+      test: [CMD, python, -c, "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/api/v1/health', timeout=7).read()"]
+      interval: 15s
+      timeout: 10s
+      retries: 3
+      start_period: 90s
+  worker:
+    <<: *backend
+    command: [arq, app.worker.worker_settings.WorkerSettings]
+    volumes:
+      - voice_recordings:/var/lib/afs/voice-recordings
+      - worker_logs:/app/logs
+    depends_on:
+      backend:
+        condition: service_healthy
+    healthcheck:
+      test: [CMD, arq, --check, app.worker.worker_settings.WorkerSettings]
+      interval: 15s
+      timeout: 10s
+      retries: 3
+      start_period: 30s
+  nginx:
+    image: afs-crm-frontend:${AFS_IMAGE_TAG:?Set an immutable release tag}
+    build:
+      context: ..
+      dockerfile: docker/nginx/Dockerfile
+      target: production
+    environment:
+      AFS_EDGE_PROXY_IP: ${AFS_EDGE_PROXY_IP:?Set the approved host edge proxy gateway IP}
+    networks:
+      application:
+        ipv4_address: ${AFS_PROXY_IP:?Set the reserved nginx IP}
+    init: true
+    restart: unless-stopped
+    # TLS is terminated by the owner's approved edge proxy, never by a Vite server.
+    ports: ["127.0.0.1:${AFS_HTTP_PORT:-8080}:80"]
+    depends_on:
+      backend:
+        condition: service_healthy
+    healthcheck:
+      test: [CMD, wget, -q, -O, /dev/null, http://127.0.0.1/]
+      interval: 15s
+      timeout: 5s
+      retries: 3
+    stop_grace_period: 30s
+
+volumes:
+  api_logs:
+  worker_logs:
+  voice_recordings:
+
+networks:
+  application:
+    ipam:
+      config:
+        - subnet: ${AFS_PRIVATE_SUBNET:?Set an owner-approved unused application subnet}
+          gateway: ${AFS_EDGE_PROXY_IP:?Set the approved host edge proxy gateway IP}

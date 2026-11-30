@@ -16,15 +16,19 @@ Reuses `test_case_status_control.py`'s own fixtures (`_seed_workflow_definitions
 what every Top Up action needs (`edit` for schedule/move, `approve` for disburse).
 """
 
-from datetime import UTC, datetime
+from datetime import UTC, date, datetime
 
-from app.utils.datetime import add_calendar_months, ensure_utc, ist_date_to_utc_midnight, to_ist
+from app.utils.datetime import (
+    add_calendar_months,
+    ensure_utc,
+    ist_date_to_utc_midnight,
+    to_ist,
+)
 from test_case_status_control import (
     _create_employee,
     _grant_case_permission,
     _loan_case,
     _login,
-    _seed_product_and_form,
     _seed_workflow_definitions,
 )
 
@@ -86,9 +90,13 @@ async def _backdate_disbursed_at(mock_db, application_id: str, disbursed_at: dat
     """Legitimate, minimal test-only exception (mirrors `_loan_case`'s own document-
     verification backdoor): the real pipeline always disburses "now", but the whole
     point of Top Up eligibility is a FUTURE-dated automatic trigger — backdating lets a
-    single test exercise "eligibility already reached" without waiting real months."""
+    single test exercise "eligibility already reached" without waiting real months.
+    A single-tranche fixture must backdate both original and latest anchors."""
     result = await mock_db["application_workflows"].update_one(
-        {"application_id": application_id}, {"$set": {"loan_details.disbursed_at": disbursed_at}}
+        {"application_id": application_id}, {"$set": {
+            "loan_details.disbursed_at": disbursed_at,
+            "loan_details.last_disbursed_at": disbursed_at,
+        }}
     )
     assert result.matched_count == 1
 
@@ -160,7 +168,7 @@ async def test_schedule_top_up_custom_valid_date_accepted(client, mock_db, owner
     )
     assert r.status_code == 200, r.text
     eligibility = to_ist(datetime.fromisoformat(r.json()["data"]["loan_details"]["top_up_eligibility_date"]))
-    assert eligibility.date() == ist_date_to_utc_midnight(datetime(2026, 12, 15).date()).astimezone(eligibility.tzinfo).date()
+    assert eligibility.date() == ist_date_to_utc_midnight(date(2026, 12, 15)).astimezone(eligibility.tzinfo).date()
 
 
 async def test_schedule_top_up_custom_date_before_disbursement_rejected(client, mock_db, owner_headers, master_data):

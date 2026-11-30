@@ -20,6 +20,10 @@ class UnitSession:
     def start_transaction(self):
         return self
 
+    async def with_transaction(self, callback):
+        # Unit adapter executes once; real replica-set tests prove retry behavior.
+        return await callback(self)
+
 
 def enable_unit_sessions(monkeypatch):
     async def start_session(self):

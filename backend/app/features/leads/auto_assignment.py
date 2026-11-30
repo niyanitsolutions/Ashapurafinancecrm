@@ -6,10 +6,11 @@ from datetime import timedelta
 from typing import Any
 
 from bson import ObjectId
-from motor.motor_asyncio import AsyncIOMotorDatabase
+from motor.motor_asyncio import AsyncIOMotorClientSession, AsyncIOMotorDatabase
 from pydantic import BaseModel, ConfigDict, Field
 from pymongo import ReturnDocument
 from pymongo.errors import PyMongoError
+from pymongo.results import UpdateResult
 
 from app.constants.roles import OWNER
 from app.core.exceptions import ConflictError, ForbiddenError, ValidationError
@@ -44,6 +45,7 @@ class AutoAssignment:
                 ("employee_ids", []),
                 ("version", 0),
                 ("sequence", 0),
+                ("distribution_pending", False),
             )
         }
 
@@ -76,6 +78,8 @@ class AutoAssignment:
                     "employee_ids": payload.employee_ids,
                     "updated_by": actor.require_id(),
                     "updated_at": utc_now(),
+                    "distribution_pending": payload.enabled,
+                    "distribution_after": {},
                 },
                 "$inc": {"version": 1},
             },
@@ -368,7 +372,7 @@ class AutoAssignment:
                                 "previous_employee": document.get("assigned_to"),
                             }
                         )
-            async with await self.db.client.start_session() as session, session.start_transaction():
+            async def commit_assignment(session: AsyncIOMotorClientSession) -> UpdateResult:
                 employee = await self.db.employees.update_one(
                     {"_id": ObjectId(selected), "status": "active", "is_deleted": False},
                     {"$inc": {"assignment_epoch": 1}},
@@ -421,6 +425,12 @@ class AutoAssignment:
                         },
                         session=session,
                     )
+                return result
+
+            # Motor retries transient write conflicts and uncertain commits without
+            # reserving another rotation slot or publishing an event twice.
+            async with await self.db.client.start_session() as session:
+                result: UpdateResult = await session.with_transaction(commit_assignment)
             if result.modified_count:
                 await self.deliver_event(collection, record_id)
         except Exception:  # noqa: BLE001 -- intake must survive assignment/notification failures
@@ -587,6 +597,28 @@ class AutoAssignment:
 
     async def recover(self) -> dict[str, int]:
         counts = {"retried": 0, "events": 0}
+        configuration = await self.db.auto_assignment_settings.find_one({"_id": "default"})
+        if configuration and configuration.get("enabled") and configuration.get("distribution_pending"):
+            checkpoints = dict(configuration.get("distribution_after") or {})
+            finished = True
+            for collection in ("leads", "applications"):
+                distribution_query = {**intake_filter(collection), "assigned_to": None}
+                if checkpoints.get(collection):
+                    distribution_query["_id"] = {"$gt": checkpoints[collection]}
+                rows = await self.db[collection].find(distribution_query).sort("_id", 1).limit(100).to_list(100)
+                for row in rows:
+                    if await eligible_record(self.db, collection, row):
+                        await self.db[collection].update_one(
+                            {"_id": row["_id"], "assigned_to": None, "is_deleted": False},
+                            {"$set": {"auto_assignment_eligible": True, "assignment_pending": True, "assignment_attempts": 0}},
+                        )
+                if rows:
+                    checkpoints[collection] = rows[-1]["_id"]
+                finished = finished and len(rows) < 100
+            await self.db.auto_assignment_settings.update_one(
+                {"_id": "default", "version": configuration["version"]},
+                {"$set": {"distribution_after": checkpoints, "distribution_pending": not finished}},
+            )
         owner = await self.db.users.find_one(
             {"role": OWNER, "status": "active", "is_deleted": False}
         )

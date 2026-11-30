@@ -1,0 +1,179 @@
+{
+  "generated_utc": "2026-11-30T11:57:11.928098+00:00",
+  "local_validation": "COMPLETE",
+  "production_decision": "NOT READY",
+  "deployed_runtime_verified": false,
+  "docker_images_built_and_verified": false,
+  "production_access_or_deployment_performed": false,
+  "authorization_boundary": "Local synthetic validation only; owner requested no further Docker runs.",
+  "tests": {
+    "whole_backend": {
+      "passed": 1855,
+      "skipped": 140,
+      "exit_code": 0,
+      "duration_seconds": 1204.6,
+      "log": "scripts/dev/.local-run/afs-local-backend-serial.log",
+      "log_sha256": "0a818f4f60a3be671d7e0f8717111aa6cbfed2265e95a85a824078269379ca4d",
+      "pytest_exit_code": 0
+    },
+    "complete_integrated": {
+      "passed": 72,
+      "skipped": 0,
+      "exit_code": 0,
+      "duration_seconds": 776.34,
+      "log": "scripts/dev/.local-run/afs-local-integrated-release.log",
+      "log_sha256": "e671e6320937116ba3f16160e6f55086d0f537393246023df3b872dfe306558d",
+      "pytest_exit_code": 0
+    },
+    "whole_frontend": {
+      "passed": 548,
+      "skipped": 0,
+      "exit_code": 0,
+      "duration_seconds": 265.04,
+      "log": "scripts/dev/.local-run/afs-local-frontend-confirmed.log",
+      "log_sha256": "b7792190f12c0d768fef1d91b69fbd66e0d44a34af09bf7b2139171145aa2184",
+      "test_files": 106
+    }
+  },
+  "counts_overlap_between_invocations": true,
+  "checks": {
+    "afs-local-mypy-final": {
+      "exit_code": 0
+    },
+    "afs-local-backend-ruff-complete": {
+      "exit_code": 0
+    },
+    "afs-local-ruff-final": {
+      "exit_code": 0
+    },
+    "afs-production-build": {
+      "exit_code": 0
+    },
+    "afs-production-lint": {
+      "exit_code": 0
+    },
+    "afs-local-npm-audit": {
+      "exit_code": 0
+    },
+    "afs-local-python-audit": {
+      "exit_code": 0
+    },
+    "afs-local-pip-check": {
+      "exit_code": 0
+    },
+    "afs-production-compose": {
+      "exit_code": 0
+    },
+    "afs-local-diff-check": {
+      "exit_code": 0
+    }
+  },
+  "power_request": {
+    "started_utc": "2026-11-30T11:34:43.7011853Z",
+    "automatic_sleep_request_accepted": true,
+    "power_plan_changed": false,
+    "display_required": false,
+    "workers": 2,
+    "pytest_ran": true,
+    "integrated_prerequisite": "afs-local-document-security-confirmed",
+    "integrated_prerequisite_exit": 0,
+    "pytest_started_utc": "2026-11-30T11:34:43.7281758Z",
+    "finished_utc": "2026-11-30T11:54:49.4468209Z",
+    "execution_state_restored": true,
+    "pytest_exit_code": 0,
+    "wrapper_exit_code": 0
+  },
+  "worker": {
+    "durable_request_before_worker": true,
+    "worker_health": "Nov-30 16:32:01 j_complete=24 j_failed=0 j_retried=0 j_ongoing=0 queued=0",
+    "distribution_pending": false,
+    "existing_leads_assigned": 3,
+    "existing_applications_assigned": 1,
+    "new_leads_assigned": 1,
+    "manual_records_preserved": 12,
+    "existing_records_skipped_preserving_manual_assignment": 12,
+    "assignment_events": 5,
+    "failed_records": 0,
+    "rotation": [
+      "6b0d5774e42f7cbfd611b9de",
+      "6b0d5776e42f7cbfd611b9eb",
+      "6b0d5774e42f7cbfd611b9de",
+      "6b0d5776e42f7cbfd611b9eb",
+      "6b0d5774e42f7cbfd611b9de"
+    ]
+  },
+  "python_advisory_packages": 78,
+  "python_advisory_excluded": [
+    "afs-crm-backend"
+  ],
+  "npm_vulnerabilities": {
+    "info": 0,
+    "low": 0,
+    "moderate": 0,
+    "high": 0,
+    "critical": 0,
+    "total": 0
+  },
+  "remaining_external_gates": [
+    "Final images/build and OS-image security scan",
+    "Authorized release-environment Linux startup, TLS proxy, signal drain and durable queue acceptance",
+    "Owner secrets/providers, existing-data migration/backup acceptance and release approval"
+  ],
+  "source_head": "2ac65b551aeacc39362437ce0da72e42e0b754f9",
+  "working_tree_source_sha256": {
+    ".dockerignore": "462826bd06539ed3517df3f19fb7e8962347e4654a52000514403e9dec0a5999",
+    ".github/workflows/backend.yml": "b120f0604aa08959e3bd6c04038034fb32a0984a69047c4be3c20bc7a18251f5",
+    ".github/workflows/lint.yml": "18237d0e374f4fcf613217dec694a56d89658d2e1c9d3b098353a8403390bf4e",
+    "backend/app/config/redis.py": "532fa1431c968275da8f6654b9b5eaf02d24f62966097c0ef8cf45e8d36c9fa6",
+    "backend/app/config/settings.py": "2db7b55319fb54992460a5b9d0117df4a6e54cff0e7e4e960ab651d7d81429e9",
+    "backend/app/features/daily_operations/linked.py": "e7af8e785e537cb9ec9ac6b3343459959a8c9caeaaa23536f1adc9ddae9e7a87",
+    "backend/app/features/daily_operations/router.py": "74a84a7d92297431891bc131e497b5b7c25148d960755300f89541f9851cee9c",
+    "backend/app/features/health/router.py": "06242965eaa98a64a800d773a8dcba9c058f569e1f23c0216a96de1ca07e76e8",
+    "backend/app/features/integrations/service.py": "3803218a8518194025baf4d7f24153c0578069b12d3a8a3115d6bd3ca493acc6",
+    "backend/app/features/invoices/calculations.py": "363eadbbd2a9e5bff4255fd905ae6fbeee436e01702a8f417a514c2be0ffe19a",
+    "backend/app/features/invoices/pdf.py": "d8bdcf1616027c13d0d47ed18314b0c30d434542b6d636032ae08af8fd181995",
+    "backend/app/features/invoices/router.py": "ec7387c234919ea23a3986ee3f481ffcce2efe3aeab1dcbafeb01a8de7c5dd88",
+    "backend/app/features/invoices/schemas.py": "3bdbe2bec76d472d9fb755d5673373345e7f45438ffd9151cdcd1bfccf64434d",
+    "backend/app/features/leads/auto_assignment.py": "d7855b3d0ae92abdc326e5299659f4b93e958533d3bf97bd5afc4b9346207737",
+    "backend/app/features/leads/service.py": "f3f32619d2dd36a5119c11511e5fd7cea4006df0a743f5c23d83077686c1151b",
+    "backend/app/features/owner/service.py": "4ba927178f2fd4f5d0a10f312f41d2a87653f571e81f95e0288c099fc515dff0",
+    "backend/app/logging_config.py": "00fddcbf52cf639246a7d845578b9d2aa1daa5a98c191cdf953a6cf0fb927411",
+    "backend/app/main.py": "0eeb5e25eacb67ae79f5aaaf0d7eb32608b31e323b378ecf0e8b36eecb643172",
+    "backend/app/worker/worker_settings.py": "f9b0f0e825ddb03c3d51e351c8557e6345226a08f517a3367d7011fd08402cb4",
+    "backend/pyproject.toml": "f170db1102fbadfa624492f527f98120743b4532f39c8bb16c515f029ded41e1",
+    "backend/security-constraints.txt": "78a20487f2831f387f0625e5dfc897bfa7f4038af6e0f47f0f8cbe3d05c372c2",
+    "backend/typings/font_roboto/__init__.pyi": "0f184095ed71022af890b1c66729c72ab209ca96b69efb4151ec14e0a123ae0f",
+    "deployment/docker-compose.production.yml": "357d82de104541bc4294bc3521b5b03dd038a698cb9116f9ef08be18b8a9c60d",
+    "deployment/docker-compose.yml": "0bcfda3a3e255a4e5f558732ada3bd50e8d0cd9f2c41eab11f730207443e96be",
+    "deployment/production.env.example": "545acaeb80baf902ff0c7dfb93fca5969ce406ecb8a0ea4d8cdb7659d4e633de",
+    "docker/backend/Dockerfile": "adeeaf3beb2b2e264b3e6594c4f89b6ee91d0ccb0d129a1abf969f75049359a3",
+    "docker/nginx/Dockerfile": "3504e1ba0a646e1c172c30faa373a3be84d0f5001f085203a8dcf2372ffccf06",
+    "docker/nginx/production.conf.template": "78fcf62c94dc04e70c538976aca7895840c21f04c472dac22830db3e0c0b2530",
+    "frontend/package-lock.json": "b9011be9e14a5bab774e2e1cdc7eee54e4bd393722cd49e4bb9361896e50a00f",
+    "frontend/package.json": "4faf59957e3205d5d9be5ddf73d228629013dedfc0862d3c405deb5f55f64aa2",
+    "frontend/src/features/daily_operations/MoveToDailyFollowUp.tsx": "5cd54242b057176e561bad6a90a7bfccbeb108a8e5351b4f016ac2e06a294e38",
+    "frontend/src/features/employee/pages/EditEmployeePage.tsx": "77276064144e8432de9f8252a3cbe56eea3edb324e066fdf720c46237927d22b",
+    "frontend/src/features/employee/pages/EmployeeProfilePage.tsx": "b3b0c929a385aa9dd309db2122a8d8d623ef85a6cb5c05a9953bc0a7a0845b2c",
+    "scripts/backup.py": "383e350aafd5eecf02e25f5ce2d64f1c1222f1f9432b76ebb9b1f8481df649f1",
+    "scripts/daily-handover-ui-check.mjs": "afe41d141de44937100a9fdc5a109224c6f291204ce6ca39379086df6cdbebca",
+    "scripts/database_archive.py": "66baa9a1ab9148a34aa075c6877fae53203796ed41e5cb7a849ad3e8d7d2acd1",
+    "scripts/dev/afs-backend-validation.ps1": "012e69454c905a3171fd5158f2a36fc5691ea49f9c919428bc769d7062f7c742",
+    "scripts/dev/afs-final-validation.py": "541a958a4d8e3afcfebc5a9e23ff5bf7762d563bf308cdd1a46b6a839d0b46c0",
+    "scripts/document-collection-correction-ui-check.mjs": "36d15c5ece925c333bbe361b64d10d643b58ed7a496294af56b89c0d82ae4e01",
+    "scripts/final-permission-ui-check.mjs": "906efe707101ccda2e9f1207ed26d13e9270ad3ef773a2ee3e96039716bc94e2",
+    "scripts/production_preflight.py": "1f5d4aa3f83fb972802ead5c2235c42c83a3864c0213e8834acdabe40f36a830",
+    "scripts/restore.py": "8dd832ed6f4f4a1a53de45a2b4b0751cc52d8510f3c6657f3dfb6554bc495d55",
+    "tests/api/mongo_unit_transactions.py": "e75fc886c2d8b1e124032a6668a3889af59774a1c800157c0d6d474d92cefede",
+    "tests/api/test_assignment_enhancement.py": "991342149d3af05411ac2941dffd754bd8360f5457ad52aa885a78eaa6e86754",
+    "tests/api/test_backup_restore_runtime.py": "f3def21f0b1529c2801964068bbdbc20f0d87a49da9f005ff01fcd6119b03d57",
+    "tests/api/test_customer_documents.py": "9e89d77ecfbf9f1dce0d6a9a835d7e034b20971b9272b35394e164acba0b0af1",
+    "tests/api/test_daily_operations.py": "93738e93df5721c9c2eb8d8f1a4349f54e14be6de3b8076cad5d659afd3da4eb",
+    "tests/api/test_final_permission_browser.py": "b20653fa351ac94023af3fa89384a8a2345bbd795ce932251fb068c69c3c9e0d",
+    "tests/api/test_final_permission_regression.py": "5499bbd2946e68e18da3d2257bc4378f4dfa2327d9c903b16b68a79618ea0543",
+    "tests/api/test_production_readiness.py": "e7325017793865a8b95e48a929b503f1a522779a89b2cd6e1fb7e366a1d6c846",
+    "tests/api/test_top_up_loan.py": "b541fc5261722bd21f39a0a775e3c8018826a6d814561bfe964bee761c200534",
+    "tests/api/test_worker_runtime_readiness.py": "f80d339f7305cec9aeabb37e3b7dbbbd861a4569aab5191786617d434a58db95",
+    "tests/unit/test_database_archive_safety.py": "afce60090abc34b639d46a65ce705cb5906bd7cbf26be3827844ef9ac4dd340a",
+    "tests/unit/test_production_preflight.py": "0832ad5e92a37c0f4e467f4f35d1a1856f2216205c991233426c4d0b818cafc1"
+  }
+}

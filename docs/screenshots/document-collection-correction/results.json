@@ -5,6 +5,11 @@
       "result": "passed",
       "checks": [
         "11-column table",
+        "single-application direct actions",
+        "no repeated headings",
+        "document password Show/Hide",
+        "linked Daily Update identity and edit",
+        "Owner reconciliation preview",
         "one customer/two applications",
         "independent application actions",
         "staff-only assigning-user options",
@@ -12,10 +17,19 @@
         "catalogue status labels",
         "combined filters",
         "debounced mobile/application search and clearing",
-        "group-aware customer/application navigation",
+        "global Customer details and Application results do not create module filters",
+        "manual Add resolves two Applications separately",
         "legacy list redirect",
-        "profile editor preserved",
-        "no business mutations"
+        "schema-driven submitted editing and cancel",
+        "versioned encrypted answer history",
+        "normal return without customer filter",
+        "browser Back preserves only intentional filters",
+        "follow-up modal stays on Document Collection",
+        "failed follow-up save retains input",
+        "shared customer and sibling unchanged",
+        "Owner explicitly adds Employee access to existing Customer without duplicate User",
+        "added Employee password login and mandatory change",
+        "Customer PIN still opens its portal after Employee password change"
       ]
     },
     {
@@ -23,6 +37,11 @@
       "result": "passed",
       "checks": [
         "11-column table",
+        "single-application direct actions",
+        "no repeated headings",
+        "document password Show/Hide",
+        "linked Daily Update identity and edit",
+        "Owner reconciliation preview",
         "one customer/two applications",
         "independent application actions",
         "staff-only assigning-user options",
@@ -30,10 +49,19 @@
         "catalogue status labels",
         "combined filters",
         "debounced mobile/application search and clearing",
-        "group-aware customer/application navigation",
+        "global Customer details and Application results do not create module filters",
+        "manual Add resolves two Applications separately",
         "legacy list redirect",
-        "profile editor preserved",
-        "no business mutations"
+        "schema-driven submitted editing and cancel",
+        "versioned encrypted answer history",
+        "normal return without customer filter",
+        "browser Back preserves only intentional filters",
+        "follow-up modal stays on Document Collection",
+        "failed follow-up save retains input",
+        "shared customer and sibling unchanged",
+        "Owner explicitly adds Employee access to existing Customer without duplicate User",
+        "added Employee password login and mandatory change",
+        "Customer PIN still opens its portal after Employee password change"
       ]
     },
     {
@@ -41,6 +69,11 @@
       "result": "passed",
       "checks": [
         "11-column table",
+        "single-application direct actions",
+        "no repeated headings",
+        "document password Show/Hide",
+        "linked Daily Update identity and edit",
+        "Owner reconciliation preview",
         "one customer/two applications",
         "independent application actions",
         "staff-only assigning-user options",
@@ -48,10 +81,19 @@
         "catalogue status labels",
         "combined filters",
         "debounced mobile/application search and clearing",
-        "group-aware customer/application navigation",
+        "global Customer details and Application results do not create module filters",
+        "manual Add resolves two Applications separately",
         "legacy list redirect",
-        "profile editor preserved",
-        "no business mutations"
+        "schema-driven submitted editing and cancel",
+        "versioned encrypted answer history",
+        "normal return without customer filter",
+        "browser Back preserves only intentional filters",
+        "follow-up modal stays on Document Collection",
+        "failed follow-up save retains input",
+        "shared customer and sibling unchanged",
+        "Owner explicitly adds Employee access to existing Customer without duplicate User",
+        "added Employee password login and mandatory change",
+        "Customer PIN still opens its portal after Employee password change"
       ]
     }
   ],

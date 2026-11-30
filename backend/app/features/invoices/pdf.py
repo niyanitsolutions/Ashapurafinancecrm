@@ -9,10 +9,12 @@ from decimal import Decimal
 from io import BytesIO
 from pathlib import Path
 from threading import Lock
+from typing import TYPE_CHECKING, Any
 from xml.sax.saxutils import escape
 
 import font_roboto
 import qrcode
+from qrcode.image.pil import PilImage
 from reportlab.lib import colors
 from reportlab.lib.enums import TA_CENTER, TA_RIGHT
 from reportlab.lib.pagesizes import A4
@@ -22,6 +24,7 @@ from reportlab.pdfbase.ttfonts import TTFont
 from reportlab.pdfgen.canvas import Canvas
 from reportlab.platypus import (
     BaseDocTemplate,
+    Flowable,
     Frame,
     Image,
     KeepTogether,
@@ -35,7 +38,7 @@ from reportlab.platypus import (
 _FONT_LOCK = Lock()
 
 
-def fonts():
+def fonts() -> None:
     root = Path(font_roboto.__file__).parent / "files"
     with _FONT_LOCK:
         if "Invoice" not in pdfmetrics.getRegisteredFontNames():
@@ -45,15 +48,20 @@ def fonts():
 
 
 class NumberedCanvas(Canvas):
-    def __init__(self, *args, **kwargs):
-        super().__init__(*args, **kwargs)
-        self.states = []
+    # ReportLab's public stub omits these existing canvas implementation members.
+    _pageNumber: int
+    if TYPE_CHECKING:
+        def _startPage(self) -> None: ...
 
-    def showPage(self):
+    def __init__(self, *args: Any, **kwargs: Any) -> None:
+        super().__init__(*args, **kwargs)
+        self.states: list[dict[str, Any]] = []
+
+    def showPage(self) -> None:
         self.states.append(dict(self.__dict__))
         self._startPage()
 
-    def save(self):
+    def save(self) -> None:
         count = len(self.states)
         for state in self.states:
             self.__dict__.update(state)
@@ -63,7 +71,7 @@ class NumberedCanvas(Canvas):
         Canvas.save(self)
 
 
-def render_invoice(invoice: dict, assets: dict[str, bytes] | None = None) -> bytes:
+def render_invoice(invoice: dict[str, Any], assets: dict[str, bytes] | None = None) -> bytes:
     fonts()
     assets = assets or {}
     out = BytesIO()
@@ -76,23 +84,25 @@ def render_invoice(invoice: dict, assets: dict[str, bytes] | None = None) -> byt
     center_bold = ParagraphStyle("center_bold", parent=bold, alignment=TA_CENTER)
     header = ParagraphStyle("company", parent=bold, fontSize=21, leading=25)
 
-    def p(value="", s=style):
+    def p(value: object = "", s: ParagraphStyle = style) -> Paragraph:
         return Paragraph(escape(str(value)).replace("\n", "<br/>"), s)
 
-    def amount(value):
+    def amount(value: str | Decimal) -> str:
         return f"{Decimal(value):,.2f}"
 
-    def percent(value):
+    def percent(value: str | Decimal) -> str:
         whole, fraction = f"{Decimal(value):.3f}".split(".")
         return whole + "." + fraction.rstrip("0").ljust(2, "0") + "%"
 
-    def image(data, w, h):
+    def image(data: bytes, w: float, h: float) -> Image:
         result = Image(BytesIO(data))
         ratio = min(w / result.imageWidth, h / result.imageHeight)
         result.drawWidth, result.drawHeight = result.imageWidth * ratio, result.imageHeight * ratio
         return result
 
-    def table(rows, widths, *, headings=False, borders=True):
+    def table(
+        rows: list[list[Any]], widths: list[float], *, headings: bool = False, borders: bool = True
+    ) -> Table:
         t = Table(rows, colWidths=widths, repeatRows=1 if headings else 0, hAlign="LEFT")
         t.setStyle(
             TableStyle(
@@ -136,7 +146,7 @@ def render_invoice(invoice: dict, assets: dict[str, bytes] | None = None) -> byt
     top.setStyle(
         TableStyle([("VALIGN", (0, 0), (-1, -1), "TOP"), ("LEFTPADDING", (0, 0), (-1, -1), 0)])
     )
-    story = [
+    story: list[Flowable] = [
         top,
         Spacer(1, 26),
         p(
@@ -254,15 +264,15 @@ def render_invoice(invoice: dict, assets: dict[str, bytes] | None = None) -> byt
             ]
         )
     )
-    qr = ""
+    qr: str | Image = ""
     if invoice.get("qr_value"):
         qr_bytes = BytesIO()
         code = qrcode.QRCode(border=4, box_size=8)
         code.add_data(invoice["qr_value"])
         code.make(fit=True)
-        code.make_image().save(qr_bytes, format="PNG")
+        code.make_image(image_factory=PilImage).save(qr_bytes, format="PNG")
         qr = image(qr_bytes.getvalue(), 74, 74)
-    sign = [p("For, " + company["name"], center)]
+    sign: list[Flowable] = [p("For, " + company["name"], center)]
     if company["show_signature"] and assets.get("signature"):
         sign += [image(assets["signature"], 130, 48)]
     else:

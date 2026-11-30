@@ -6,7 +6,7 @@ requires-python = ">=3.12"
 dependencies = [
     "reportlab>=4.4,<6",
     "qrcode>=8.2,<9",
-    "pillow>=11,<13",
+    "pillow>=13,<14",
     "pymupdf>=1.26,<2",
     "font-roboto==0.0.1",
     "fastapi>=0.115",
@@ -16,13 +16,13 @@ dependencies = [
     "motor>=3.6",
     "redis>=5.2",
     "arq>=0.26",
-    "pyjwt>=2.9",
+    "pyjwt>=2.15.1,<3",
     "bcrypt>=4.1",
     "argon2-cffi>=25.1,<26",
     "python-multipart>=0.0.12",
     "boto3>=1.35",
     "httpx>=0.27",
-    "cryptography>=43.0",
+    "cryptography>=50.0.2",
     "openpyxl>=3.1.5,<4",
     "defusedxml>=0.7.1,<1",
     # zoneinfo (stdlib) has no bundled IANA database on Windows and on minimal Linux
@@ -35,11 +35,13 @@ dependencies = [
 
 [project.optional-dependencies]
 dev = [
-    "pytest>=8.3,<9",
-    "pytest-asyncio>=0.24,<1",
+    "pytest>=9.2,<10",
+    "pytest-asyncio>=1.3,<2",
     "pytest-xdist>=3.8,<4",
     "ruff>=0.7",
     "mypy>=1.13",
+    "types-reportlab>=4.4,<6",
+    "types-qrcode>=8.2,<9",
     "mongomock-motor>=0.0.29",
     "fakeredis>=2.26",
 ]
@@ -67,6 +69,7 @@ extend-immutable-calls = ["fastapi.Depends", "fastapi.Query"]
 [tool.mypy]
 python_version = "3.12"
 strict = true
+mypy_path = "$MYPY_CONFIG_FILE_DIR/typings"
 
 [[tool.mypy.overrides]]
 module = ["boto3.*", "botocore.*"]
@@ -75,3 +78,4 @@ ignore_missing_imports = true
 [tool.pytest.ini_options]
 testpaths = ["../tests"]
 asyncio_mode = "auto"
+asyncio_default_fixture_loop_scope = "function"

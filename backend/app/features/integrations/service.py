@@ -239,6 +239,7 @@ class IntegrationsService:
             raise ValidationError("Test the connection successfully before activating.")
         await self._configs.deactivate_others(config.integration_type, exclude_id=config_id)
         updates: dict[str, Any] = {"is_active": True}
+        updated: IntegrationConfig | None
         if config.activated_at is None:
             updates["activated_at"] = utc_now()  # first activation only — never overwritten later
         if config.provider == "airtel_iq":

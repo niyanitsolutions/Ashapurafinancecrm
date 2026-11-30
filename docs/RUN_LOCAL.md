@@ -1,19 +1,19 @@
 # Running the CRM
 
-Three ways to run the stack, depending on what you're doing. **`deployment/docker-compose.yml`, its Dockerfiles, and every API/business logic/auth/RBAC/schema file are identical across all three — nothing in this doc or in `scripts/dev/` ever modifies them.**
+Three ways to run the stack. Local development uses native services; Docker development and production use separate Compose profiles.
 
 | | **Local Development** (day-to-day) | **Docker Development** (integration testing) | **Production Deployment** |
 |---|---|---|---|
-| MongoDB | **Local Windows Service** (standalone, no Docker) | Docker (replica set `rs0`) | Docker (replica set `rs0`) |
-| Redis | **Local Windows Service** (standalone, no Docker) | Docker | Docker |
+| MongoDB | Local replica set (no Docker required) | Docker replica set `rs0` | Authenticated TLS replica set |
+| Redis | Local service | Docker | Authenticated persistent TLS service |
 | Backend (FastAPI) | **local**, `uvicorn --reload` | Docker | Docker |
-| Frontend (Vite) | **local**, `npm run dev` | Docker | Docker |
+| Frontend | Local Vite development server | Docker development server | Built assets served by Nginx behind approved HTTPS edge |
 | Arq worker | **local, required for automatic jobs** | Docker | Docker |
-| Config | `backend/.env.local` / `frontend/.env.local` | `backend/.env.development` (via `docker-compose.yml`) | `backend/.env.production` |
+| Config | `backend/.env.local` / `frontend/.env.local` | `backend/.env.development` | Secured explicit `AFS_ENV_FILE`; see production template |
 | Docker required? | **No — never started, never required** | Yes | Yes |
-| Use when | Everyday feature work — fastest edit/reload loop, lowest resource use | Verifying the actual production-shaped stack (all 5 containers, replica set) before a release / staging push | Real deployment — AWS, CI/CD |
+| Use when | Everyday feature work | Local container integration | Owner-approved release after validation |
 
-Local Development never starts, checks for, or depends on Docker in any way. Docker Development and Production Deployment both run the exact same `deployment/docker-compose.yml` unchanged — the only difference between them is which env file/secrets are supplied and where it's run (your machine for a pre-release check, vs. the real AWS environment for production/CI-CD).
+Local Development does not require Docker. Docker development uses `deployment/docker-compose.yml`; production uses the separate `deployment/docker-compose.production.yml` and the acceptance procedure linked below.
 
 ---
 
@@ -104,7 +104,7 @@ This works against whichever MongoDB `backend/.env.local`/`.env.development`/`.e
 
 ## Docker Development
 
-Same `deployment/docker-compose.yml` used for Production Deployment, run locally — use this to verify the real production-shaped stack (all 5 containers, Mongo replica set) before a release, or to reproduce a bug that only shows up under that configuration.
+The development-only `deployment/docker-compose.yml` provides local container integration. It does not establish production readiness.
 
 **Start everything:**
 ```bash
@@ -123,28 +123,32 @@ bash scripts/dev/full-docker-down.sh    # or: .\scripts\dev\full-docker-down.ps1
 
 ## Production Deployment
 
-Same `deployment/docker-compose.yml`, unchanged, deployed to AWS / CI-CD with production secrets (`backend/.env.production`). This doc doesn't cover the deployment pipeline itself — only that nothing about Local Development or Docker Development touches this path. If Docker Development works locally, the same compose file will behave identically in production, modulo the env file supplied.
+Use the separate `deployment/docker-compose.production.yml`, not the development stack. It serves built frontend assets, runs API/worker from the same release image, requires an explicit secured environment file and image tag, and publishes only a loopback edge-proxy port. Databases are authenticated external services. A local development pass does not establish deployment readiness.
+
+The production manifest requires an owner-approved isolated subnet, a reserved nginx IP and the host edge-proxy gateway IP. Only that edge proxy may supply forwarded client/scheme headers; the API trusts only the reserved nginx IP. Never substitute wildcard proxy trust.
+
+Validate configuration without starting services using `scripts/production_preflight.py` and `docker compose -f deployment/docker-compose.production.yml config -q`. See [the consolidated production-readiness report](AFS_AUTO_ASSIGNMENT_PERMISSION_FIX_REPORT.md) for current results, required environment variables, backup/restore, rollout, rollback and external approval gates. No production action is authorized by this document.
 
 ---
 
 ## Switching between modes
 
-- **Local Development → Docker Development:** `bash scripts/dev/stop-local.sh` first (stops your local backend/frontend), then `bash scripts/dev/full-docker-up.sh`. **Stop your local MongoDB and Redis Windows Services first** (`Stop-Service MongoDB`, and the equivalent for your Redis service) — Docker's `mongo`/`redis` containers listen on the same host ports (27017/6379) and will fail to bind them otherwise.
+- **Local Development to Docker Development:** identify this repository's backend/frontend processes and stop them with `bash scripts/dev/stop-local.sh` before `bash scripts/dev/full-docker-up.sh`. Check ownership of ports 27017/6379 first. For shared native MongoDB/Redis services, configure nonconflicting Docker development ports; stop a native service only when it is dedicated to this CRM and the interruption is intended.
 - **Docker Development → Local Development:** `bash scripts/dev/full-docker-down.sh` first (frees ports 27017/6379/8000/5173), start your local MongoDB and Redis Windows Services back up, then `bash scripts/dev/start-local.sh`.
 
 The two modes use **different MongoDB data** (your Windows Service's own data directory vs. Docker's `mongo_data` volume) — they are not the same database, so don't expect data seeded in one to appear in the other.
 
 ---
 
-## Why no replica set for local MongoDB
+## Local MongoDB requires a replica set
 
-Production/Docker Mongo runs as a replica set (`docker/mongodb/Dockerfile` passes `--replSet rs0`) because `app/config/database.py:start_transaction` supports multi-document transactions, which require one. **No feature currently implemented in this codebase calls `start_transaction` — it has zero call sites today.** A standalone local MongoDB Windows Service is therefore safe for everything that exists right now. If a future module adds a transactional write path, Local Development would need to either enable a local replica set (`mongod --replSet rs0` + a one-time `rs.initiate()`) or that feature would need to be tested via Docker Development instead — noted here so it isn't a surprise later.
+Assignment and linked-workspace operations use real multi-document transactions. Configure an isolated local replica set and its matching `replicaSet` URI before testing these workflows. A standalone MongoDB service is insufficient. The native validation harness creates its own loopback replica set; the development Docker image uses `rs0`. Do not reconfigure or initialize an existing database without inspecting its data and approved backup plan.
 
 ## Why the scripts use PowerShell internally (even the `.sh` ones)
 
 Git Bash's own `command &` / `$!` does not reliably identify the *real* Windows process for a backgrounded `uvicorn`/`npm` child on this platform (verified: the captured PID belonged to a short-lived wrapper, not the actual server, so a later `taskkill` on it missed the real process entirely). `Start-Process -PassThru` reliably returns the true PID, so both `start-local.sh` and `start-local.ps1` delegate actual process spawning to PowerShell (`scripts/dev/_spawn-hidden.ps1`, an internal helper — not meant to be run by hand) and `stop-local` uses `taskkill /T /F` (tree-kill) on that real PID, which correctly also stops uvicorn's `--reload` child process and Vite's `node` child. This is PowerShell used as a process-spawning primitive on native Windows — it is not WSL, and no WSL layer is involved anywhere in Local Development.
 
-## URLs (all modes — same ports either way)
+## Local development URLs
 
 | What | URL |
 |---|---|
@@ -156,8 +160,8 @@ Git Bash's own `command &` / `$!` does not reliably identify the *real* Windows 
 
 ## Verifying each piece
 
-- **MongoDB (Local Development):** `mongosh --eval "db.adminCommand('ping')"` → `{ ok: 1 }`. No replica set status to check (standalone).
-- **MongoDB (Docker Development / Production):** `docker compose -f deployment/docker-compose.yml exec mongo mongosh --quiet --eval "db.adminCommand('ping')"`.
+- **MongoDB (Local Development):** check both `db.adminCommand("ping")` and `rs.status()` using the configured local connection. Confirm a writable primary.
+- **MongoDB (Docker Development):** `docker compose -f deployment/docker-compose.yml exec mongo mongosh --quiet --eval "db.adminCommand('ping')"`. Production uses its separately approved external connection.
 - **Redis:** `redis-cli -h localhost -p 6379 ping` → `PONG`.
 - **Backend:** `curl http://localhost:8000/api/v1/health` → `{"success":true,"data":{"mongo":true,"redis":true,"status":"ok"},...}`.
 - **Authentication / Login:** log in via the frontend, or `POST /api/v1/auth/login` with your seeded Owner credentials — exercises both Mongo (user lookup) and Redis (rate limiting, required by the route) in one call.
@@ -182,12 +186,12 @@ No Owner exists until you run the seed script with `BOOTSTRAP_OWNER_MOBILE`/`BOO
 | `start-local.sh`/`.ps1` prints "Redis service is not running." and exits | Your local Redis Windows Service isn't running (or isn't installed yet) | Start your Redis Windows Service (e.g. `net start Memurai`, or whatever your Redis-for-Windows package registered — find it with `Get-Service *redis*` / `Get-Service *memurai*`). Install one if you don't have it — Local Development requires a real Windows Service, not Docker |
 | Backend log shows `pydantic_core.ValidationError: ... Field required` for `mongo_uri`/`redis_url`/etc. | You ran `uvicorn`/`arq` directly instead of through the start scripts, so `backend/.env` (copied from `.env.local`) was never created — `Settings` (`app/config/settings.py`) only auto-loads a file literally named `.env` | Always start via `start-local.sh`/`.ps1` or `start-worker.sh`/`.ps1` — they copy `.env.local` → `.env` for exactly this reason. (Don't rely on shell-exported env vars alone: verified live that uvicorn `--reload`'s worker subprocess, re-spawned via Python's `multiprocessing` on Windows, does not reliably inherit them.) |
 | `start-local.sh` seems to hang for a while on `== Backend ==` | Normal on some machines — the internal PowerShell helper's cold start can take up to ~30-60s the first time, especially under antivirus scanning | Wait for it to finish; it isn't stuck. If it genuinely never returns (multiple minutes), check for leftover orphaned processes from a previous run (see next row) |
-| Repeated start/stop cycles leave things in a weird state (port already in use, log file "busy") | An earlier `start-local` run's processes weren't fully cleaned up (e.g. the terminal was closed instead of running `stop-local.sh`) | `bash scripts/dev/stop-local.sh` first; if that reports "already stopped" but port 8000/5173 is still occupied, find and end the stray process: PowerShell `Get-Process python,node -ErrorAction SilentlyContinue \| Stop-Process -Force` |
+| Repeated start/stop cycles leave a port occupied or a log file busy | An earlier local CRM run was not fully cleaned up | Inspect the listening PID and its command line, confirm it belongs to this repository, and stop only that CRM process. Use `scripts/dev/stop-local.sh` for tracked CRM processes after checking their ownership. |
 | PowerShell error: *"running scripts is disabled on this system"* when running any `.ps1` here directly | Legacy Windows PowerShell (`powershell.exe`) defaults to a `Restricted` execution policy that blocks local `.ps1` files entirely | Prefer PowerShell 7 (`pwsh`) — its default `RemoteSigned` policy allows local scripts to run. If you must use legacy `powershell.exe`, run once: `Set-ExecutionPolicy -Scope CurrentUser RemoteSigned` (or invoke this one script with `powershell -ExecutionPolicy Bypass -File scripts\dev\start-local.ps1`) |
 | Login/OTP requests fail even though the backend is up | Redis isn't actually reachable despite the service check passing (e.g. it's bound to a different interface/port) | `redis-cli -h localhost -p 6379 ping`; fix your Redis Windows Service configuration so it listens on `127.0.0.1:6379` |
 | Two things fighting over port 8000, 5173, 27017, or 6379 | Local Development and Docker Development running at the same time | Stop one — see "Switching between modes" above |
 | Worker prints `--- Logging error --- UnicodeEncodeError: 'charmap' codec can't encode character '→'` | Cosmetic only — `arq`'s own log formatting uses a Unicode arrow character that the legacy Windows console codepage (cp1252) can't display; the worker keeps running normally despite the traceback | Ignore it, or set `$env:PYTHONUTF8 = "1"` (PowerShell) / `export PYTHONUTF8=1` (bash) before starting the worker to silence it |
 
-## No code changes required
+## Current readiness status
 
-Local Development required zero changes to `backend/app/`, `frontend/src/`, any API, database schema, authentication logic, RBAC, tenant architecture, or workflow code. Everything above lives in `scripts/dev/`, two `.env.local` files, and this doc. `deployment/docker-compose.yml` is untouched and Docker Development / Production Deployment behave exactly as before.
+The current release includes permission, assignment, lifecycle and deployment-readiness changes. See the consolidated report for exact validation results and release gates. Production startup and health are not established by the local development scripts.

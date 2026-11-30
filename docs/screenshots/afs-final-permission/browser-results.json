@@ -1,0 +1,65 @@
+{
+  "results": [
+    {
+      "case": "employee-0",
+      "view": true,
+      "edit": true,
+      "lead_read": 200,
+      "lead_update": 200,
+      "application_read": 200,
+      "application_update": 200,
+      "legacy_application_update": 200
+    },
+    {
+      "case": "employee-1",
+      "view": true,
+      "edit": false,
+      "lead_read": 200,
+      "lead_update": 403,
+      "application_read": 200,
+      "application_update": 403,
+      "legacy_application_update": 403
+    },
+    {
+      "case": "employee-2",
+      "view": false,
+      "edit": false,
+      "lead_read": 403,
+      "lead_update": 403,
+      "application_read": 403,
+      "application_update": 403,
+      "legacy_application_update": 403
+    },
+    {
+      "case": "other-owner",
+      "path": "/leads/6b0d5779e42f7cbfd611ba0c/stage",
+      "status": 403
+    },
+    {
+      "case": "other-owner",
+      "path": "/daily-operations/applications/6b0d5779e42f7cbfd611ba16/move",
+      "status": 403
+    },
+    {
+      "case": "other-owner",
+      "path": "/leads/document-collection/applications/6b0d5779e42f7cbfd611ba16/move-to-loan-management",
+      "status": 403
+    },
+    {
+      "case": "owner-override",
+      "lead_update": 200,
+      "application_update": 200
+    },
+    {
+      "case": "settings-ui-real-worker",
+      "existing_assigned": 4,
+      "new_intake_assigned": 1
+    },
+    {
+      "case": "revoked-after-login",
+      "same_token_lead_update": 403,
+      "same_token_application_update": 403,
+      "refresh_hides_update": true
+    }
+  ]
+}

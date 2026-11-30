@@ -1,0 +1,18 @@
+{
+  "python": "3.12.0",
+  "packages": {
+    "afs-crm-backend": "0.1.0",
+    "arq": "0.28.0",
+    "motor": "3.7.1",
+    "pymongo": "4.20.2",
+    "redis": "5.3.1",
+    "PyJWT": "2.15.1",
+    "cryptography": "50.0.2",
+    "Pillow": "13.0.0",
+    "pytest": "9.2.0",
+    "pytest-asyncio": "1.5.0",
+    "types-reportlab": "5.1.0.20261122",
+    "types-qrcode": "8.2.0.20261122"
+  },
+  "unrelated_public_backend_distribution_absent": true
+}

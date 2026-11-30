@@ -22,7 +22,7 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
-      - run: pip install --upgrade pip && pip install ".[dev]"
+      - run: pip install --upgrade pip && pip install -c security-constraints.txt ".[dev]"
       - run: ruff check .
       # Explicit path: rootdir moves testpaths resolution; no collection is a failure.
       - run: pytest --rootdir=.. -c pyproject.toml ../tests --maxfail=1 -q

@@ -1197,8 +1197,11 @@ async def test_failed_rejection_creates_no_notification(client, mock_db, owner_h
 
 
 async def test_explicit_document_password_permission_and_rate_limit(
-    client, mock_db, owner_headers, master_data
+    client, mock_db, owner_headers, master_data, monkeypatch
 ):
+    from datetime import timedelta
+
+    from app.features.auth import pin_service
     from bson import ObjectId
 
     product = await _seed_product_with_bank_statement(
@@ -1283,7 +1286,13 @@ async def test_explicit_document_password_permission_and_rate_limit(
     )
     assert (await client.get(url, headers=staff)).status_code == 403
     # Only owner reveal hits the limiter now; no real external services are called.
+    # The policy uses fixed minute buckets. Keep these requests in one bucket,
+    # regardless of scheduler load or proximity to a wall-clock minute boundary.
+    bucket_time = pin_service.utc_now()
+    monkeypatch.setattr(pin_service, "utc_now", lambda: bucket_time)
     codes = [
         (await client.get(url, headers=owner_headers)).status_code for _ in range(21)
     ]
     assert codes.count(200) == 20 and codes[-1] == 429
+    bucket_time += timedelta(seconds=60)
+    assert (await client.get(url, headers=owner_headers)).status_code == 200

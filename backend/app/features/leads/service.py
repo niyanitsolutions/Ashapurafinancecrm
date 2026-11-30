@@ -617,6 +617,7 @@ class LeadService:
         (submitted + every required document verified), same underlying effect
         (`LoanCaseService.mark_moved_to_loan_management`, not a second implementation),
         for an Application that never had a Lead to move through `set_stage` at all."""
+        await self._require_lead_update_permissions(actor)
         application = await self._get_lead_less_application_scoped(application_id, actor)
         if application.product_category != "loan":
             raise ValidationError("Only loan applications can be moved to Loan Management here.")
@@ -637,6 +638,13 @@ class LeadService:
         updated = await self._applications.find_by_id(application_id)
         assert updated is not None
         return updated
+
+    async def _require_lead_update_permissions(self, actor: User) -> None:
+        for action in ("view", "edit"):
+            if not await self._permission_engine.has_permission(
+                actor, module="leads", resource="leads", action=action,
+            ):
+                raise ForbiddenError("Leads View and Edit permissions are required.")
 
     async def _document_completion(self, application: Application) -> tuple[int, int, int]:
         """`(documents_required, documents_verified, documents_not_available)` for
@@ -996,6 +1004,7 @@ class LeadService:
         "Submitted"/"all verified" in the Update Lead screen while this exact check
         still rejected the move as "not submitted," reading the same underlying
         application two different, disagreeing ways."""
+        await self._require_lead_update_permissions(actor)
         lead = await self.get_lead_scoped(lead_id, actor)
         if lead.assigned_to is None:
             raise ValidationError("Only an assigned lead can change stage.")

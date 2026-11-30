@@ -350,7 +350,9 @@ async def test_sessions_group_rotations_and_preserve_original_correction(
     await install_catalog(mock_db)
     employee = await _create_employee(client, owner_headers, master_data)
     user_id = employee["user_id"]
-    now = utc_now()
+    # Keep the synthetic session within one IST day so daily clipping does not
+    # change its duration when the suite runs near midnight.
+    now = (utc_now() - timedelta(days=1)).replace(hour=10, minute=0, second=0, microsecond=0)
     family = "isolated-test-family"
     for status in ["rotated", "logged_out"]:
         await mock_db.sessions.insert_one(

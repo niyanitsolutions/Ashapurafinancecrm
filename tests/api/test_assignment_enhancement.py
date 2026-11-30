@@ -41,6 +41,25 @@ async def test_rotation_includes_enabled_employee_membership(team):
     assert not await assignment.active(eid)
 
 
+async def test_saved_settings_distribute_existing_nonpending_intake(team):
+    db, owner, employees, _ = team
+    first = await make_lead(team, 81)
+    second = await make_lead(team, 82)
+    ids = [e.require_id() for e, _ in employees[:2]]
+    await db.leads.update_many(
+        {"_id": {"$in": [ObjectId(first.require_id()), ObjectId(second.require_id())]}},
+        {"$unset": {"assignment_pending": "", "auto_assignment_eligible": ""}},
+    )
+    service = AutoAssignment(db)
+    saved = await service.save(AssignmentSettings(enabled=True, employee_ids=ids), owner)
+    await service.recover()
+    rows = [await db.leads.find_one({"_id": ObjectId(item.require_id())}) for item in (first, second)]
+    assert [row["assigned_to"] for row in rows] == ids
+    await service.save(AssignmentSettings(enabled=True, employee_ids=ids, version=saved["version"]), owner)
+    await service.recover()
+    assert [ (await db.leads.find_one({"_id": row["_id"]}))["assigned_to"] for row in rows] == ids
+
+
 async def test_bulk_fresh_partial_preview_commit_idempotency_and_stage(
     team, client, owner_headers
 ):
