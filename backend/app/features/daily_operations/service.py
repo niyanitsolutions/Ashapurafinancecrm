@@ -248,8 +248,8 @@ class DailyOperationsService:
                 from app.config.redis import get_redis
                 from app.features.customer.service import CustomerService
 
-                if not await PermissionEngine(self.db).has_permission(actor, module="customer", resource="customers", action="view"):
-                    raise ForbiddenError("Customer viewing permission is required for this linked application.")
+                # Daily access is granted independently; the staff lookup below still
+                # enforces current application assignment before returning this entry.
                 application = await CustomerService(self.db, get_redis()).get_application_for_staff(doc["application_id"], actor)
                 doc["assigned_to"] = application.assigned_to
                 if doc.get("customer_id") and doc["customer_id"] != application.customer_id:
@@ -515,12 +515,8 @@ class DailyOperationsService:
         await self.authorize(actor, kind)
         now = utc_now()
         query = await self.scope(actor, kind)
-        if kind == "follow-ups":
-            engine = PermissionEngine(self.db)
-            if not await engine.has_permission(actor, module="leads", resource="leads", action="view"):
-                query["working_key"] = {"$exists": False}
-            if not await engine.has_permission(actor, module="customer", resource="customers", action="view"):
-                query["application_id"] = None
+        # Daily permissions cover assigned daily entries, including linked ones.
+        # Live lead/case/application ownership is resolved before the scope match below.
         if kind == "progress":
             query["case_id"] = None  # Linked annotations are already merged with CRM cases.
         if date_from and date_to and date_from > date_to:

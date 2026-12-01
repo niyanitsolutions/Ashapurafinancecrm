@@ -213,7 +213,7 @@ export function LeadDetailsPage() {
       backTo="/leads"
       actions={
         <div className="flex flex-wrap items-center gap-2.5">
-          {isEditing ? (
+          {isEditing && canEdit ? (
             <HeaderButton
               icon="x-circle"
               label="Cancel"
@@ -226,7 +226,7 @@ export function LeadDetailsPage() {
             <>
               <HeaderButton icon="print" label="Print" onClick={() => window.print()} />
               <OpenLinkedFollowUp entity="lead" recordId={lead.id} />
-              <HeaderButton icon="link" label="Generate Link" onClick={() => setIsLinkModalOpen(true)} />
+              {canEdit && <HeaderButton icon="link" label="Generate Link" onClick={() => setIsLinkModalOpen(true)} />}
               {canSendMessage && <HeaderButton icon="chat" label="Send Message" onClick={() => setIsSendMessageOpen(true)} />}
               {canAddTask && <HeaderButton icon="tasks" label="Add Task" onClick={() => setIsTaskModalOpen(true)} />}
               {canEdit && <HeaderButton icon="edit" label="Edit" onClick={() => setIsEditing(true)} primary />}
@@ -247,7 +247,7 @@ export function LeadDetailsPage() {
             </div>
           )}
 
-          {isEditing ? (
+          {isEditing && canEdit ? (
             <form
               onSubmit={async (e) => {
                 e.preventDefault();

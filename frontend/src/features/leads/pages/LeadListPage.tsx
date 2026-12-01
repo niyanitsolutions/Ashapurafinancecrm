@@ -139,6 +139,7 @@ function UngroupedLeadListPage({ tab }: { tab: LeadTab }) {
   const [assignmentResult, setAssignmentResult] = useState<AssignmentResult | null>(null);
   const [showBulk, setShowBulk] = useState(false);
   const canCreate = can("leads:leads", "create");
+  const canView = can("leads:leads", "view");
   const canEdit = can("leads:leads", "edit");
   const canReject = can("leads:leads", "reject");
   const canExport = can("leads:leads", "export");
@@ -546,18 +547,18 @@ function UngroupedLeadListPage({ tab }: { tab: LeadTab }) {
                               127). Falls back to the Lead's own details page when the
                               customer hasn't used Generate Link yet — there's nothing
                               else to show. */}
-                          <ActionButton
+                          {canView && <ActionButton
                             to={
                               tab === "document_collection" && lead.application_id
                                 ? `/applications/${lead.application_id}?from=document-collection`
                                 : `/leads/${lead.id}`
                             }
                             variant="view"
-                          />
+                          />}
                           {/* Production fix "DC vs LM" — a Lead-less row has no Lead to
                               generate a link for, edit, or follow up on; its only real
                               action is Update (Move to Loan Management). */}
-                          {!lead.is_lead_less && tab !== "rejected" && <ActionButton variant="link" onClick={() => setLinkModalLead(lead)} />}
+                          {!lead.is_lead_less && tab !== "rejected" && canEdit && <ActionButton variant="link" onClick={() => setLinkModalLead(lead)} />}
                           {!lead.is_lead_less && (tab === "fresh" || tab === "my") && canEdit && (
                             <ActionButton variant="followup" onClick={() => setFollowUpLead(lead)} />
                           )}

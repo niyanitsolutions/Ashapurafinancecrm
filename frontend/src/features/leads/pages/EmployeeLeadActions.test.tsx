@@ -1,0 +1,39 @@
+import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { MemoryRouter, Outlet, Route, Routes, useLocation } from "react-router-dom";
+import { beforeEach, expect, it, vi } from "vitest";
+import { LeadListPage } from "./LeadListPage";
+
+const mocks = vi.hoisted(() => ({actions: ["view"] as string[], list: vi.fn(), follow: vi.fn(), timeline: vi.fn(), sources: vi.fn()}));
+vi.mock("@/features/access_control/usePermissions", () => ({usePermissions: () => ({isOwner: false, can: (key: string, action: string) => key === "leads:leads" && mocks.actions.includes(action)})}));
+vi.mock("@/features/leads/api", async () => ({...await vi.importActual<typeof import("@/features/leads/api")>("@/features/leads/api"), listLeads: mocks.list, setFollowUp: mocks.follow, getTimeline: mocks.timeline}));
+vi.mock("@/features/system_settings/api", () => ({leadSourcesApi: {list: mocks.sources}}));
+const lead = {id: "lead-1", lead_code: "AFS-LEAD-1", full_name: "Employee Prospect", mobile: "9000000000", product_category: "loan", source_name: "Website", product_name: "Loan", stage: "fresh", status: "new", created_at: "2026-11-01T00:00:00Z", next_follow_up_date: null};
+beforeEach(() => {
+ vi.clearAllMocks(); mocks.actions = ["view"];
+ mocks.list.mockResolvedValue({data: [lead], pagination: {total: 1}});
+ mocks.sources.mockResolvedValue([]); mocks.timeline.mockResolvedValue([]); mocks.follow.mockResolvedValue(lead);
+});
+function Destination() {const location = useLocation(); return <p>{location.pathname} {location.state?.startEditing ? "editing" : "viewing"}</p>;}
+function mount() {render(<MemoryRouter><Routes><Route element={<Outlet context={{refreshCounts: vi.fn()}} />}><Route path="/" element={<LeadListPage tab="fresh" />} /></Route><Route path="/leads/:leadId" element={<Destination />} /></Routes></MemoryRouter>);}
+
+it.each([[], ["view"], ["view", "edit"], ["view", "create"]].map(actions => ({actions})))("Fresh Leads respects $actions", async ({actions}) => {
+ mocks.actions = actions; mount(); await screen.findByText("Employee Prospect");
+ expect(screen.queryByRole("link", {name: "View"}) !== null).toBe(actions.includes("view"));
+ expect(screen.queryByRole("link", {name: "Edit"}) !== null).toBe(actions.includes("edit"));
+ expect(screen.queryByRole("button", {name: "Follow Up"}) !== null).toBe(actions.includes("edit"));
+ expect(screen.queryByRole("button", {name: "Generate Link"}) !== null).toBe(actions.includes("edit"));
+ expect(screen.queryByRole("link", {name: "Create Lead"}) !== null).toBe(actions.includes("create"));
+ expect(screen.queryByRole("button", {name: "Delete"})).not.toBeInTheDocument();
+ if (actions.includes("create")) expect(screen.getByRole("link", {name: "Create Lead"})).toHaveAttribute("href", "/leads/new");
+});
+it("opens Edit using the existing detail route state", async () => {
+ mocks.actions = ["view", "edit"]; mount(); fireEvent.click(await screen.findByRole("link", {name: "Edit"}));
+ expect(screen.getByText("/leads/lead-1 editing")).toBeInTheDocument();
+});
+it("saves Follow Up through the existing edit-authorized workflow", async () => {
+ mocks.actions = ["view", "edit"]; mount(); fireEvent.click(await screen.findByRole("button", {name: "Follow Up"}));
+ fireEvent.change(screen.getByLabelText("Comment"), {target: {value: "Call tomorrow"}});
+ fireEvent.click(screen.getByRole("button", {name: "Save Update"}));
+ await waitFor(() => expect(mocks.follow).toHaveBeenCalledWith("lead-1", expect.any(String), "Call tomorrow"));
+ expect(await screen.findByText("Follow-up saved.")).toBeInTheDocument();
+});
