@@ -44,8 +44,7 @@ class CommissionEntryStatus:
     APPROVED = "approved"
     PAID = "paid"
 
-    ON_HOLD = "on_hold"
-    ALL = (PENDING, APPROVED, PAID, ON_HOLD)
+    ALL = (PENDING, APPROVED, PAID)
 
 
 class ExternalLeadStatus:
