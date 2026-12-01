@@ -7,16 +7,11 @@ catalog) or (for `poll_audit_events`) from a fixed, small set of audit-log event
 named explicitly in the brief. See `app/worker/tasks/reminders.py`.
 """
 
-from typing import Any, ClassVar, cast
-from urllib.parse import unquote
+from typing import Any, ClassVar
 
 from arq.connections import RedisSettings
 from arq.cron import cron
-from arq.typing import WorkerCoroutine
 
-from app.config.database import close_client
-from app.config.database import ping as ping_mongo
-from app.config.redis import close_redis, redis_tls_options
 from app.config.settings import get_settings
 from app.logging_config import configure_logging
 from app.worker.tasks.bin_cleanup import purge_expired_bin_entries
@@ -49,37 +44,17 @@ from app.worker.tasks.voice_assistant import (
 
 async def _startup(_ctx: dict[str, Any]) -> None:
     configure_logging(process="worker")
-    try:
-        if not await ping_mongo() or not await _ctx["redis"].ping():
-            raise RuntimeError("Worker dependencies are not ready.")
-    except BaseException:
-        await _shutdown(_ctx)
-        raise
 
 
 async def _shutdown(_ctx: dict[str, Any]) -> None:
-    try:
-        await close_client()
-    finally:
-        await close_redis()
+    pass
 
 
 def _redis_settings() -> RedisSettings:
-    url = get_settings().redis_url
-    connection = RedisSettings.from_dsn(url)
-    # ARQ's DSN parser leaves userinfo escaped; match redis-py's URL semantics.
-    if connection.username is not None:
-        connection.username = unquote(connection.username)
-    if connection.password is not None:
-        connection.password = unquote(connection.password)
-    for name, value in redis_tls_options(url).items():
-        setattr(connection, name, value)
-    return connection
+    return RedisSettings.from_dsn(get_settings().redis_url)
 
 
 class WorkerSettings:
-    health_check_interval = 15
-    job_completion_wait = 30
     functions: ClassVar[list[Any]] = []
     # TIMEZONE NOTE (see docs/TIMEZONE.md): arq's `cron(hour=..., minute=...)` matches
     # against the worker *process's own OS wall-clock* (stdlib `datetime.now()`, no tz
@@ -100,7 +75,7 @@ class WorkerSettings:
     # 1-15 minutes specifically so their own trigger-hour precision never matters; what
     # they decide is "due" is instant-based for the same reason.
     cron_jobs: ClassVar[list[Any]] = [
-        cron(cast(WorkerCoroutine, retry_employee_hr_notifications), minute=set(range(60)), unique=True),
+        cron(retry_employee_hr_notifications, minute=set(range(60)), unique=True),
         cron(notify_partner_agreements, minute=set(range(60)), unique=True),
         cron(check_daily_operations_notifications, minute=set(range(60)), run_at_startup=True),  # type: ignore[arg-type]
         cron(review_voice_callbacks, second={10, 40}, run_at_startup=True),

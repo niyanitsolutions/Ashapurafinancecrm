@@ -163,7 +163,7 @@ async def test_partner_owner_customer_responsive_journeys(
             headers={
                 "Access-Control-Allow-Origin": "http://127.0.0.1:5176",
                 "Access-Control-Allow-Methods": "PUT",
-                "Access-Control-Allow-Headers": "content-type,x-amz-server-side-encryption,if-none-match",
+                "Access-Control-Allow-Headers": "content-type,x-amz-server-side-encryption",
             },
         )
 

@@ -67,7 +67,7 @@ async def resolve_names(db: AsyncIOMotorDatabase[Any], collection: str, ids: set
     `None`/missing ids are simply absent from the returned dict; callers fall back to a
     placeholder (e.g. "Unassigned") themselves, since that fallback text is report-specific.
     """
-    object_ids = [ObjectId(i) for i in ids if ObjectId.is_valid(i)]
+    object_ids = [ObjectId(i) for i in ids if i]
     if not object_ids:
         return {}
     cursor = db[collection].find({"_id": {"$in": object_ids}}, {name_field: 1})

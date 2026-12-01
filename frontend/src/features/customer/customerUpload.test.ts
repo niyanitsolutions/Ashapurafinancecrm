@@ -31,10 +31,7 @@ describe("Customer private upload progress", () => {
     const progress = vi.fn();
     await uploadCustomerDocument("app", "type", file, "fixture-file-password", "front", progress);
     expect(instances.at(-1)!.open).toHaveBeenCalledWith("PUT", "https://private-storage.example/signed");
-    expect(instances.at(-1)!.setRequestHeader.mock.calls).toEqual([
-      ["Content-Type", "application/pdf"],
-      ["If-None-Match", "*"],
-    ]);
+    expect(instances.at(-1)!.setRequestHeader).toHaveBeenCalledExactlyOnceWith("Content-Type", "application/pdf");
     expect(api.confirmDocument).toHaveBeenCalledWith("app", "type", "test.pdf", "server-key", "application/pdf", "fixture-file-password", "front");
     expect(progress.mock.calls.map(call => call[0])).toEqual([0, 50, 100]);
   });

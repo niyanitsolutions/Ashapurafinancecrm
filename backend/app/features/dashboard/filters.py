@@ -12,7 +12,6 @@ from app.core.exceptions import ValidationError
 from app.utils.datetime import add_calendar_months, ist_date_range_to_utc_bounds, now_ist, to_ist
 
 DATE_RANGES = {
-    "today", "yesterday", "last_30_days",
     "this_week", "last_week", "this_month", "last_month", "last_3_months", "last_6_months", "last_1_year", "custom",
 }
 
@@ -45,13 +44,7 @@ def resolve_dashboard_filters(
             raise ValidationError("End date must be before 9999-12-31.")
         lower, upper = ist_date_range_to_utc_bounds(start_date, end_date)
     else:
-        if date_range == "today":
-            start_date = end_date = today
-        elif date_range == "yesterday":
-            start_date = end_date = today - timedelta(days=1)
-        elif date_range == "last_30_days":
-            start_date, end_date = today - timedelta(days=29), today
-        elif date_range == "this_week":
+        if date_range == "this_week":
             start_date, end_date = today - timedelta(days=today.weekday()), today
         elif date_range == "last_week":
             end_date = today - timedelta(days=today.weekday() + 1)

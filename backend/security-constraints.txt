@@ -1,9 +1,0 @@
-# Security floors confirmed against the public advisory scan on 2026-11-30.
-# These are constraints, not a complete cross-platform dependency lock/SBOM.
-certifi>=2026.11.20
-cryptography>=50.0.2
-dnspython>=2.9.2
-pillow>=13,<14
-PyJWT>=2.15.1,<3
-pymongo>=4.20.2,<5
-urllib3>=2.8,<3

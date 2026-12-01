@@ -80,7 +80,7 @@ async def run_count_report(db: AsyncIOMotorDatabase[Any], definition: ReportDefi
     rows = []
     for g in grouped:
         value = g["group_value"]
-        label = _label_from_id(value, names) if definition.name_resolution_collection or value is None else _humanize(value)
+        label = _label_from_id(value, names) if names else _humanize(value)
         rows.append({dim_key: label, metric_key: g["count"]})
     return ReportResult(columns=_columns(definition), rows=rows)
 
@@ -145,8 +145,8 @@ async def _lead_conversion(db: AsyncIOMotorDatabase[Any], date_from: date | None
     )
 
 
-async def _lead_by_product(db: AsyncIOMotorDatabase[Any], date_from: date | None, date_to: date | None, scope: dict[str, Any] | None = None) -> ReportResult:
-    match = {"is_deleted": False, **date_range_match("created_at", date_from, date_to), **(scope or {})}
+async def _lead_by_product(db: AsyncIOMotorDatabase[Any], date_from: date | None, date_to: date | None) -> ReportResult:
+    match = {"is_deleted": False, **date_range_match("created_at", date_from, date_to)}
     pipeline = [
         {"$match": match},
         {"$group": {"_id": {"product_category": "$product_category", "product_id": "$product_id"}, "count": {"$sum": 1}}},
@@ -170,8 +170,8 @@ async def _lead_by_product(db: AsyncIOMotorDatabase[Any], date_from: date | None
     )
 
 
-async def _employee_task_summary(db: AsyncIOMotorDatabase[Any], date_from: date | None, date_to: date | None, scope: dict[str, Any] | None = None) -> ReportResult:
-    match = {"is_deleted": False, **date_range_match("created_at", date_from, date_to), **(scope or {})}
+async def _employee_task_summary(db: AsyncIOMotorDatabase[Any], date_from: date | None, date_to: date | None) -> ReportResult:
+    match = {"is_deleted": False, **date_range_match("created_at", date_from, date_to)}
     pipeline = [
         {"$match": match},
         {
@@ -313,8 +313,6 @@ async def _dashboard_analytics(db: AsyncIOMotorDatabase[Any], date_from: date | 
     ]]
     return ReportResult(columns=[ReportColumn(key="metric", label="Metric"), ReportColumn(key="value", label="Value")], rows=rows, summary=summary)
 
-
-SCOPED_CUSTOM_REPORT_RUNNERS = {"lead_by_product": _lead_by_product, "employee_task_summary": _employee_task_summary}
 
 CUSTOM_REPORT_RUNNERS: dict[str, CustomReportRunner] = {
     "lead_conversion": _lead_conversion,

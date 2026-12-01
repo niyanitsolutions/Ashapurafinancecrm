@@ -184,7 +184,7 @@ export async function uploadInsuranceCaseDocument(
     method: "POST",
     body: JSON.stringify({ document_type_id: documentTypeId, file_name: fileName, content_type: file.type }),
   });
-  await putFileToStorage(upload.upload_url, file, true);
+  await putFileToStorage(upload.upload_url, file);
   return apiRequest<InsuranceCaseDocument>(`/insurance-cases/${caseId}/documents/confirm`, {
     method: "POST",
     body: JSON.stringify({

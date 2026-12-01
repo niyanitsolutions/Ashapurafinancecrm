@@ -40,7 +40,6 @@ services:
       retries: 10
 
   backend:
-    image: afs-crm-backend:latest
     build:
       context: ..
       dockerfile: docker/backend/Dockerfile
@@ -51,12 +50,6 @@ services:
       REDIS_URL: redis://redis:6379/0
     ports:
       - "8000:8000"
-    healthcheck:
-      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/api/v1/health', timeout=7).read()"]
-      interval: 15s
-      timeout: 10s
-      retries: 3
-      start_period: 90s
     volumes:
       - ../backend/logs:/app/logs
       - voice_recordings:/var/lib/afs/voice-recordings
@@ -68,9 +61,9 @@ services:
 
   worker:
     restart: unless-stopped
-    # Reuse the exact API image; do not build/export a second independent release.
-    image: afs-crm-backend:latest
-    pull_policy: never
+    build:
+      context: ..
+      dockerfile: docker/backend/Dockerfile
     command: ["arq", "app.worker.worker_settings.WorkerSettings"]
     healthcheck:
       test: ["CMD", "arq", "--check", "app.worker.worker_settings.WorkerSettings"]
@@ -87,8 +80,6 @@ services:
       - ../backend/logs:/app/logs
       - voice_recordings:/var/lib/afs/voice-recordings
     depends_on:
-      backend:
-        condition: service_healthy
       mongo-init:
         condition: service_completed_successfully
       redis:

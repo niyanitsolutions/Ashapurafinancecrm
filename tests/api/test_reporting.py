@@ -9,26 +9,16 @@ execution job exists, so only the CRUD surface is tested).
 from datetime import timedelta
 
 import pytest
+
 from app.features.customer.models import Application
 from app.features.leads.models import Lead
-from app.features.referral_partner_management.models import (
-    CommissionEntry,
-    ReferralLead,
-    ReferralPartner,
-)
+from app.features.referral_partner_management.models import CommissionEntry, ReferralLead, ReferralPartner
 from app.features.reminders.models import Task
 from app.features.reporting.constants import ReportCategory, ReportType
 from app.features.reporting.models import ReportDefinition, ReportDefinitionColumn
-from app.features.system_settings.models import (
-    LeadSource,
-    LoanProduct,
-)
+from app.features.system_settings.models import InsuranceProduct, LeadSource, LoanProduct
 from app.features.workflow_engine.constants import CaseType, InsuranceStatus, LoanStatus
-from app.features.workflow_engine.models import (
-    ApplicationWorkflow,
-    InsuranceCaseDetails,
-    LoanCaseDetails,
-)
+from app.features.workflow_engine.models import ApplicationWorkflow, InsuranceCaseDetails, LoanCaseDetails
 from app.utils.datetime import utc_now
 
 
@@ -186,51 +176,6 @@ async def _insert_application(mock_db, *, lead_id, product_category, product_id)
     )
     result = await mock_db["applications"].insert_one(application.model_dump(by_alias=True, exclude={"id"}))
     return str(result.inserted_id)
-
-
-async def test_employee_report_scope_applies_to_aggregation_and_csv(client, mock_db, owner_headers, master_data):
-    from bson import ObjectId
-
-    viewer = await _create_employee(client, owner_headers, master_data, "9800000103", "scoped.viewer@example.com")
-    team_lead = await _create_employee(client, owner_headers, master_data, "9800000104", "scoped.lead@example.com")
-    await _grant_permission(client, owner_headers, viewer["id"], module="reporting", resource="reports", actions=["view", "export"])
-    headers = await _login(client, "9800000103", "InitialPass1!")
-    for mobile, assignee in (("9800000105", viewer["id"]), ("9800000106", team_lead["id"]), ("9800000107", None)):
-        await _insert_lead(
-            mock_db, full_name="Reporting Fixture", mobile=mobile, source_id="000000000000000000000001",
-            product_category="loan", product_id="000000000000000000000002", assigned_to=assignee,
-        )
-
-    base = "/api/v1/reports"
-    catalog = await client.get(base, headers=headers)
-    assert catalog.status_code == 200, catalog.text
-    assert "dashboard_analytics" not in {row["key"] for row in catalog.json()["data"]}
-    for suffix in ("dashboard_analytics", "dashboard_analytics/export"):
-        assert (await client.get(f"{base}/{suffix}", headers=headers)).status_code == 403
-
-    for key in ("lead_by_source", "lead_by_product"):
-        endpoint = f"{base}/{key}"
-        for actor_headers, count in ((owner_headers, 3), (headers, 1)):
-            response = await client.get(endpoint, headers=actor_headers)
-            assert response.status_code == 200, response.text
-            assert [row["count"] for row in response.json()["data"]["rows"]] == [count]
-        export = await client.get(f"{endpoint}/export", headers=headers)
-        assert export.status_code == 200, export.text
-        assert export.text.splitlines()[1].endswith(",1")
-
-    endpoint = f"{base}/lead_by_source"
-    params = {"team_lead": team_lead["id"]}
-    assert (await client.get(endpoint, headers=headers, params=params)).status_code == 403
-    await mock_db.employees.update_one(
-        {"_id": ObjectId(viewer["id"])}, {"$set": {"reporting_team_leads": [team_lead["id"]]}},
-    )
-    response = await client.get(endpoint, headers=headers)
-    assert response.json()["data"]["rows"][0]["count"] == 2
-    export = await client.get(f"{endpoint}/export", headers=headers, params=params)
-    assert export.status_code == 200, export.text
-    assert export.text.splitlines()[1].endswith(",1")
-    await mock_db.employees.update_one({"_id": ObjectId(viewer["id"])}, {"$unset": {"reporting_team_leads": ""}})
-    assert (await client.get(f"{endpoint}/export", headers=headers, params=params)).status_code == 403
 
 
 async def test_reports_permission_gating_and_catalog(client, owner_headers, employee_headers, master_data):

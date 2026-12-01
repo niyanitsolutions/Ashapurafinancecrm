@@ -2,7 +2,7 @@
 
 from datetime import date, datetime
 from decimal import Decimal
-from typing import Annotated, Literal, Self
+from typing import Annotated, Literal
 
 from pydantic import BaseModel, ConfigDict, EmailStr, Field, model_validator
 
@@ -37,7 +37,7 @@ class InvoiceConfig(BaseModel):
     upi_id: str = Field(default="", max_length=100, pattern=r"^$|^[A-Za-z0-9._-]+@[A-Za-z0-9._-]+$")
 
     @model_validator(mode="after")
-    def qr_valid(self) -> Self:
+    def qr_valid(self):
         if self.qr_type == "upi" and not self.upi_id:
             raise ValueError("Configure a UPI ID before enabling payment QR.")
         return self
@@ -82,7 +82,7 @@ class InvoiceInput(BaseModel):
     version: int = Field(default=1, ge=1)
 
     @model_validator(mode="after")
-    def dates_valid(self) -> Self:
+    def dates_valid(self):
         if self.due_date < self.invoice_date:
             raise ValueError("Due date cannot precede invoice date.")
         return self

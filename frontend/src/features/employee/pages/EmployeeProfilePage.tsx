@@ -1,5 +1,4 @@
 import { zodResolver } from "@hookform/resolvers/zod";
-import type { input } from "zod";
 import { useEffect, useState } from "react";
 import { useForm } from "react-hook-form";
 import { Link } from "react-router-dom";
@@ -23,7 +22,7 @@ export function EmployeeProfilePage() {
     handleSubmit,
     reset,
     formState: { errors, isSubmitting },
-  } = useForm<input<typeof selfUpdateEmployeeSchema>, unknown, SelfUpdateEmployeeFormValues>({ resolver: zodResolver(selfUpdateEmployeeSchema) });
+  } = useForm<SelfUpdateEmployeeFormValues>({ resolver: zodResolver(selfUpdateEmployeeSchema) });
 
   useEffect(() => {
     getOwnProfile()

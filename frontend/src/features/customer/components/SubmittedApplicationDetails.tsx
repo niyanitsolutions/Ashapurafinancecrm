@@ -1,5 +1,4 @@
 import { useRef, useState } from "react";
-import { displayBirthDate, isBirthDate } from "@/shared/birthDate";
 import { Link } from "react-router-dom";
 import { Button } from "@/components/buttons/Button";
 import { ErrorBanner } from "@/components/forms/ErrorBanner";
@@ -49,6 +48,6 @@ export function SubmittedApplicationDetails({application,schema,onSaved}: {appli
       {readOnlyKeys.length>0 && <section className="mb-4 rounded-lg border border-border p-3"><h3 className="mb-2 text-sm font-medium">Read-only historical answers</h3><dl className="space-y-2 text-sm">{readOnlyKeys.map(key=><div key={key}><dt className="text-xs text-textSecondary">{labels[key] || key.replaceAll("_"," ")}</dt><dd className="break-words">{String(application.form_data[key] ?? "Not provided")}</dd></div>)}</dl></section>}
       <FormField label="Reason for correction" required minLength={3} maxLength={500} value={reason} onChange={e=>setReason(e.target.value)}/>
       <div className="flex gap-3"><Button type="submit" loading={busy} disabled={reason.trim().length<3}>Save Changes</Button><Button variant="secondary" disabled={busy} onClick={()=>{setEditing(false);setValues({});setErrors({});setError(null);}}>Cancel</Button></div></fieldset>
-    </form> : <dl className="grid grid-cols-1 gap-3 text-sm sm:grid-cols-2">{Object.entries(application.form_data).map(([key,value])=><div key={key}><dt className="text-xs capitalize text-textSecondary">{labels[key] || key.replaceAll("_"," ")}</dt><dd className="break-words">{Array.isArray(value) ? value.map((block,index)=><div key={index} className="my-1">{typeof block === "object" && block ? Object.entries(block).map(([k,v])=>`${k.replaceAll("_"," ")}: ${isBirthDate(k) ? displayBirthDate(String(v)) : v}`).join("; ") : String(block)}</div>) : isBirthDate(key, labels[key]) && value ? displayBirthDate(String(value)) : String(value ?? "Not provided")}</dd></div>)}</dl>}
+    </form> : <dl className="grid grid-cols-1 gap-3 text-sm sm:grid-cols-2">{Object.entries(application.form_data).map(([key,value])=><div key={key}><dt className="text-xs capitalize text-textSecondary">{labels[key] || key.replaceAll("_"," ")}</dt><dd className="break-words">{Array.isArray(value) ? value.map((block,index)=><div key={index} className="my-1">{typeof block === "object" && block ? Object.entries(block).map(([k,v])=>`${k.replaceAll("_"," ")}: ${v}`).join("; ") : String(block)}</div>) : String(value ?? "Not provided")}</dd></div>)}</dl>}
   </section>;
 }

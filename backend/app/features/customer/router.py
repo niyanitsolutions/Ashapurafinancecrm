@@ -1,4 +1,4 @@
-from typing import Annotated, Any, Literal
+from typing import Annotated, Any
 
 from fastapi import APIRouter, Depends, Response
 
@@ -438,15 +438,11 @@ async def application_form_definition(
     elif actor.role in {OWNER, EMPLOYEE}:
         from app.features.access_control.permission_engine import PermissionEngine
 
-        application = await service.get_application_for_staff(application_id, actor)
-        engine = PermissionEngine(service._db)
-        if not await engine.has_permission(
+        if not await PermissionEngine(service._db).has_permission(
             actor, module="customer", resource="customers", action="view"
-        ) and not await engine.has_permission(
-            actor, module="leads", resource="leads.document_collection", action="view",
-            branch_id=getattr(application, "branch_id", None), department_id=getattr(application, "department_id", None),
         ):
-            raise ForbiddenError("Application viewing permission is required.")
+            raise ForbiddenError("Customer viewing permission is required.")
+        application = await service.get_application_for_staff(application_id, actor)
     else:
         raise ForbiddenError("Application access is required.")
     form_def = await service.get_form_definition_by_id(application.form_definition_id)
@@ -512,23 +508,14 @@ async def mark_document_not_available(
 async def get_document_history(
     application_id: str, document_type_id: str, service: ServiceDep, current_user: CurrentUserDep
 ) -> ApiResponse[list[ApplicationDocumentResponse]]:
-    try:
-        documents = await service.get_document_history(application_id, document_type_id, current_user)
-    except ForbiddenError:
-        await service.audit_denied_document_lookup(application_id, current_user)
-        raise
-    attachments = await service.authorize_document_links(application_id, current_user, documents)
+    documents = await service.get_document_history(application_id, document_type_id, current_user)
     type_names = await service.resolve_document_type_names(documents)
     items = [
         mappers.document_to_response(
-            d, type_names.get(d.document_type_id, ""), service.document_download_url(d) if current_user.role != EMPLOYEE else None,
-            attachment_url=service.document_attachment_url(d) if attachments and current_user.role != EMPLOYEE else None,
+            d, type_names.get(d.document_type_id, ""), service.document_download_url(d), attachment_url=service.document_attachment_url(d),
         )
         for d in documents
     ]
-    if current_user.role == EMPLOYEE:
-        for item, document in zip(items, documents, strict=True):
-            item.authorized_actions = (["preview", "download"] if attachments else ["preview"]) if document.s3_key else []
     return ApiResponse[list[ApplicationDocumentResponse]].ok(items)
 
 
@@ -567,36 +554,19 @@ async def list_documents(application_id: str, service: ServiceDep, current_user:
     if current_user.role == CUSTOMER:
         documents = await service.list_own_documents(application_id, current_user)
     elif current_user.role in (OWNER, EMPLOYEE):
-        try:
-            documents = await service.list_documents_for_staff(application_id, current_user)
-        except ForbiddenError:
-            await service.audit_denied_document_lookup(application_id, current_user)
-            raise
+        documents = await service.list_documents_for_staff(application_id, current_user)
     else:
         raise ForbiddenError("You do not have access to these documents.")
-    attachments = await service.authorize_document_links(application_id, current_user, documents)
     type_names = await service.resolve_document_type_names(documents)
     verifier_names = await service.resolve_verifier_names(documents)
     items = [
         mappers.document_to_response(
-            d, type_names.get(d.document_type_id, ""), service.document_download_url(d) if current_user.role != EMPLOYEE else None,
-            verifier_names.get(d.verified_by or ""),
-            attachment_url=service.document_attachment_url(d) if attachments and current_user.role != EMPLOYEE else None,
+            d, type_names.get(d.document_type_id, ""), service.document_download_url(d), verifier_names.get(d.verified_by or ""),
+            attachment_url=service.document_attachment_url(d),
         )
         for d in documents
     ]
-    if current_user.role == EMPLOYEE:
-        for item, document in zip(items, documents, strict=True):
-            item.authorized_actions = (["preview", "download"] if attachments else ["preview"]) if document.s3_key else []
     return ApiResponse[list[ApplicationDocumentResponse]].ok(items)
-
-
-@router.get("/applications/{application_id}/documents/{document_id}/access/{action}")
-async def access_document(application_id: str, document_id: str, action: Literal["preview", "download"],
-                          service: ServiceDep, current_user: CurrentUserDep, response: Response) -> ApiResponse[dict[str, str]]:
-    url = await service.issue_document_access(application_id, document_id, action, current_user)
-    response.headers["Cache-Control"] = "private, no-store"
-    return ApiResponse.ok({"url": url})
 
 
 @router.patch("/applications/{application_id}/documents/{document_id}/verify")

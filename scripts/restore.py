@@ -1,52 +1,24 @@
-"""Validate a database archive; restoring requires an explicit target and --apply."""
+"""Wraps mongorestore for a dump produced by backup.py. See backup.py for the TODO on
+formalizing a real backup/restore strategy before production.
 
-import argparse
-import json
-import os
-from pathlib import Path
+Usage: python scripts/restore.py <dump_dir>
+"""
 
-from database_archive import checksum, database_name, run_tool
+import subprocess
+import sys
 
 
 def main() -> None:
-    parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("archive", type=Path)
-    parser.add_argument("--target-database", required=True)
-    parser.add_argument("--apply", action="store_true")
-    parser.add_argument("--drop", action="store_true")
-    parser.add_argument("--confirm-target")
-    args = parser.parse_args()
-    target = database_name(args.target_database)
-    if args.drop and (not args.apply or args.confirm_target != target):
-        parser.error(
-            "--drop requires --apply and --confirm-target matching the exact target"
-        )
-    manifest = json.loads(
-        args.archive.with_suffix(args.archive.suffix + ".json").read_text(
-            encoding="utf-8"
-        )
+    if len(sys.argv) != 2:
+        print("Usage: python scripts/restore.py <dump_dir>")
+        raise SystemExit(1)
+
+    dump_dir = sys.argv[1]
+    subprocess.run(
+        ["mongorestore", "--uri", "mongodb://localhost:27017/?replicaSet=rs0", "--drop", dump_dir],
+        check=True,
     )
-    source = database_name(manifest["database"])
-    if checksum(args.archive) != manifest["sha256"]:
-        raise ValueError("Archive checksum mismatch; restore refused")
-    print(f"Validated archive: {source} -> {target}; destructive drop: {args.drop}")
-    if not args.apply:
-        print(
-            "Dry run only; no database connection or write performed. Add --apply to restore."
-        )
-        return
-    arguments = [
-        "--archive=" + str(args.archive),
-        "--gzip",
-        "--nsInclude=" + source + ".*",
-        "--nsFrom=" + source + ".*",
-        "--nsTo=" + target + ".*",
-        "--stopOnError",
-    ]
-    if args.drop:
-        arguments.append("--drop")
-    run_tool("mongorestore", os.environ.get("MONGO_URI", ""), arguments)
-    print("Restore completed into " + target)
+    print(f"Restored from {dump_dir}")
 
 
 if __name__ == "__main__":

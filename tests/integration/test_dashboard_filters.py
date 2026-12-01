@@ -2,6 +2,9 @@ from dataclasses import replace
 from datetime import UTC, date, datetime, timedelta
 
 import pytest
+from bson import ObjectId
+from mongomock_motor import AsyncMongoMockClient
+
 from app.constants.roles import EMPLOYEE, OWNER
 from app.core.exceptions import ValidationError
 from app.features.auth.models import User
@@ -9,8 +12,6 @@ from app.features.dashboard import filters as filter_module
 from app.features.dashboard.filters import resolve_dashboard_filters
 from app.features.dashboard.widget_providers import compute_widget_data
 from app.utils.datetime import to_ist
-from bson import ObjectId
-from mongomock_motor import AsyncMongoMockClient
 
 
 def resolve(**overrides):
@@ -37,9 +38,6 @@ def test_custom_range_includes_full_ist_end_day():
 
 
 @pytest.mark.parametrize(("period", "start", "end"), [
-    ("today", date(2026, 3, 31), date(2026, 4, 1)),
-    ("yesterday", date(2026, 3, 30), date(2026, 3, 31)),
-    ("last_30_days", date(2026, 3, 2), date(2026, 4, 1)),
     ("this_week", date(2026, 3, 30), date(2026, 4, 1)),
     ("last_week", date(2026, 3, 23), date(2026, 3, 30)),
     ("this_month", date(2026, 3, 1), date(2026, 4, 1)),

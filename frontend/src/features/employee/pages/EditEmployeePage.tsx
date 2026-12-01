@@ -1,5 +1,4 @@
 import { zodResolver } from "@hookform/resolvers/zod";
-import type { input } from "zod";
 import { useEffect, useState } from "react";
 import { useForm } from "react-hook-form";
 import { useNavigate, useParams } from "react-router-dom";
@@ -60,7 +59,7 @@ export function EditEmployeePage() {
     handleSubmit,
     reset,
     formState: { errors, isSubmitting },
-  } = useForm<input<typeof updateEmployeeSchema>, unknown, UpdateEmployeeFormValues>({ resolver: zodResolver(updateEmployeeSchema) });
+  } = useForm<UpdateEmployeeFormValues>({ resolver: zodResolver(updateEmployeeSchema) });
 
   useEffect(() => {
     listDepartments().then(setDepartments).catch(() => setDepartments([]));

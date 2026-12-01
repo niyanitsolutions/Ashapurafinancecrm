@@ -275,7 +275,6 @@ export interface ApplicationDetail extends ApplicationListItem {
 export type DocumentAvailabilityStatus = "uploaded" | "not_available";
 
 export interface ApplicationDocument {
-  authorized_actions?: ("preview" | "download")[] | null;
   id: string;
   application_id: string;
   document_type_id: string;
@@ -591,18 +590,17 @@ export function getDocumentHistory(applicationId: string, documentTypeId: string
 // throwing. Both are normalized into the same ApiError shape the rest of the app already
 // knows how to turn into friendly copy (see shared/api/errors.ts) — full technical detail
 // goes to the console either way, never into the message shown to the customer.
-export async function putFileToStorage(uploadUrl: string, file: File, createOnly = false): Promise<void> {
+export async function putFileToStorage(uploadUrl: string, file: File): Promise<void> {
   let response: Response;
   try {
-    response = await fetch(uploadUrl, { method: "PUT", body: file, headers: {
-      "Content-Type": file.type || "application/octet-stream",
-      ...(createOnly ? { "If-None-Match": "*" } : {}),
-    } });
-  } catch {
-    throw new ApiError("document_upload_failed", "Document upload failed. Please try again.");
+    response = await fetch(uploadUrl, { method: "PUT", body: file, headers: { "Content-Type": file.type || "application/octet-stream" } });
+  } catch (err) {
+    console.error("[Document Upload] Storage PUT failed before a response was received (network/CORS)", err);
+    throw new ApiError("document_upload_failed", "Document upload failed. Please try again.", err);
   }
   if (!response.ok) {
-    throw new ApiError("document_upload_failed", "Document upload failed. Please try again.", { status: response.status });
+    console.error(`[Document Upload] Storage rejected the upload: ${response.status} ${response.statusText}`);
+    throw new ApiError("document_upload_failed", "Document upload failed. Please try again.", { status: response.status, statusText: response.statusText });
   }
 }
 
@@ -613,7 +611,7 @@ export async function uploadApplicationDocument(
   applicationId: string, documentTypeId: string, file: File, password?: string, side?: string,
 ): Promise<ApplicationDocument> {
   const { upload_url, s3_key } = await getDocumentUploadUrl(applicationId, documentTypeId, file.name, file.type);
-  await putFileToStorage(upload_url, file, true);
+  await putFileToStorage(upload_url, file);
   return confirmDocument(applicationId, documentTypeId, file.name, s3_key, file.type, password, side);
 }
 

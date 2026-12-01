@@ -90,7 +90,7 @@ export interface CreateEmployeeInput {
   product_ids?: string[];
 }
 
-export type UpdateEmployeeInput = Partial<Omit<CreateEmployeeInput, "mobile" | "initial_password" | "reporting_manager_id">> & { status?: string; reporting_manager_id?: string | null };
+export type UpdateEmployeeInput = Partial<Omit<CreateEmployeeInput, "mobile" | "initial_password">> & { status?: string };
 
 export type SelfUpdateEmployeeInput = Pick<
   Partial<CreateEmployeeInput>,
@@ -184,8 +184,8 @@ export function activateEmployee(employeeId: string) {
   return apiRequest<EmployeeDetail>(`/employees/${employeeId}/activate`, { method: "PATCH" });
 }
 
-export function deactivateEmployee(employeeId: string, reviewWorkload = false) {
-  return apiRequest<EmployeeDetail>(`/employees/${employeeId}/deactivate${reviewWorkload ? "?review_workload=true" : ""}`, { method: "PATCH" });
+export function deactivateEmployee(employeeId: string) {
+  return apiRequest<EmployeeDetail>(`/employees/${employeeId}/deactivate`, { method: "PATCH" });
 }
 
 export function resetEmployeePassword(employeeId: string) {

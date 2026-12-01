@@ -1,7 +1,6 @@
 """Deterministic line rounding (half up, paise), including split GST."""
 
 from decimal import ROUND_HALF_UP, Decimal
-from typing import Any
 
 from app.features.invoices.schemas import InvoiceItem
 
@@ -77,9 +76,8 @@ def amount_in_words(value: Decimal) -> str:
     )
 
 
-def calculate(items: list[InvoiceItem], tax_type: str = "IGST") -> dict[str, Any]:
-    rows: list[dict[str, Any]] = []
-    groups: dict[tuple[str, Decimal], dict[str, Any]] = {}
+def calculate(items: list[InvoiceItem], tax_type: str = "IGST") -> dict:
+    rows, groups = [], {}
     subtotal = tax = quantity = Decimal(0)
     tax_totals = {"igst": Decimal(0), "cgst": Decimal(0), "sgst": Decimal(0)}
     for item in items:

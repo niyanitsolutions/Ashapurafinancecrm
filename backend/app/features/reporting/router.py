@@ -42,25 +42,23 @@ def _perm(resource: str, action: str) -> Any:
 
 @router.get("/reports")
 async def list_reports(service: ServiceDep, _actor: Annotated[User, _perm("reports", "view")]) -> ApiResponse[list[ReportDefinitionResponse]]:
-    items = [mappers.definition_to_response(d) for d in await service.list_report_definitions(_actor)]
+    items = [mappers.definition_to_response(d) for d in await service.list_report_definitions()]
     return ApiResponse[list[ReportDefinitionResponse]].ok(items)
 
 
 @router.get("/reports/{report_key}")
 async def run_report(
-    report_key: str, service: ServiceDep, _actor: Annotated[User, _perm("reports", "view")], date_from: date | None = None, date_to: date | None = None,
-    employee: str | None = None, team_lead: str | None = None,
+    report_key: str, service: ServiceDep, _actor: Annotated[User, _perm("reports", "view")], date_from: date | None = None, date_to: date | None = None
 ) -> ApiResponse[ReportResult]:
-    result = await service.run_report(report_key, date_from=date_from, date_to=date_to, actor=_actor, employee=employee, team_lead=team_lead)
+    result = await service.run_report(report_key, date_from=date_from, date_to=date_to)
     return ApiResponse[ReportResult].ok(result)
 
 
 @router.get("/reports/{report_key}/export")
 async def export_report(
-    report_key: str, service: ServiceDep, actor: Annotated[User, _perm("reports", "export")], date_from: date | None = None, date_to: date | None = None,
-    employee: str | None = None, team_lead: str | None = None,
+    report_key: str, service: ServiceDep, actor: Annotated[User, _perm("reports", "export")], date_from: date | None = None, date_to: date | None = None
 ) -> Response:
-    csv_content = await service.export_report_csv(report_key, date_from=date_from, date_to=date_to, actor=actor, employee=employee, team_lead=team_lead)
+    csv_content = await service.export_report_csv(report_key, date_from=date_from, date_to=date_to, actor=actor)
     return Response(content=csv_content, media_type="text/csv", headers={"Content-Disposition": f"attachment; filename={report_key}.csv"})
 
 

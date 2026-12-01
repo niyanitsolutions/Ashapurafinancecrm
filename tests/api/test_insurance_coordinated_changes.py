@@ -23,10 +23,7 @@ async def make_case(client, db, headers, docs):
 
 
 async def upload(client, headers, case_id, type_id, *, side=None, password=None, name=None):
-    payload = {"document_type_id": type_id, "file_name": name or f"{side or 'single'}.pdf"}
-    ticket = await client.post(f"/api/v1/insurance-cases/{case_id}/documents/upload-url", json=payload, headers=headers)
-    assert ticket.status_code == 200, ticket.text
-    payload["s3_key"] = ticket.json()["data"]["s3_key"]
+    payload = {"document_type_id": type_id, "file_name": name or f"{side or 'single'}.pdf", "s3_key": "untrusted"}
     if side:
         payload["side"] = side
     if password is not None:

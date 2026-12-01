@@ -56,10 +56,6 @@ export function validateField(field: FormField, value: unknown): string | null {
     return field.required ? `${field.label} is required.` : null;
   }
   const text = String(value);
-  if (isBirthDate(field.key, field.label)) {
-    const error = birthDateError(text);
-    if (error) return error;
-  }
   if (field.field_type === "select" && field.options_source === "static" && field.options && field.options.length > 0) {
     // Mirrors backend/app/features/customer/field_validation.py's own static-options
     // membership check — UX only, the backend independently re-validates on submit.
@@ -128,4 +124,3 @@ export function computeProgress(fields: FormField[], values: Record<string, unkn
   const filled = requiredVisible.filter((f) => !isBlank(values[f.key])).length;
   return Math.round((filled / requiredVisible.length) * 100);
 }
-import { isBirthDate, birthDateError } from "@/shared/birthDate";

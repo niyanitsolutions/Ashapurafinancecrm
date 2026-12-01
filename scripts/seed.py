@@ -305,13 +305,10 @@ async def seed_permission_catalog() -> None:
     # Hierarchical defaults for fresh installations. Existing installations use the
     # separate idempotent migrate_permission_hierarchy.py script; this seed is not a
     # production migration and is never run by the application at startup.
-    entries.append(Permission(module="customer", resource="application_documents",
-                              actions=[PermissionAction.VIEW, PermissionAction.DOWNLOAD],
-                              label="Assigned application documents"))
     module_labels = {entry.module: entry.module.replace("_", " ").title() for entry in entries}
     for entry in entries:
         entry.parent_resource = (
-            None if entry.resource in {"document_passwords", "application_documents"} else "__module__"
+            None if entry.resource == "document_passwords" else "__module__"
         )
         entry.node_type = "page"
     entries.extend(

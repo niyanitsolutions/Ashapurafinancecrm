@@ -7,14 +7,13 @@ from typing import Any
 
 import boto3
 from botocore.client import BaseClient
-from botocore.config import Config
 from botocore.exceptions import ClientError
 
 from app.config.storage import get_storage_config
 
 
 @lru_cache
-def get_s3_client(*, sigv4: bool = False) -> BaseClient:
+def get_s3_client() -> BaseClient:
     config = get_storage_config()
     # Root cause of the production "AuthorizationQueryParametersError ... non-empty
     # Access Key (AKID) must be provided" error: this used to pass
@@ -31,25 +30,20 @@ def get_s3_client(*, sigv4: bool = False) -> BaseClient:
     # profile. Region is always passed — it's required for SigV4 presigning regardless
     # of where the credentials come from.
     client_kwargs: dict[str, Any] = {"region_name": config.aws_region}
-    if sigv4:
-        client_kwargs["config"] = Config(signature_version="s3v4")
     if config.aws_access_key_id and config.aws_secret_access_key:
         client_kwargs["aws_access_key_id"] = config.aws_access_key_id
         client_kwargs["aws_secret_access_key"] = config.aws_secret_access_key
     return boto3.client("s3", **client_kwargs)
 
 
-def generate_presigned_upload_url(key: str, *, expires_in: int = 300, content_type: str | None = None, server_side_encryption: str | None = None, create_only: bool = False) -> str:
+def generate_presigned_upload_url(key: str, *, expires_in: int = 300, content_type: str | None = None, server_side_encryption: str | None = None) -> str:
     config = get_storage_config()
     params: dict[str, str] = {"Bucket": config.bucket_name, "Key": key}
     if content_type:
         params["ContentType"] = content_type
     if server_side_encryption:
         params["ServerSideEncryption"] = server_side_encryption
-    if create_only:
-        params["IfNoneMatch"] = "*"
-    client = get_s3_client(sigv4=True) if create_only else get_s3_client()
-    url = client.generate_presigned_url("put_object", Params=params, ExpiresIn=expires_in)
+    url = get_s3_client().generate_presigned_url("put_object", Params=params, ExpiresIn=expires_in)
     return str(url)
 
 

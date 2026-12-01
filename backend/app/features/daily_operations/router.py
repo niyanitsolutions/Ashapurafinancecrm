@@ -270,12 +270,8 @@ async def daily_disburse(
 @router.get("/applications/{application_id}/workspace")
 async def application_workspace(application_id: str, actor: Actor, db: Db) -> ApiResponse[Any]:
     from app.config.redis import get_redis
-    from app.core.exceptions import ForbiddenError
-    from app.features.access_control.permission_engine import PermissionEngine
     from app.features.customer.service import CustomerService
 
-    if not await PermissionEngine(db).has_permission(actor, module="leads", resource="leads", action="view"):
-        raise ForbiddenError("Leads viewing permission is required.")
     await CustomerService(db, get_redis()).get_application_for_staff(application_id, actor)
     row = await db.daily_follow_ups.find_one(
         {"working_key": "application:" + application_id, "is_deleted": False}, {"_id": 1}

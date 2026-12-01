@@ -316,33 +316,3 @@ async def test_application_submission_accepts_legacy_gender_value(client, mock_d
 
     r = await client.get(f"/api/v1/applications/{application_id}", headers=customer_headers)
     assert r.json()["data"]["form_data"]["gender"] == "Male"
-
-
-async def test_seeded_loan_forms_preserve_dob_through_submission(client, mock_db, owner_headers):
-    from scripts.seed_product_schemas import LOAN_PRODUCTS
-    from app.features.customer.field_validation import is_birth_date
-
-    await _seed_workflow_definitions(mock_db)
-    signup = await start_legacy_customer(client, "9611122003")
-    headers = await _signup_via_otp(client, "9611122003", signup.json()["data"]["dev_otp"])
-    await client.post("/api/v1/customers/me", json={"full_name": "Synthetic DOB"}, headers=headers)
-    for entry in LOAN_PRODUCTS:
-        product = await _seed_product_and_form(mock_db, product_name=entry["name"])
-        fields = [f for _, section in entry["sections"] for f in section if is_birth_date(f)]
-        # Keep this integration test focused on each actual product's DOB contract.
-        await mock_db.application_form_definitions.update_one({"product_id": product["product_id"]},
-            {"$set": {"fields": [f.model_dump() for f in fields], "required_documents": []}})
-        created = await client.post("/api/v1/applications", headers=headers,
-            json={"product_category": "loan", "product_id": product["product_id"]})
-        url = "/api/v1/applications/" + created.json()["data"]["id"]
-        data = {f.key: "2004-05-29" for f in fields}
-        if fields:
-            bad = await client.patch(url, headers=headers, json={"form_data": {fields[0].key: "2003-02-29"}})
-            assert bad.status_code == 422
-        saved = await client.patch(url, headers=headers, json={"form_data": data})
-        assert saved.status_code == 200, saved.text
-        submitted = await client.post(url + "/submit", headers=headers, json={})
-        assert submitted.status_code == 200, submitted.text
-        detail = (await client.get(url, headers=headers)).json()["data"]
-        assert detail["form_data"] == data
-        assert detail["date_of_birth_display"] == ("29-05-2004" if fields else None)

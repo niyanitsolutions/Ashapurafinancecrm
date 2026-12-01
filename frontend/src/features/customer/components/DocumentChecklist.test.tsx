@@ -1,9 +1,8 @@
-import { render, screen, waitFor } from "@testing-library/react";
+import { render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { describe, expect, it, vi } from "vitest";
 import { DocumentChecklist, documentCompletionSummary } from "./DocumentChecklist";
 import type { ApplicationDocument, RequiredDocument } from "@/features/customer/api";
-import * as client from "@/shared/api/client";
 
 // Bank Statement password support (optional field, associated with the document TYPE
 // via `supports_password`, never hardcoded per product — see RequiredDocument's own
@@ -123,30 +122,6 @@ describe("DocumentChecklist — Bank Statement password field", () => {
     expect(screen.getByText("Preview")).toBeInTheDocument();
     expect(screen.getByRole("link", { name: "Download" })).toHaveAttribute("href", uploaded.attachment_url);
     expect(screen.getByText("Show Password (yes)")).toBeInTheDocument();
-  });
-
-  it("requests a staff preview on click and hides Download without its grant", async () => {
-    const replace = vi.fn();
-    const open = vi.spyOn(window, "open").mockReturnValue({ location: { replace }, opener: window } as unknown as Window);
-    const api = vi.spyOn(client, "apiRequest").mockResolvedValue({ url: "https://example.invalid/preview" });
-    const document: ApplicationDocument = {
-      id: "doc-1", application_id: "app-1", document_type_id: "dt-bank", document_type_name: "Bank Statement",
-      file_name: "statement.pdf", content_type: "application/pdf", download_url: null, attachment_url: null,
-      authorized_actions: ["preview"], created_at: "2026-01-01T00:00:00Z", verification_status: "pending",
-      verified_by_name: null, verified_at: null, rejection_reason: null, document_status: "uploaded",
-      file_size_bytes: 1024, is_current: true, doc_version: 1, replaces_document_id: null, has_password: false,
-    };
-    try {
-      render(<DocumentChecklist requiredDocuments={[BANK_STATEMENT_DOC]} uploadedDocuments={[document]} onUpload={vi.fn()} uploadingFor={null} />);
-      expect(screen.queryByText("Download")).not.toBeInTheDocument();
-      expect(api).not.toHaveBeenCalled();
-      await userEvent.click(screen.getByRole("button", { name: "Preview" }));
-      await waitFor(() => expect(replace).toHaveBeenCalledWith("https://example.invalid/preview"));
-      expect(api).toHaveBeenCalledWith("/applications/app-1/documents/doc-1/access/preview");
-    } finally {
-      open.mockRestore();
-      api.mockRestore();
-    }
   });
 });
 

@@ -1,13 +1,11 @@
 from datetime import date
 from io import BytesIO
-from typing import Annotated, Any, Literal, cast
+from typing import Annotated, Any, Literal
 from uuid import uuid4
 
 from fastapi import APIRouter, Depends, File, Query, UploadFile
 from fastapi.responses import Response
-from motor.motor_asyncio import AsyncIOMotorDatabase
 from PIL import Image, UnidentifiedImageError
-from redis.asyncio import Redis
 from starlette.concurrency import run_in_threadpool
 
 from app.config.database import get_database
@@ -38,10 +36,8 @@ from app.utils.datetime import utc_now
 
 router = APIRouter(tags=["invoices"])
 
-# Explicit response_model=None retains the original unannotated routes' wire contract.
 
-
-def service(db: AsyncIOMotorDatabase[Any] = Depends(get_database), redis: Redis = Depends(get_redis)) -> InvoiceService:
+def service(db=Depends(get_database), redis=Depends(get_redis)):
     return InvoiceService(db, redis)
 
 
@@ -52,10 +48,10 @@ Edit = Annotated[User, require_permission("invoices", "invoices", "edit")]
 Owner = Annotated[User, Depends(require_owner)]
 
 
-@router.get("/invoice-settings", response_model=None)
-async def settings(svc: Service, actor: Owner) -> ApiResponse[Any]:
+@router.get("/invoice-settings")
+async def settings(svc: Service, actor: Owner):
     company = await svc.snapshot()
-    raw = cast(dict[str, Any], await svc.db.company_settings.find_one({"singleton_key": "default"}))
+    raw = await svc.db.company_settings.find_one({"singleton_key": "default"})
     config = InvoiceConfig.model_validate(raw.get("invoice_config", {}))
     urls = {}
     for name, key in [("logo", company["logo_s3_key"]), ("signature", config.signature_s3_key)]:
@@ -65,8 +61,8 @@ async def settings(svc: Service, actor: Owner) -> ApiResponse[Any]:
     )
 
 
-@router.put("/invoice-settings", response_model=None)
-async def save_settings(payload: InvoiceConfig, svc: Service, actor: Owner) -> ApiResponse[Any]:
+@router.put("/invoice-settings")
+async def save_settings(payload: InvoiceConfig, svc: Service, actor: Owner):
     if payload.signature_s3_key and not payload.signature_s3_key.startswith(
         "company/invoice-signature/"
     ):
@@ -103,8 +99,8 @@ async def save_settings(payload: InvoiceConfig, svc: Service, actor: Owner) -> A
     return ApiResponse.ok(payload.model_dump(mode="json"))
 
 
-@router.post("/invoice-settings/signature", response_model=None)
-async def upload_signature(svc: Service, actor: Owner, file: Annotated[UploadFile, File()]) -> ApiResponse[Any]:
+@router.post("/invoice-settings/signature")
+async def upload_signature(svc: Service, actor: Owner, file: Annotated[UploadFile, File()]):
     data = await file.read(2 * 1024 * 1024 + 1)
     if len(data) > 2 * 1024 * 1024:
         raise ValidationError("Signature must be at most 2 MB.")
@@ -127,13 +123,13 @@ async def upload_signature(svc: Service, actor: Owner, file: Annotated[UploadFil
     return ApiResponse.ok({"s3_key": key, "preview_url": generate_presigned_download_url(key)})
 
 
-@router.get("/invoices/defaults", response_model=None)
-async def defaults(svc: Service, actor: View) -> ApiResponse[Any]:
+@router.get("/invoices/defaults")
+async def defaults(svc: Service, actor: View):
     return ApiResponse.ok(await svc.snapshot())
 
 
-@router.get("/invoices/customers", response_model=None)
-async def customers(svc: Service, actor: View, search: str = Query(default="", max_length=150)) -> ApiResponse[Any]:
+@router.get("/invoices/customers")
+async def customers(svc: Service, actor: View, search: str = Query(default="", max_length=150)):
     rows = await svc.customer_options(actor, search)
     return ApiResponse.ok(
         [
@@ -149,18 +145,18 @@ async def customers(svc: Service, actor: View, search: str = Query(default="", m
     )
 
 
-@router.post("/invoices/preview", response_model=None)
-async def preview(payload: InvoiceInput, svc: Service, actor: View) -> ApiResponse[Any]:
+@router.post("/invoices/preview")
+async def preview(payload: InvoiceInput, svc: Service, actor: View):
     return ApiResponse.ok(await svc.preview(payload, actor))
 
 
-@router.post("/invoices/preview/pdf", response_model=None)
-async def preview_pdf(payload: InvoiceInput, svc: Service, actor: View) -> Response:
+@router.post("/invoices/preview/pdf")
+async def preview_pdf(payload: InvoiceInput, svc: Service, actor: View):
     doc = await svc.preview(payload, actor)
     return await pdf_response(doc, "preview", svc, actor)
 
 
-@router.get("/invoices", response_model=None)
+@router.get("/invoices")
 async def list_invoices(
     svc: Service,
     actor: View,
@@ -173,7 +169,7 @@ async def list_invoices(
     sort: Literal["created_at", "invoice_date", "invoice_number", "customer.name"] = "created_at",
     direction: Literal[-1, 1] = -1,
     archived: bool = False,
-) -> ApiResponse[Any]:
+):
     if from_date and to_date and from_date > to_date:
         raise ValidationError("From date cannot be after To date.")
     return ApiResponse.ok(
@@ -192,34 +188,34 @@ async def list_invoices(
     )
 
 
-@router.post("/invoices", response_model=None)
-async def create_invoice(payload: InvoiceInput, svc: Service, actor: Create) -> ApiResponse[Any]:
+@router.post("/invoices")
+async def create_invoice(payload: InvoiceInput, svc: Service, actor: Create):
     return ApiResponse.ok(await svc.create(payload, actor))
 
 
-@router.get("/invoices/{invoice_id}", response_model=None)
-async def get_invoice(invoice_id: str, svc: Service, actor: View) -> ApiResponse[Any]:
+@router.get("/invoices/{invoice_id}")
+async def get_invoice(invoice_id: str, svc: Service, actor: View):
     return ApiResponse.ok(await svc.get(invoice_id, actor))
 
 
-@router.put("/invoices/{invoice_id}", response_model=None)
-async def edit_invoice(invoice_id: str, payload: InvoiceInput, svc: Service, actor: Edit) -> ApiResponse[Any]:
+@router.put("/invoices/{invoice_id}")
+async def edit_invoice(invoice_id: str, payload: InvoiceInput, svc: Service, actor: Edit):
     return ApiResponse.ok(await svc.update(invoice_id, payload, actor))
 
 
-@router.post("/invoices/{invoice_id}/duplicate", response_model=None)
+@router.post("/invoices/{invoice_id}/duplicate")
 async def duplicate_invoice(
     invoice_id: str, svc: Service, actor: Create, payload: CopyInput | None = None
-) -> ApiResponse[Any]:
+):
     return ApiResponse.ok(
         await svc.duplicate(invoice_id, actor, request_key=payload.request_key if payload else None)
     )
 
 
-@router.post("/invoices/{invoice_id}/replacement", response_model=None)
+@router.post("/invoices/{invoice_id}/replacement")
 async def replacement_invoice(
     invoice_id: str, payload: CopyInput, svc: Service, actor: Create, editor: Edit
-) -> ApiResponse[Any]:
+):
     return ApiResponse.ok(
         await svc.duplicate(
             invoice_id,
@@ -259,18 +255,18 @@ async def archive_invoice(
     return ApiResponse.ok(await svc.archive(invoice_id, payload.version, payload.reason, actor))
 
 
-@router.get("/invoices/{invoice_id}/history", response_model=None)
-async def invoice_history(invoice_id: str, svc: Service, actor: View) -> ApiResponse[Any]:
+@router.get("/invoices/{invoice_id}/history")
+async def invoice_history(invoice_id: str, svc: Service, actor: View):
     return ApiResponse.ok(await svc.history(invoice_id, actor))
 
 
-@router.post("/invoices/{invoice_id}/status", response_model=None)
-async def status_invoice(invoice_id: str, payload: StatusInput, svc: Service, actor: Edit) -> ApiResponse[Any]:
+@router.post("/invoices/{invoice_id}/status")
+async def status_invoice(invoice_id: str, payload: StatusInput, svc: Service, actor: Edit):
     return ApiResponse.ok(await svc.status(invoice_id, payload, actor))
 
 
-@router.post("/invoices/{invoice_id}/cancel", response_model=None)
-async def cancel_invoice(invoice_id: str, payload: CancelInput, svc: Service, actor: Edit) -> ApiResponse[Any]:
+@router.post("/invoices/{invoice_id}/cancel")
+async def cancel_invoice(invoice_id: str, payload: CancelInput, svc: Service, actor: Edit):
     return ApiResponse.ok(
         await svc.status(
             invoice_id,
@@ -292,7 +288,7 @@ def asset_bytes(key: str) -> bytes:
         if max(img.size) > 8192:
             raise ValidationError("Company image exceeds 8192 pixels.")
         img.verify()
-    return cast(bytes, data)
+    return data
 
 
 async def pdf_response(
@@ -332,13 +328,13 @@ async def pdf_response(
     )
 
 
-@router.get("/invoices/{invoice_id}/pdf", response_model=None)
+@router.get("/invoices/{invoice_id}/pdf")
 async def invoice_pdf(
     invoice_id: str,
     svc: Service,
     actor: View,
     purpose: Literal["download", "print", "preview"] = "download",
-) -> Response:
+):
     return await pdf_response(await svc.get(invoice_id, actor), purpose, svc, actor)
 
 

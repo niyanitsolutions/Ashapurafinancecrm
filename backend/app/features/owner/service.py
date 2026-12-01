@@ -53,11 +53,11 @@ class OwnerService:
 
         # Self-registered, not OTP-verified — direct-password creation, the same trust
         # decision already made for Owner-created Employees (see employee/service.py).
-        created_user = User(
+        user = User(
             mobile=payload.mobile, role=OWNER, status=ACCOUNT_STATUS_ACTIVE,
             password_hash=hash_password(payload.password), is_mobile_verified=False,
         )
-        user_id = await self._users.insert(created_user)
+        user_id = await self._users.insert(user)
         user = await self._users.find_by_id(user_id)
         assert user is not None
 
@@ -91,7 +91,7 @@ class OwnerService:
         # — never silently lock out or misclassify the legitimate sole pre-existing
         # Owner. Synthesized for display only, never persisted.
         return OwnerProfile(
-            _id=user.require_id(), user_id=user.require_id(), full_name="Owner", mobile=user.mobile, email="",
+            id=user.require_id(), user_id=user.require_id(), full_name="Owner", mobile=user.mobile, email="",
             owner_type=OwnerType.PRIMARY, status=user.status, created_at=user.created_at, updated_at=user.updated_at,
         )
 

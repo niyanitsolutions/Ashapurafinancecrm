@@ -19,7 +19,7 @@ origins/methods/headers the real upload flow uses:
   - AllowedMethods: GET (presigned document download), PUT (presigned document upload),
     HEAD. Never POST/DELETE — this app only ever mints presigned GET/PUT URLs
     (app/services/storage/client.py has no presigned POST-policy or DELETE helper).
-  - AllowedHeaders: Content-Type and If-None-Match for write-once application uploads
+  - AllowedHeaders: Content-Type only — the only header the frontend's PUT ever sends
     (features/customer/api.ts), and the only one `generate_presigned_upload_url` signs.
   - ExposeHeaders: none — the frontend only ever checks `response.ok`/status, never reads
     a response header back from S3, so nothing needs exposing (least-privilege CORS per
@@ -48,7 +48,7 @@ from app.config.settings import get_settings
 from app.services.storage.client import get_s3_client
 
 ALLOWED_METHODS = ["GET", "PUT", "HEAD"]
-ALLOWED_HEADERS = ["Content-Type", "If-None-Match"]
+ALLOWED_HEADERS = ["Content-Type"]
 EXPOSE_HEADERS: list[str] = []
 MAX_AGE_SECONDS = 3000
 

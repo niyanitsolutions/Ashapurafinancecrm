@@ -1,10 +1,8 @@
 """Explicit opt-in working records. No lead, application or case status mutations."""
 
-from copy import deepcopy
 from typing import Any, Literal
 
 from bson import ObjectId
-from motor.motor_asyncio import AsyncIOMotorClientSession
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 from app.config.redis import get_redis
@@ -41,9 +39,9 @@ async def open_linked(
         lead = await LeadService(db).get_lead_scoped(payload.record_id, actor)
     else:
         if not await PermissionEngine(db).has_permission(
-            actor, module="leads", resource="leads", action="view"
+            actor, module="customer", resource="customers", action="view"
         ):
-            raise ForbiddenError("Leads viewing permission is required to link an application.")
+            raise ForbiddenError("Customer viewing permission is required to link an application.")
         application = await CustomerService(db, get_redis()).get_application_for_staff(
             payload.record_id, actor
         )
@@ -68,9 +66,9 @@ async def open_linked(
         if not application or application.status != "submitted":
             raise ConflictError("Submit the Application before moving it to Daily Follow-up.")
         if not await PermissionEngine(db).has_permission(
-            actor, module="leads", resource="leads", action="edit"
+            actor, module="customer", resource="customers", action="edit"
         ):
-            raise ForbiddenError("Leads edit permission is required to move it.")
+            raise ForbiddenError("Application edit permission is required to move it.")
     key = f"{payload.entity}:{payload.record_id}"
     if lead and not application:
         # Prefer the exact application relationship; never infer a case by phone/name.
@@ -250,64 +248,54 @@ async def open_linked(
             "customer_id": customer_id,
         },
     )
-    async def create_workspace(session: AsyncIOMotorClientSession) -> None:
-        # Each retry must derive its status/history from a fresh transaction snapshot.
-        workspace_doc = deepcopy(doc)
-        # An already disbursed Loan must not acquire a fresh pending follow-up status.
-        loan_case = (
-            await db.application_workflows.find_one(
-                {
-                    "application_id": application.require_id(),
-                    "case_type": "loan",
-                    "is_deleted": False,
-                },
-                session=session,
-            )
-            if application
-            else None
-        )
-        if loan_case:
-            touched = await db.application_workflows.update_one(
-                {
-                    "_id": loan_case["_id"],
-                    "version": loan_case.get("version", 1),
-                    "assigned_to": assigned_to,
-                },
-                {"$inc": {"workspace_epoch": 1}},
-                session=session,
-            )
-            if not touched.matched_count:
-                raise ConflictError(
-                    "Loan ownership changed. Refresh before opening its workspace."
-                )
-            if loan_case.get("current_status") == "disbursed" and (
-                loan_case.get("loan_details") or {}
-            ).get("disbursed_amount"):
-                workspace_doc.update(
-                    status="DISBURSE",
-                    due_date=None,
-                    next_action="",
-                    case_id=str(loan_case["_id"]),
-                    case_oid=loan_case["_id"],
-                )
-                workspace_doc["history"][0]["after"]["status"]="DISBURSE"
-        result = await db.daily_follow_ups.update_one(
-            {"working_key": key}, {"$setOnInsert": workspace_doc}, upsert=True, session=session
-        )
-        if result.upserted_id:
-            await guard_source(db, application, lead, actor, session, move=move, record_id=str(result.upserted_id))
-            await db.audit_logs.insert_one(
-                audit.model_dump(by_alias=True, exclude={"id"}), session=session
-            )
-
     try:
-        async with await db.client.start_session() as session:
-            if move:
-                # Movement intentionally retains its existing stale-state conflict behavior.
-                async with session.start_transaction():
-                    await create_workspace(session)
-            else:
-                await session.with_transaction(create_workspace)
+        async with await db.client.start_session() as session, session.start_transaction():
+            # An already disbursed Loan must not acquire a fresh pending follow-up status.
+            loan_case = (
+                await db.application_workflows.find_one(
+                    {
+                        "application_id": application.require_id(),
+                        "case_type": "loan",
+                        "is_deleted": False,
+                    },
+                    session=session,
+                )
+                if application
+                else None
+            )
+            if loan_case:
+                touched = await db.application_workflows.update_one(
+                    {
+                        "_id": loan_case["_id"],
+                        "version": loan_case.get("version", 1),
+                        "assigned_to": assigned_to,
+                    },
+                    {"$inc": {"workspace_epoch": 1}},
+                    session=session,
+                )
+                if not touched.matched_count:
+                    raise ConflictError(
+                        "Loan ownership changed. Refresh before opening its workspace."
+                    )
+                if loan_case.get("current_status") == "disbursed" and (
+                    loan_case.get("loan_details") or {}
+                ).get("disbursed_amount"):
+                    doc.update(
+                        status="DISBURSE",
+                        due_date=None,
+                        next_action="",
+                        case_id=str(loan_case["_id"]),
+                        case_oid=loan_case["_id"],
+                    )
+                    doc["history"][0]["after"]["status"]="DISBURSE"
+            result = await db.daily_follow_ups.update_one(
+                {"working_key": key}, {"$setOnInsert": doc}, upsert=True, session=session
+            )
+            if result.upserted_id:
+                await guard_source(db, application, lead, actor, session, move=move, record_id=str(result.upserted_id))
+                await db.audit_logs.insert_one(
+                    audit.model_dump(by_alias=True, exclude={"id"}), session=session
+                )
     except DuplicateKeyError:
         if move:
             raise ConflictError(

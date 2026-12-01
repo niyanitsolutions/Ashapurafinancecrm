@@ -35,8 +35,6 @@ async def enforce_geo_fence(
 ) -> None:
     if actor.role == _OWNER_ROLE:
         return  # Owner is a superuser everywhere else in this codebase; same convention here.
-    if actor.role == "customer":
-        return  # Employee location policy belongs to the Employee portal session.
 
     employee = await EmployeeRepository(db).find_by_user_id(actor.require_id())
     if employee is None:

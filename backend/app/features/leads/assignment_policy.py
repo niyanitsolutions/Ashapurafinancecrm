@@ -65,7 +65,7 @@ async def eligible_employees(
         async for u in db.users.find(
             {
                 "_id": {"$in": [ObjectId(e["user_id"]) for e in employees]},
-                "$or": [{"role": "employee"}, {"role": {"$in": ["customer", "referral_partner"]}, "employee_access.enabled": True}],
+                "role": "employee",
                 "status": "active",
                 "is_deleted": False,
             }
@@ -87,8 +87,6 @@ async def eligible_employees(
         user = users.get(employee["user_id"]) if employee else None
         if not user:
             continue
-        # Membership is checked by the query above and the Employee profile is active.
-        user = user.model_copy(update={"role": "employee"})
         scope = {"branch_id": row.get("branch_id"), "department_id": row.get("department_id")}
         if not await engine.has_permission(
             user, module=module, resource="applications", action="view", **scope
@@ -98,7 +96,7 @@ async def eligible_employees(
             user, module="leads", resource=lead_resource, action="view", **scope
         ):
             continue
-        if collection == "applications" and lead_resource != "leads.document_collection" and not await engine.has_permission(
+        if collection == "applications" and not await engine.has_permission(
             user, module="customer", resource="customers", action="view", **scope
         ):
             continue
