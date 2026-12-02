@@ -134,9 +134,25 @@ async def allocate(
             )
             if tombstone and never_issued_draft(tombstone) and not protected:
                 return candidate["invoice_number"], candidate["invoice_id"]
-    allocated = await db.counters.find_one_and_update(
-        {"_id": "INV"},
-        {"$inc": {"seq": 1}, "$unset": {"reusable_invoice": ""}},
-        return_document=ReturnDocument.AFTER,
-    )
-    return f"{company['prefix']}{allocated['seq']:06d}", None
+    while True:
+        allocated = await db.counters.find_one_and_update(
+            {"_id": "INV"},
+            {"$inc": {"seq": 1}, "$unset": {"reusable_invoice": ""}},
+            return_document=ReturnDocument.AFTER,
+        )
+        number = f"{company['prefix']}{allocated['seq']:06d}"
+        # Manual selections may sit ahead of the counter; skip reserved numbers.
+        if not await db.invoices.find_one({"invoice_number": number}):
+            return number, None
+
+
+async def suggest(db: AsyncIOMotorDatabase[Any], company: dict[str, Any]) -> str:
+    """Read-only suggestion, never a reservation or a counter mutation."""
+    counter = await db.counters.find_one({"_id": "INV"}) or {}
+    tail = counter.get("reusable_invoice", {})
+    if tail and tail.get("prefix") == company["prefix"] and tail.get("seq") == counter.get("seq") and await reuse_ready(db):
+        return tail["invoice_number"]
+    seq = max(counter.get("seq", 0), company["starting_number"] - 1) + 1
+    while await db.invoices.find_one({"invoice_number": f"{company['prefix']}{seq:06d}"}):
+        seq += 1
+    return f"{company['prefix']}{seq:06d}"

@@ -67,6 +67,8 @@ class InvoiceItem(BaseModel):
 
 
 class InvoiceInput(BaseModel):
+    invoice_number: str | None = Field(default=None, min_length=1, max_length=40, pattern=r"^[A-Za-z0-9-]+$")
+    source_invoice_id: str | None = Field(default=None, pattern=r"^[a-fA-F0-9]{24}$")
     request_key: str | None = Field(
         default=None, min_length=16, max_length=100, pattern=r"^[A-Za-z0-9-]+$"
     )

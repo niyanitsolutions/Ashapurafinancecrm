@@ -6,7 +6,7 @@ import { SimplePageLayout } from "@/components/layout/SimplePageLayout";
 import { getErrorMessage } from "@/shared/api/errors";
 import { usePermissions } from "@/features/access_control/usePermissions";
 import { calculateItems } from "./calculations";
-import { getRevisionConflicts, type RevisionConflicts, previewRevisionPdf, saveAndReissueInvoice, requestRevision, getCustomers, getDefaults, getInvoice, money, previewPdf, saveInvoice, type Company, type CustomerOption, type Invoice, type InvoiceInput, type Item } from "./api";
+import { getRevisionConflicts, type RevisionConflicts, previewRevisionPdf, saveAndReissueInvoice, requestRevision, getNumberSuggestion, listInvoices, getCustomers, getDefaults, getInvoice, money, previewPdf, saveInvoice, type Company, type CustomerOption, type Invoice, type InvoiceInput, type Item } from "./api";
 
 import { InvoiceReference } from "./InvoiceWorkflow";
 
@@ -20,7 +20,16 @@ const inputClass = "w-full border border-border rounded-lg p-2 bg-card";
 export function InvoiceFormPage() {
   const location=useLocation();
   const revisionMode=new URLSearchParams(location.search).get("mode")==="revision";
-  const {isOwner}=usePermissions();
+  const {isOwner,can}=usePermissions();
+  const canCreate=can("invoices:invoices","create");
+  const [creationMode,setCreationMode]=useState("new");
+  const [suggestion,setSuggestion]=useState("");
+  const [previous,setPrevious]=useState<Invoice[]>([]);
+  const [previousPage,setPreviousPage]=useState(1);
+  const [previousPages,setPreviousPages]=useState(1);
+  const [previousBusy,setPreviousBusy]=useState(false);
+  const [selectedSource,setSelectedSource]=useState<Invoice | null>(null);
+  const [copyApplied,setCopyApplied]=useState(false);
   const [correctionReason,setCorrectionReason]=useState("");
   const [conflicts,setConflicts]=useState<RevisionConflicts | null>(null);
   const [saved,setSaved]=useState(false);
@@ -29,6 +38,7 @@ export function InvoiceFormPage() {
   const submitting=useRef(false);
   const {invoiceId} = useParams(); const navigate = useNavigate();
   const [form,setForm] = useState<InvoiceInput>(empty); const [company,setCompany] = useState<Company | null>(null);
+  const [customerBusy,setCustomerBusy]=useState(false);
   const [customers,setCustomers] = useState<CustomerOption[]>([]); const [search,setSearch] = useState("");
   const [error,setError] = useState<string | null>(null); const [busy,setBusy] = useState(false);
   const [ready,setReady] = useState(false); const [pdf,setPdf] = useState<Blob | null>(null); const [url,setUrl] = useState("");
@@ -42,14 +52,28 @@ export function InvoiceFormPage() {
         const effective=invoice;
         if(revisionMode&&invoice.revision_proposal){setSaved((invoice.revision_proposal.base_status || "issued")===invoice.status);setCorrectionReason(invoice.revision_proposal.reason);invoice=invoice.revision_proposal.snapshot;}
 
-        const data: InvoiceInput = {customer_id:invoice.customer_id,customer:invoice.customer,invoice_date:invoice.invoice_date,due_date:invoice.due_date,place_of_supply:invoice.place_of_supply,terms:invoice.terms,tax_type:invoice.tax_type,version:effective.version,
+        const data: InvoiceInput = {...(!revisionMode?{invoice_number:invoice.invoice_number}:{}),customer_id:invoice.customer_id,customer:invoice.customer,invoice_date:invoice.invoice_date,due_date:invoice.due_date,place_of_supply:invoice.place_of_supply,terms:invoice.terms,tax_type:invoice.tax_type,version:effective.version,
           items:invoice.items.map(({description,hsn,quantity,unit,rate,gst_rate})=>({description,hsn,quantity,unit,rate,gst_rate}))};
         setForm(data);
       } else setForm(f=>({...f,terms:defaults.default_terms,items:[blankItem(defaults.default_gst)]}));
       setReady(true);
     }).catch(e=>{if(active) setError(getErrorMessage(e));});return()=>{active=false;};
   },[invoiceId,revisionMode]);
-  useEffect(()=>{let active=true;const timer=setTimeout(()=>getCustomers(search).then(v=>{if(active)setCustomers(v);}).catch(e=>{if(active)setError(getErrorMessage(e));}),250);return()=>{active=false;clearTimeout(timer);};},[search]);
+  useEffect(()=>{
+    if(invoiceId||!canCreate)return;
+    let active=true;
+    getNumberSuggestion().then(value=>{if(active)setSuggestion(value.invoice_number);}).catch(e=>{if(active)setError(getErrorMessage(e));});
+    return()=>{active=false;};
+  },[invoiceId,canCreate]);
+  useEffect(()=>{
+    if(invoiceId||creationMode!=="previous"||(!form.customer_id&&!search.trim())){setPrevious([]);return;}
+    let active=true;setPreviousBusy(true);setPrevious([]);
+    const timer=setTimeout(()=>listInvoices(new URLSearchParams({...form.customer_id?{customer_id:form.customer_id}:{search:search.trim()},page:String(previousPage),page_size:"25"})).then(result=>{
+      if(active){setPrevious(result.items.filter(row=>row.status!=="cancelled"&&!row.is_archived&&!(row.reissued_at&&["paid","partially_paid"].includes(row.status))));setPreviousPages(result.total_pages);}
+    }).catch(e=>{if(active)setError(getErrorMessage(e));}).finally(()=>{if(active)setPreviousBusy(false);}),250);
+    return()=>{active=false;clearTimeout(timer);};
+  },[invoiceId,creationMode,form.customer_id,previousPage,search]);
+  useEffect(()=>{let active=true;setCustomerBusy(true);const timer=setTimeout(()=>getCustomers(search).then(v=>{if(active)setCustomers(v);}).catch(e=>{if(active)setError(getErrorMessage(e));}).finally(()=>{if(active)setCustomerBusy(false);}),250);return()=>{active=false;clearTimeout(timer);};},[search]);
   useEffect(()=>{if(!pdf){setUrl("");return;}const next=URL.createObjectURL(pdf);setUrl(next);return()=>URL.revokeObjectURL(next);},[pdf]);
   useEffect(()=>{
     if(!revisionMode||!isOwner||!invoiceId)return;
@@ -65,7 +89,11 @@ export function InvoiceFormPage() {
   async function submit(preview: boolean) {
     if(submitting.current)return; submitting.current=true;
     setError(null);setBusy(true);
-    try {if(revisionMode&&!preview&&invoiceId&&isOwner){
+    try {
+      if(!invoiceId&&creationMode==="customer"&&!form.customer_id)throw new Error("Select an existing customer first.");
+      if(!invoiceId&&creationMode==="previous"&&!copyApplied)throw new Error("Select a previous invoice and click Use This Invoice first.");
+      if(!form.items.length)throw new Error("Add at least one invoice item.");
+      if(revisionMode&&!preview&&invoiceId&&isOwner){
       if(!conflicts)throw new Error("Linked invoices are still loading.");
       const copies=[...conflicts.drafts,...conflicts.blockers];
       const invoice=await saveAndReissueInvoice(invoiceId,form,correctionReason,Object.fromEntries(copies.map(copy=>[copy.id,copy.version])));
@@ -75,6 +103,10 @@ export function InvoiceFormPage() {
   }
   return <SimplePageLayout title={revisionMode?"Issued invoice revision":sourceInvoice?.replacement_for?"Edit correction draft":invoiceId?"Edit draft invoice":"Create invoice"} backTo="/invoices">
     <ErrorBanner message={error}/>
+    {!invoiceId&&ready&&<section className="bg-card border rounded-xl p-5 mb-4"><label>Creation method<select className={inputClass} value={creationMode} onChange={e=>{
+      setCreationMode(e.target.value);setSelectedSource(null);setCopyApplied(false);setPreviousPage(1);setError(null);
+      change({...empty(),terms:company?.default_terms??"",items:e.target.value==="new"?[blankItem(company?.default_gst)]:[],invoice_number:form.invoice_number});
+    }}><option value="new">Create New Invoice</option><option value="previous">Create from Previous Invoice</option><option value="customer">Create for Existing Customer</option></select></label></section>}
     {revisionMode&&sourceInvoice&&<section className="border rounded-xl p-4 mb-4 space-y-3">
       <label>Invoice number<input className={inputClass} readOnly value={sourceInvoice.invoice_number}/></label>
       <p>Current revision: {sourceInvoice.effective_revision || 1}. Original issued: {sourceInvoice.issued_at || "See original issue record"}. Your invoice number stays unchanged.</p>
@@ -88,7 +120,8 @@ export function InvoiceFormPage() {
     {!revisionMode&&saved&&<p role="status" className="mb-4 text-success">Correction draft saved: {sourceInvoice?.invoice_number}</p>}
     {sourceInvoice&&<InvoiceReference invoice={sourceInvoice}/>}
     {!ready ? <p>{error?"Invoice unavailable.":"Loading invoice…"}</p> : <form id="invoice-editor" onSubmit={e=>{e.preventDefault();void submit(false);}} className="space-y-6">
-      <section className="bg-card border rounded-xl p-5"><h2 className="font-semibold mb-4">Invoice details</h2><p className="text-sm mb-4">{revisionMode?"Your edits retain the existing invoice identity and number. No new number is generated.":"The server assigns the actual number after Save draft. Eligible latest deleted draft numbers may be reused; this form does not reserve a number."}</p>
+      <section className="bg-card border rounded-xl p-5"><h2 className="font-semibold mb-4">Invoice details</h2><p className="text-sm mb-4">{revisionMode?"Your edits retain the existing invoice identity and number. No new number is generated.":"The suggested number is not reserved. Automatic allocation happens on save; a manually entered number is saved exactly or rejected if unavailable."}</p>
+        {!revisionMode&&<label className="block mb-4">Invoice number<input className={inputClass} required maxLength={40} pattern="([A-Za-z0-9]|-)+" readOnly={!can("invoices:invoices",invoiceId?"edit":"create")} value={form.invoice_number??suggestion} onChange={e=>change({...form,invoice_number:e.target.value})}/></label>}
         <div className="grid sm:grid-cols-2 lg:grid-cols-4 gap-4">
           <label>Invoice date<input className={inputClass} type="date" required value={form.invoice_date} onChange={e=>change({...form,invoice_date:e.target.value})}/></label>
           <label>Valid until / Due date<input className={inputClass} type="date" required min={form.invoice_date} value={form.due_date} onChange={e=>change({...form,due_date:e.target.value})}/></label>
@@ -97,13 +130,23 @@ export function InvoiceFormPage() {
         </div>
       </section>
       <section className="bg-card border rounded-xl p-5"><h2 className="font-semibold mb-4">Customer details</h2>
-        <div className="grid sm:grid-cols-2 gap-4 mb-4"><label>Find existing customer<input className={inputClass} placeholder="Search customer name" value={search} onChange={e=>setSearch(e.target.value)}/></label>
-          <label>Customer<select className={inputClass} value={form.customer_id??""} onChange={e=>{
+        <div className="grid sm:grid-cols-2 gap-4 mb-4"><label>Find existing customer<input className={inputClass} placeholder={creationMode==="previous"?"Search customer or billing company name":"Search customer name"} value={search} onChange={e=>{setSearch(e.target.value);setPreviousPage(1);}}/></label>
+          <label>Customer<select aria-label="Customer" className={inputClass} value={form.customer_id??""} onChange={e=>{
             const selected=customers.find(c=>c.id===e.target.value);
-            if(!selected){change({...form,customer_id:null});return;}
-            change({...form,customer_id:selected.id,customer:{name:selected.name,phone:selected.phone,email:selected.email,gstin:"",address:[selected.address.line1,selected.address.line2].filter(Boolean).join(", "),city:selected.address.city??"",state:selected.address.state??"",pincode:selected.address.pincode??"",country:selected.address.country??"India"}});
+            setSelectedSource(null);setCopyApplied(false);setPreviousPage(1);
+            if(!selected){change({...form,customer_id:null,source_invoice_id:undefined});return;}
+            change({...form,source_invoice_id:undefined,...(!invoiceId&&creationMode!=="new"?{items:[]}:{}),customer_id:selected.id,customer:{name:selected.name,phone:selected.phone,email:selected.email,gstin:"",address:[selected.address.line1,selected.address.line2].filter(Boolean).join(", "),city:selected.address.city??"",state:selected.address.state??"",pincode:selected.address.pincode??"",country:selected.address.country??"India"}});
           }}><option value="">Manual company / billing recipient</option>{form.customer_id && !customers.some(c=>c.id===form.customer_id) && <option value={form.customer_id}>{form.customer.name}</option>}{customers.map(c=><option key={c.id} value={c.id}>{c.name}</option>)}</select></label>
         </div>
+        {customerBusy&&<p role="status">Loading customers...</p>}
+        {!customerBusy&&customers.length===0&&<p>No matching customers found. Search by customer name.</p>}
+        {!invoiceId&&creationMode==="previous"&&(form.customer_id||search.trim())&&<div className="space-y-3 mb-4">
+          {previousBusy?<p role="status">Loading previous invoices...</p>:<><label>Previous invoice<select aria-label="Previous invoice" className={inputClass} value={selectedSource?.id??""} onChange={e=>{setSelectedSource(previous.find(row=>row.id===e.target.value)??null);setCopyApplied(false);}}><option value="">Select previous invoice</option>{previous.map(row=><option key={row.id} value={row.id}>{row.invoice_number} | {row.invoice_date} | {row.customer.name} | {money(row.grand_total)} | {row.status} | Created {row.created_at}</option>)}</select></label>{!previous.length&&<p>No eligible previous invoices on this page.</p>}
+          <div className="flex gap-3"><Button variant="secondary" disabled={previousPage<=1} onClick={()=>{setSelectedSource(null);setPreviousPage(p=>p-1);}}>Previous page</Button><Button variant="secondary" disabled={previousPage>=previousPages} onClick={()=>{setSelectedSource(null);setPreviousPage(p=>p+1);}}>Next page</Button></div></>}
+          {selectedSource&&<div className="border rounded-lg p-3"><p>{selectedSource.invoice_number} | {selectedSource.customer.name} | {selectedSource.customer.address}</p><p>{selectedSource.tax_type} | {selectedSource.place_of_supply} | {selectedSource.terms}</p>{selectedSource.items.map((row,index)=><p key={index}>{row.description} | {row.hsn} | {row.quantity} {row.unit} x {money(row.rate)} | GST {row.gst_rate}%</p>)}<Button disabled={busy} onClick={()=>{
+            change({...form,source_invoice_id:selectedSource.id,customer_id:selectedSource.customer_id,customer:{...selectedSource.customer},place_of_supply:selectedSource.place_of_supply,terms:selectedSource.terms,tax_type:selectedSource.tax_type,items:selectedSource.items.map(({description,hsn,quantity,unit,rate,gst_rate})=>({description,hsn,quantity,unit,rate,gst_rate}))});setCopyApplied(true);
+          }}>Use This Invoice</Button>{copyApplied&&<p role="status">Copied inputs into this new invoice. Review details and dates before saving.</p>}</div>}
+        </div>}
         <div className="grid sm:grid-cols-2 lg:grid-cols-3 gap-4">{(Object.keys(form.customer) as (keyof typeof form.customer)[]).map(key=><label key={key} className={key==="address"?"sm:col-span-2":""}>{({name:"Customer / Company name",address:"Address",city:"City",state:"State",pincode:"PIN Code",country:"Country",gstin:"GSTIN",phone:"Phone",email:"Email"})[key]}
           <input className={inputClass} required={key==="name"||key==="address"} type={key==="email"?"email":"text"} maxLength={key==="address"?500:key==="gstin"?15:150} pattern={key==="gstin"?"[0-9]{2}[A-Z0-9]{13}":key==="pincode"?"[0-9]{6}":undefined} value={form.customer[key]} onChange={e=>change({...form,customer:{...form.customer,[key]:key==="gstin"?e.target.value.toUpperCase():e.target.value}})}/>
         </label>)}</div>

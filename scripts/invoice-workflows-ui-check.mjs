@@ -4,7 +4,7 @@ import {readFile, mkdir, writeFile} from 'node:fs/promises';
 import {chromium} from '../frontend/node_modules/.cache/voice-ui-audit/node_modules/playwright/index.mjs';
 
 const origin='http://127.0.0.1:5175';
-const output='docs/screenshots/invoice-direct-save';
+const output=process.env.AFS_INVOICE_UI_OUTPUT || '.pytest_cache/invoice-smart-creation';
 await mkdir(output,{recursive:true});
 const pdf=await readFile('docs/invoices/sample-invoice.pdf');
 const browser=await chromium.launch({executablePath:'C:/Program Files/Google/Chrome/Application/chrome.exe',headless:true});
@@ -13,7 +13,7 @@ const envelope=data=>({success:true,data,error:null,meta:null});
 const fixture={customer_id:null,customer:{name:'Synthetic Customer',address:'Test Street',city:'Pune',state:'Maharashtra',pincode:'411030',country:'India',gstin:'',phone:'',email:''},invoice_date:'2026-10-30',due_date:'2026-10-30',place_of_supply:'',terms:'',tax_type:'IGST',items:[{description:'Test service',hsn:'9971',quantity:'1',unit:'nos.s',rate:'100',gst_rate:'18'}],subtotal:'100.00',gst_total:'18.00',grand_total:'118.00',amount_in_words:'Synthetic total',version:1,created_by_name:'Synthetic Owner',created_at:'2026-10-30T00:00:00Z'};
 const defaults={same_number_reissue_enabled:true,same_number_policy_approved_by:'synthetic-owner',same_number_policy_approved_at:'2026-10-31T00:00:00Z',name:'Synthetic Test Company',address:{line1:'Test Street'},phone:'',email:'',logo_s3_key:null,gstin:'',website:'',bank_name:'Test Bank',branch:'',account_number:'123',account_holder:'Test',ifsc:'',prefix:'INV-',starting_number:1,default_gst:'18',default_terms:'',signatory:'',designation:'',signature_s3_key:null,show_signature:false,qr_type:'none',upi_id:''};
 try {
-  for(const width of [1440,390]) {
+  for(const width of [1440,768,390]) {
     const context=await browser.newContext({viewport:{width,height:1000},acceptDownloads:true,reducedMotion:'reduce'});
     await context.addInitScript(()=>localStorage.setItem('afs_refresh_token','synthetic-invoice-browser-test'));
     const rows=[];let sequence=3;let reusable=null;let idSequence=3;const writes=[];const errors=[];
@@ -36,9 +36,10 @@ try {
       else if(path==='/dashboard/nav')data=[{key:'invoices',label:'Invoices',route:'/invoices',order:1}];
       else if(path.includes('unread-count'))data={count:0};
       else if(path==='/invoices/defaults')data=defaults;
-      else if(path==='/invoices/customers')data=[];
-      else if(path==='/invoices'&&method==='GET') {const items=rows.filter(r=>!r.is_deleted&&Boolean(r.is_archived)===(url.searchParams.get('archived')==='true'));data={items,total:items.length,total_pages:1};}
-      else if(path==='/invoices'&&method==='POST'){const number=reusable;reusable=null;data=create(body,'draft',number);writes.push({method,path,id:data.id});}
+      else if(path==='/invoices/number-suggestion')data={invoice_number:reusable||`INV-${String(sequence+1).padStart(6,'0')}`};
+      else if(path==='/invoices/customers')data=[{id:'bbbbbbbbbbbbbbbbbbbbbbbb',name:'Synthetic Customer',phone:'123',email:'',address:{line1:'Saved billing street',city:'Pune',state:'Maharashtra',pincode:'411030'}}];
+      else if(path==='/invoices'&&method==='GET') {const items=rows.filter(r=>!r.is_deleted&&Boolean(r.is_archived)===(url.searchParams.get('archived')==='true')&&(!url.searchParams.get('customer_id')||r.customer_id===url.searchParams.get('customer_id')));data={items,total:items.length,total_pages:1};}
+      else if(path==='/invoices'&&method==='POST'){const number=body.invoice_number||reusable;reusable=null;data=create(body,'draft',number);if(body.source_invoice_id){data.duplicated_from=body.source_invoice_id;data.source_invoice_number=rows.find(r=>r.id===body.source_invoice_id).invoice_number;}writes.push({method,path,id:data.id});}
       else if(path.startsWith('/invoices/')) {
         const [, ,id,action]=path.split('/');const row=rows.find(r=>r.id===id);assert.ok(row,`Missing synthetic invoice ${path}`);
         if(action==='pdf'||(action==='revisions'&&path.endsWith('/pdf'))){writes.push({method,path,purpose:url.searchParams.get('purpose')});return route.fulfill({contentType:'application/pdf',body:pdf});}
@@ -93,8 +94,27 @@ try {
     await page.goto(`${origin}/invoices/${original.id}`);await page.getByTitle('Invoice PDF',{exact:true}).waitFor();const download=page.waitForEvent('download');await page.getByRole('button',{name:'Download PDF',exact:true}).click();assert.equal((await download).suggestedFilename(),'INV-000001.pdf');await page.getByRole('button',{name:'Print',exact:true}).click();assert.ok(writes.some(w=>w.purpose==='print'));
     for(const row of [cancelled,original]){await list();await page.getByLabel(`Actions for ${row.invoice_number}`).selectOption(row===original?'issued-delete':'archive');await page.getByLabel(row===original?'Deletion / archive reason':'Archive reason',{exact:true}).fill('Synthetic archive');await page.getByRole('button',{name:row===original?'Approve Archive of Issued Invoice':'Archive Invoice',exact:true}).click();await page.getByRole('dialog').waitFor({state:'hidden'});assert.equal(row.status,row===original?'issued':'cancelled');}
     await page.getByLabel('Archived invoices',{exact:true}).check();await page.getByRole('link',{name:'INV-000001',exact:true}).waitFor();
+    const revisionAllocations=sequence-sequenceBefore;
+    const settled=create({customer_id:'bbbbbbbbbbbbbbbbbbbbbbbb',paid_amount:'118.00',settlement_reference:'source-payment'},'paid');
+    const settledBefore=JSON.stringify(settled);
+    await page.goto(`${origin}/invoices/new`);await page.getByLabel('Creation method').selectOption('customer');
+    await page.getByLabel('Find existing customer').fill('Synthetic');await page.getByLabel('Customer',{exact:true}).selectOption('bbbbbbbbbbbbbbbbbbbbbbbb');
+    assert.equal(await page.getByLabel('Item 1 description').count(),0);assert.equal(await page.getByLabel('Address',{exact:true}).inputValue(),'Saved billing street');
+    await page.getByRole('button',{name:'+ Add item',exact:true}).click();await page.getByLabel('Item 1 description').fill('New customer service');await page.getByLabel('Item 1 hsn').fill('9971');await page.getByLabel('Item 1 rate').fill('50');
+    await page.getByRole('button',{name:'Save draft',exact:true}).click();await page.waitForURL(/\/invoices\/[a-f0-9]+$/);assert.equal(rows.at(-1).duplicated_from,undefined);
+    await page.goto(`${origin}/invoices/new`);await page.getByLabel('Creation method').selectOption('previous');
+    await page.getByLabel('Customer',{exact:true}).selectOption('bbbbbbbbbbbbbbbbbbbbbbbb');await page.getByLabel('Previous invoice',{exact:true}).selectOption(settled.id);
+    assert.equal(await page.getByLabel('Item 1 description').count(),0);await page.getByRole('button',{name:'Use This Invoice',exact:true}).click();
+    assert.equal(await page.getByLabel('Item 1 description').inputValue(),'Test service');
+    await page.getByLabel('Invoice number',{exact:true}).fill('INV-9000011');await page.getByLabel('Customer / Company name',{exact:true}).fill('Invoice-only customer');
+    await page.screenshot({path:`${output}/smart-create-${width}.png`,fullPage:true});
+    await page.getByRole('button',{name:'Save draft',exact:true}).click();await page.waitForURL(/\/invoices\/[a-f0-9]+$/);
+    const smartCopy=rows.at(-1);assert.equal(smartCopy.invoice_number,'INV-9000011');assert.equal(smartCopy.status,'draft');assert.equal(smartCopy.duplicated_from,settled.id);assert.notEqual(smartCopy.id,settled.id);
+    assert.equal(smartCopy.paid_amount,undefined);assert.equal(smartCopy.settlement_reference,undefined);assert.equal(JSON.stringify(settled),settledBefore);
+    await page.getByRole('link',{name:'Edit',exact:true}).click();assert.equal(await page.getByLabel('Invoice number',{exact:true}).inputValue(),'INV-9000011');
+    await page.goto(`${origin}/invoices`);await page.getByRole('heading',{name:'Invoices',exact:true}).waitFor();
     role='employee';await page.reload();await page.getByRole('heading',{name:'Invoices',exact:true}).waitFor();assert.equal(await page.getByRole('link',{name:'Create invoice',exact:true}).count(),0);assert.equal(await page.getByRole('option',{name:'Delete',exact:true}).count(),0);assert.equal(await page.getByRole('option',{name:'Archive',exact:true}).count(),0);
-    assert.deepEqual(errors,[]);results.push({width,result:'passed',synthetic:true,correctionId,effectiveRevision:original.effective_revision,numberAllocationsDuringRevision:sequence-sequenceBefore,putSaves:writes.filter(w=>w.method==='PUT').length,checks:['create','edit','latest-delete-reuse','older-gap-not-reused','duplicate','direct-owner-save-repeat','no-separate-approval','issued-unpaid-replacement-preserved','cancelled-direct-reissue','original-snapshot-immutable','revision-history','no-number-allocation','download','print-request','archive-issued-cancelled','employee-permissions']});await context.close();
+    assert.deepEqual(errors,[]);results.push({width,result:'passed',synthetic:true,correctionId,effectiveRevision:original.effective_revision,numberAllocationsDuringRevision:revisionAllocations,putSaves:writes.filter(w=>w.method==='PUT').length,checks:['existing-customer-empty-items','paid-source-preview-copy','custom-number-reopen','source-payment-immutable','create','edit','latest-delete-reuse','older-gap-not-reused','duplicate','direct-owner-save-repeat','no-separate-approval','issued-unpaid-replacement-preserved','cancelled-direct-reissue','original-snapshot-immutable','revision-history','no-number-allocation','download','print-request','archive-issued-cancelled','employee-permissions']});await context.close();
   }
   await writeFile(`${output}/results.json`,JSON.stringify(results,null,2));console.log(JSON.stringify(results,null,2));
 } finally {await browser.close();}

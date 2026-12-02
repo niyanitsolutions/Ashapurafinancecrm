@@ -9,6 +9,8 @@ export interface Item {
 }
 export interface InvoiceInput {
   request_key?: string;
+  invoice_number?: string;
+  source_invoice_id?: string;
   customer_id: string | null; customer: BillingCustomer; invoice_date: string; due_date: string;
   place_of_supply: string; terms: string; tax_type: "IGST" | "CGST_SGST"; items: Item[]; version: number;
 }
@@ -92,3 +94,5 @@ export interface RevisionConflicts {drafts: RevisionConflict[]; blockers: Revisi
 export const getRevisionConflicts = (id: string) => apiRequest<RevisionConflicts>(`/invoices/${id}/revision-conflicts`);
 
 export const saveAndReissueInvoice = (id: string, invoice: InvoiceInput, reason: string, legacyVersions: Record<string,number>) => apiRequest<Invoice>(`/invoices/${id}/revision/save`, {method:"POST",body:JSON.stringify({invoice,version:invoice.version,reason,legacy_replacement_versions:legacyVersions})});
+
+export const getNumberSuggestion = () => apiRequest<{invoice_number: string}>("/invoices/number-suggestion");

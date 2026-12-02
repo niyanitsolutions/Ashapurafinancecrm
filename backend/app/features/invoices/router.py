@@ -16,6 +16,7 @@ from app.core.response import ApiResponse
 from app.features.access_control.permission_engine import require_permission
 from app.features.auth.models import User
 from app.features.employee.dependencies import require_owner
+from app.features.invoices.numbering import suggest
 from app.features.invoices.pdf import render_invoice
 from app.features.invoices.revisions import InvoiceRevisionService
 from app.features.invoices.schemas import (
@@ -128,6 +129,11 @@ async def defaults(svc: Service, actor: View):
     return ApiResponse.ok(await svc.snapshot())
 
 
+@router.get("/invoices/number-suggestion")
+async def number_suggestion(svc: Service, actor: Create):
+    return ApiResponse.ok({"invoice_number": await suggest(svc.db, await svc.snapshot())})
+
+
 @router.get("/invoices/customers")
 async def customers(svc: Service, actor: View, search: str = Query(default="", max_length=150)):
     rows = await svc.customer_options(actor, search)
@@ -169,6 +175,7 @@ async def list_invoices(
     sort: Literal["created_at", "invoice_date", "invoice_number", "customer.name"] = "created_at",
     direction: Literal[-1, 1] = -1,
     archived: bool = False,
+    customer_id: str | None = Query(default=None, pattern=r"^[a-fA-F0-9]{24}$"),
 ):
     if from_date and to_date and from_date > to_date:
         raise ValidationError("From date cannot be after To date.")
@@ -184,6 +191,7 @@ async def list_invoices(
             sort=sort,
             direction=direction,
             archived=archived,
+            customer_id=customer_id,
         )
     )
 
@@ -390,10 +398,12 @@ async def revision_preview_pdf(
     invoice_id: str, payload: RevisionInput, svc: Service, actor: Edit
 ) -> Response:
     current = await InvoiceRevisionService(svc).editable(invoice_id, actor)
+    if payload.invoice.invoice_number not in {None, current["invoice_number"]}:
+        raise ValidationError("Issued invoice numbers are locked.")
     await svc.customer_validate(payload.invoice, actor)
     from app.features.invoices.calculations import calculate
 
-    business = payload.invoice.model_dump(mode="json", exclude={"request_key", "version"})
+    business = payload.invoice.model_dump(mode="json", exclude={"request_key", "version", "source_invoice_id", "invoice_number"})
     doc = current | business | calculate(payload.invoice.items, payload.invoice.tax_type)
     doc.update(company=current["company"], status="draft", qr_value="")
     return await pdf_response(doc, "preview", svc, actor, frozen=True)

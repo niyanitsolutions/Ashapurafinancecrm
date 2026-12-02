@@ -12,13 +12,14 @@ import { InvoiceSettingsPage } from "./InvoiceSettingsPage";
 
 const permissions=vi.hoisted(()=>({create:true,edit:true,owner:true}));
 vi.mock("@/features/access_control/usePermissions",()=>({usePermissions:()=>({isOwner:permissions.owner,can:(_key: string,action: string)=>action==="view"||permissions[action as "create"|"edit"]})}));
-vi.mock("./api",async original=>({...await original<typeof import("./api")>(),listInvoices:vi.fn(),getDefaults:vi.fn(),getCustomers:vi.fn(),saveInvoice:vi.fn(),previewPdf:vi.fn(),getInvoice:vi.fn(),invoicePdf:vi.fn(),setInvoiceStatus:vi.fn(),duplicateInvoice:vi.fn(),getSettings:vi.fn(),saveSettings:vi.fn(),uploadSignature:vi.fn(),downloadPdf:vi.fn(),deleteInvoice:vi.fn(),replacementInvoice:vi.fn(),invoiceHistory:vi.fn(),getCorrectionDraft:vi.fn(),getDeleteOptions:vi.fn(),archiveInvoice:vi.fn(),getInvoiceRevisions:vi.fn(),historicalInvoicePdf:vi.fn(),requestRevision:vi.fn(),reissueInvoice:vi.fn(),deleteIssuedInvoice:vi.fn(),previewRevisionPdf:vi.fn(),getRevisionConflicts:vi.fn(),saveAndReissueInvoice:vi.fn()}));
+vi.mock("./api",async original=>({...await original<typeof import("./api")>(),getNumberSuggestion:vi.fn(),listInvoices:vi.fn(),getDefaults:vi.fn(),getCustomers:vi.fn(),saveInvoice:vi.fn(),previewPdf:vi.fn(),getInvoice:vi.fn(),invoicePdf:vi.fn(),setInvoiceStatus:vi.fn(),duplicateInvoice:vi.fn(),getSettings:vi.fn(),saveSettings:vi.fn(),uploadSignature:vi.fn(),downloadPdf:vi.fn(),deleteInvoice:vi.fn(),replacementInvoice:vi.fn(),invoiceHistory:vi.fn(),getCorrectionDraft:vi.fn(),getDeleteOptions:vi.fn(),archiveInvoice:vi.fn(),getInvoiceRevisions:vi.fn(),historicalInvoicePdf:vi.fn(),requestRevision:vi.fn(),reissueInvoice:vi.fn(),deleteIssuedInvoice:vi.fn(),previewRevisionPdf:vi.fn(),getRevisionConflicts:vi.fn(),saveAndReissueInvoice:vi.fn()}));
 const fixture={id:"i1",invoice_number:"INV-000001",customer_id:null,customer:{name:"Acme",address:"Street",city:"Pune",state:"Maharashtra",pincode:"411030",country:"India",gstin:"",phone:"",email:""},invoice_date:"2026-10-04",due_date:"2026-10-04",place_of_supply:"",terms:"",tax_type:"IGST" as const,version:1,status:"draft" as const,items:[{description:"Consultancy",hsn:"9971",quantity:"3",unit:"nos.s",rate:"7753.71",gst_rate:"18"}],subtotal:"23261.13",gst_total:"4187.00",grand_total:"27448.13",amount_in_words:"Words",created_by_name:"Owner",created_at:"2026-10-04T00:00:00Z"};
 beforeEach(()=>{
   vi.clearAllMocks();permissions.create=true;permissions.edit=true;permissions.owner=true;
   vi.stubGlobal("URL",Object.assign(URL,{createObjectURL:vi.fn(()=>"blob:invoice"),revokeObjectURL:vi.fn()}));
   vi.mocked(api.listInvoices).mockResolvedValue({items:[fixture],total:1,total_pages:1});
   vi.mocked(api.getDefaults).mockResolvedValue({default_gst:"18",default_terms:"",bank_name:"Bank"} as api.Company);
+  vi.mocked(api.getNumberSuggestion).mockResolvedValue({invoice_number:"INV-000002"});
   vi.mocked(api.getCustomers).mockResolvedValue([]);vi.mocked(api.getInvoice).mockResolvedValue(fixture);
   vi.mocked(api.invoicePdf).mockResolvedValue(new Blob(["pdf"]));vi.mocked(api.previewPdf).mockResolvedValue(new Blob(["preview"]));
   vi.mocked(api.saveInvoice).mockResolvedValue(fixture);
@@ -296,4 +297,63 @@ it('explains when a settled linked invoice cannot be cancelled by direct save',a
   expect(await screen.findByText(/settled or restricted/)).toBeInTheDocument();
   expect(screen.getByRole('button',{name:'Save & Reissue'})).toBeDisabled();
   expect(api.saveAndReissueInvoice).not.toHaveBeenCalled();
+});
+
+
+describe("smart invoice creation",()=>{
+  const customer={id:"c1",name:"Acme",phone:"123",email:"",address:{line1:"Saved Street",city:"Pune"}};
+  it("loads an existing customer with no items and keeps edits in the invoice snapshot",async()=>{
+    vi.mocked(api.getCustomers).mockResolvedValue([customer]);
+    show(<InvoiceFormPage/>);const user=userEvent.setup();
+    await user.selectOptions(await screen.findByLabelText("Creation method"),"customer");
+    await screen.findByRole("option",{name:"Acme"});
+    await user.selectOptions(screen.getByLabelText("Customer"),"c1");
+    expect(screen.queryByLabelText("Item 1 description")).not.toBeInTheDocument();
+    expect(screen.getByLabelText("Address")).toHaveValue("Saved Street");
+    await user.click(screen.getByRole("button",{name:"+ Add item"}));
+    expect(screen.getByLabelText("Item 1 description")).toHaveValue("");
+    expect(customer.address.line1).toBe("Saved Street");
+  });
+  it("previews paid source inputs and submits an independent new invoice with a custom number",async()=>{
+    vi.mocked(api.getCustomers).mockResolvedValue([customer]);
+    const source={...fixture,id:"source1",customer_id:"c1",status:"paid" as const};
+    vi.mocked(api.listInvoices).mockResolvedValue({items:[source],total:1,total_pages:1});
+    show(<InvoiceFormPage/>);const user=userEvent.setup();
+    await user.selectOptions(await screen.findByLabelText("Creation method"),"previous");
+    await screen.findByRole("option",{name:"Acme"});await user.selectOptions(screen.getByLabelText("Customer"),"c1");
+    await screen.findByLabelText("Previous invoice");await user.selectOptions(screen.getByLabelText("Previous invoice"),"source1");
+    expect(screen.queryByLabelText("Item 1 description")).not.toBeInTheDocument();
+    await user.click(screen.getByRole("button",{name:"Use This Invoice"}));
+    expect(screen.getByLabelText("Item 1 description")).toHaveValue("Consultancy");
+    await user.clear(screen.getByLabelText("Invoice number"));await user.type(screen.getByLabelText("Invoice number"),"INV-0000011");
+    await user.click(screen.getByRole("button",{name:"Save draft"}));
+    await waitFor(()=>expect(api.saveInvoice).toHaveBeenCalled());
+    const submitted=vi.mocked(api.saveInvoice).mock.calls[0][0];
+    expect(submitted).toMatchObject({source_invoice_id:"source1",invoice_number:"INV-0000011",version:1});
+    for(const key of ["id","status","grand_total","issued_at","paid_amount","history"])expect(submitted).not.toHaveProperty(key);
+    expect(submitted.invoice_date).not.toBe(source.invoice_date);
+    expect(source.status).toBe("paid");
+  });
+  it("keeps custom draft numbers on reopen and surfaces duplicate errors",async()=>{
+    vi.mocked(api.getInvoice).mockResolvedValue({...fixture,invoice_number:"INV-0000011"});
+    vi.mocked(api.saveInvoice).mockRejectedValue(new ApiError("conflict","Invoice number already exists. Choose a different invoice number."));
+    show(<InvoiceFormPage/>,"/invoices/i1/edit");const user=userEvent.setup();
+    expect(await screen.findByLabelText("Invoice number")).toHaveValue("INV-0000011");
+    await user.click(screen.getByRole("button",{name:"Save draft"}));
+    expect(await screen.findByText(/Invoice number already exists/)).toBeInTheDocument();
+    expect(screen.getByLabelText("Invoice number")).toHaveValue("INV-0000011");
+  });
+});
+
+
+it("finds previous invoices billed to a company without creating a master customer",async()=>{
+  show(<InvoiceFormPage/>);const user=userEvent.setup();
+  await user.selectOptions(await screen.findByLabelText("Creation method"),"previous");
+  await user.type(screen.getByLabelText("Find existing customer"),"Acme");
+  await screen.findByRole("option",{name:/INV-000001/});
+  await user.selectOptions(screen.getByLabelText("Previous invoice"),"i1");
+  await user.click(screen.getByRole("button",{name:"Use This Invoice"}));
+  await user.click(screen.getByRole("button",{name:"Save draft"}));
+  await waitFor(()=>expect(api.saveInvoice).toHaveBeenCalled());
+  expect(vi.mocked(api.saveInvoice).mock.calls[0][0]).toMatchObject({source_invoice_id:"i1",customer_id:null});
 });

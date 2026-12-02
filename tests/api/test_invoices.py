@@ -1390,3 +1390,168 @@ async def test_deleted_correction_allows_one_new_active_workflow(
             },
         )
     ).status_code == 409
+
+
+@pytest.mark.parametrize("status", ["draft", "issued", "partially_paid", "paid"])
+async def test_smart_copy_preserves_source_and_payment_records(client, owner_headers, mock_db, status):
+    from copy import deepcopy
+    await ensure_invoice_indexes(mock_db)
+    source = await create(client, owner_headers)
+    source_id = ObjectId(source["id"])
+    await mock_db.invoices.update_one({"_id": source_id}, {"$set": {
+        "status": status, "paid_amount": "50.00", "outstanding_balance": "100.00",
+        "settlement_reference": "original-settlement",
+    }})
+    payment_id = (await mock_db.payments.insert_one({"invoice_id": source["id"], "amount": "50.00"})).inserted_id
+    original = deepcopy(await mock_db.invoices.find_one({"_id": source_id}))
+    payment = deepcopy(await mock_db.payments.find_one({"_id": payment_id}))
+    payload = sample() | {"source_invoice_id": source["id"], "invoice_date": "2026-12-02", "due_date": "2026-12-05"}
+    payload["items"][0]["quantity"] = "4"
+    copied = await create(client, owner_headers, payload)
+    assert copied["id"] != source["id"]
+    assert copied["invoice_number"] != source["invoice_number"]
+    assert copied["status"] == "draft" and copied["issued_at"] is None
+    assert copied["duplicated_from"] == source["id"]
+    assert copied["replacement_for"] is None
+    assert copied["invoice_date"] == "2026-12-02"
+    assert copied["due_date"] == "2026-12-05"
+    assert copied["subtotal"] == "31014.84"
+    for key in ["paid_amount", "outstanding_balance", "settlement_reference"]:
+        assert key not in copied
+    assert copied["revisions"] == []
+    assert copied["history"][0]["action"] == "duplicated"
+    assert await mock_db.invoices.find_one({"_id": source_id}) == original
+    assert await mock_db.payments.find_one({"_id": payment_id}) == payment
+    assert await mock_db.payments.count_documents({"invoice_id": copied["id"]}) == 0
+    assert await mock_db.audit_logs.find_one({"metadata.invoice_id": copied["id"], "metadata.source": source["id"]})
+
+
+async def test_smart_copy_cancelled_and_unassigned_sources_blocked(client, owner_headers, employee_headers, mock_db):
+    source = await create(client, owner_headers)
+    payload = sample() | {"source_invoice_id": source["id"]}
+    await mock_db.invoices.update_one({"_id": ObjectId(source["id"])}, {"$set": {"status": "cancelled"}})
+    r = await client.post("/api/v1/invoices", headers=owner_headers, json=payload)
+    assert r.status_code == 409
+    # Access is checked in the backend even when a caller supplies a source ID.
+    from app.core.exceptions import NotFoundError
+    from app.features.auth.models import User
+    from app.features.invoices.service import InvoiceService
+    actor = User(id=str(ObjectId()), mobile="9000000099", role="owner")
+    with pytest.raises(NotFoundError):
+        await InvoiceService(mock_db, None).get(str(ObjectId()), actor)
+    assert (await client.post("/api/v1/invoices", headers=employee_headers, json=payload)).status_code == 403
+    assert await mock_db.invoices.count_documents({}) == 1
+
+
+async def test_manual_number_draft_issue_lock_audit_pdf_and_allocation(client, owner_headers, mock_db):
+    await ensure_invoice_indexes(mock_db)
+    await configure(client, owner_headers)
+    doc = await create(client, owner_headers, sample() | {"invoice_number": "INV-000003"})
+    url = "/api/v1/invoices/" + doc["id"]
+    assert doc["invoice_number"] == "INV-000003"
+    assert (await client.get(url, headers=owner_headers)).json()["data"]["invoice_number"] == "INV-000003"
+    duplicate = await client.post("/api/v1/invoices", headers=owner_headers, json=sample() | {"invoice_number": "INV-000003"})
+    assert duplicate.status_code == 409 and "already exists" in duplicate.text
+    first = await create(client, owner_headers)
+    second = await create(client, owner_headers)
+    third = await create(client, owner_headers)
+    assert [first["invoice_number"], second["invoice_number"], third["invoice_number"]] == ["INV-000001", "INV-000002", "INV-000004"]
+    edited = await client.put(url, headers=owner_headers, json=sample() | {"invoice_number": "INV-0000011"})
+    assert edited.status_code == 200, edited.text
+    changed = edited.json()["data"]
+    assert changed["history"][-1]["previous_invoice_number"] == "INV-000003"
+    assert changed["history"][-1]["invoice_number"] == "INV-0000011"
+    issued = await client.post(url + "/status", headers=owner_headers, json={"status": "issued", "version": changed["version"]})
+    assert issued.status_code == 200, issued.text
+    assert (await client.put(url, headers=owner_headers, json=sample() | {"invoice_number": "INV-000099", "version": 3})).status_code == 409
+    pdf = await client.get(url + "/pdf", headers=owner_headers)
+    assert pdf.status_code == 200
+    assert "INV-0000011" in "".join(page.get_text() for page in pymupdf.open(stream=pdf.content, filetype="pdf"))
+    listing = (await client.get("/api/v1/invoices", headers=owner_headers)).json()["data"]["items"]
+    assert next(row for row in listing if row["id"] == doc["id"])["invoice_number"] == "INV-0000011"
+
+
+@pytest.mark.parametrize("number", ["", " ", "INV-bad", "INV-12", "OTHER-000001", "INV-" + "1" * 50, "INV-000001\nHeader: bad"])
+async def test_invalid_custom_invoice_numbers(client, owner_headers, number):
+    response = await client.post("/api/v1/invoices", headers=owner_headers, json=sample() | {"invoice_number": number})
+    assert response.status_code in {400, 422}, response.text
+
+
+async def test_manual_number_concurrent_create_update_and_suggestion(client, owner_headers, mock_db):
+    await ensure_invoice_indexes(mock_db)
+    before = await mock_db.counters.find_one({"_id": "INV"})
+    suggested = await client.get("/api/v1/invoices/number-suggestion", headers=owner_headers)
+    assert suggested.status_code == 200 and suggested.json()["data"]["invoice_number"] == "INV-000001"
+    assert await mock_db.counters.find_one({"_id": "INV"}) == before
+    responses = await asyncio.gather(*(client.post("/api/v1/invoices", headers=owner_headers, json=sample() | {"invoice_number": "INV-000001"}) for _ in range(5)))
+    assert sorted(r.status_code for r in responses) == [200, 409, 409, 409, 409]
+    docs = await asyncio.gather(*(create(client, owner_headers) for _ in range(5)))
+    assert len({d["invoice_number"] for d in docs}) == 5
+    results = await asyncio.gather(*(client.put("/api/v1/invoices/" + d["id"], headers=owner_headers, json=sample() | {"invoice_number": "INV-000100"}) for d in docs))
+    assert sorted(r.status_code for r in results) == [200, 409, 409, 409, 409]
+
+
+async def test_existing_customer_snapshot_search_filter_and_assignment_copy(client, owner_headers, employee_headers, mock_db):
+    from copy import deepcopy
+    employee_id = await grant_employee(mock_db, ["view", "create", "edit"])
+    customer = Customer(customer_code="AFS-CUS-SMART", user_id=str(ObjectId()), full_name="Smart Company", mobile="9999999911", address={"line1":"Saved street","city":"Pune","state":"Maharashtra","pincode":"411030"})
+    cid = str((await mock_db.customers.insert_one(customer.model_dump(by_alias=True, exclude={"id"}))).inserted_id)
+    original_customer = deepcopy(await mock_db.customers.find_one({"_id": ObjectId(cid)}))
+    source = await create(client, owner_headers, sample() | {"customer_id": cid})
+    unrelated = await create(client, owner_headers)
+    url = "/api/v1/invoices"
+    body = sample() | {"source_invoice_id":source["id"],"customer_id":cid}
+    assert (await client.post(url, headers=employee_headers, json=body)).status_code == 404
+    assert (await client.get(url + "?customer_id=" + cid, headers=employee_headers)).json()["data"]["items"] == []
+    assert (await client.get(url + "/customers?search=Smart", headers=employee_headers)).json()["data"] == []
+    await mock_db.applications.insert_one({"customer_id":cid,"assigned_to":employee_id,"is_deleted":False,"application_code":"AFS-APP-SMART","user_id":customer.user_id,"product_category":"loan","product_id":str(ObjectId()),"form_definition_id":str(ObjectId())})
+    options = (await client.get(url + "/customers?search=Smart", headers=employee_headers)).json()["data"]
+    assert len(options) == 1 and options[0]["id"] == cid
+    rows = (await client.get(url + "?customer_id=" + cid, headers=employee_headers)).json()["data"]["items"]
+    assert [row["id"] for row in rows] == [source["id"]]
+    assert unrelated["id"] not in [row["id"] for row in rows]
+    body["customer"]["address"] = "Invoice-only address"
+    copied = await create(client, employee_headers, body)
+    assert copied["customer"]["address"] == "Invoice-only address"
+    assert await mock_db.customers.find_one({"_id": ObjectId(cid)}) == original_customer
+    # Existing-customer creation without a source has no inherited item or payment state.
+    fresh = await create(client, employee_headers, sample() | {"customer_id":cid})
+    assert fresh["duplicated_from"] is None and fresh["status"] == "draft"
+    await mock_db.applications.delete_many({})
+    assert (await client.post(url, headers=employee_headers, json=body)).status_code == 404
+
+
+async def test_custom_numbers_cannot_bypass_tombstone_reuse_policy(client, owner_headers, mock_db):
+    await ensure_invoice_indexes(mock_db)
+    first = await create(client, owner_headers)
+    await create(client, owner_headers)
+    assert (await client.request("DELETE", "/api/v1/invoices/" + first["id"], headers=owner_headers, json={"version":1})).status_code == 200
+    response = await client.post("/api/v1/invoices", headers=owner_headers, json=sample() | {"invoice_number":first["invoice_number"]})
+    assert response.status_code == 409
+
+
+@pytest.mark.parametrize("state,allowed", [("issued",True),("paid",False),("partially_paid",False),("cancelled",False)])
+async def test_smart_copy_preserves_reissued_eligibility(client, owner_headers, mock_db, state, allowed):
+    source = await create(client, owner_headers)
+    await mock_db.invoices.update_one({"_id":ObjectId(source["id"])},{"$set":{"status":state,"reissued_at":source["created_at"]}})
+    response = await client.post("/api/v1/invoices", headers=owner_headers, json=sample() | {"source_invoice_id":source["id"]})
+    assert response.status_code == (200 if allowed else 409), response.text
+
+
+async def test_paid_source_copy_can_issue_with_independent_payment_lifecycle(client, owner_headers, mock_db):
+    from copy import deepcopy
+    await configure(client, owner_headers)
+    source = await create(client, owner_headers)
+    source_url = "/api/v1/invoices/" + source["id"]
+    for version, state in [(1,"issued"),(2,"paid")]:
+        assert (await client.post(source_url + "/status", headers=owner_headers, json={"version":version,"status":state})).status_code == 200
+    original = deepcopy(await mock_db.invoices.find_one({"_id":ObjectId(source["id"])}))
+    copied = await create(client, owner_headers, sample() | {"source_invoice_id":source["id"],"invoice_number":"INV-0000016"})
+    new_url = "/api/v1/invoices/" + copied["id"]
+    edited = await client.put(new_url, headers=owner_headers, json=sample() | {"invoice_number":"INV-0000016"})
+    assert edited.status_code == 200
+    issued = await client.post(new_url + "/status", headers=owner_headers, json={"version":2,"status":"issued"})
+    assert issued.status_code == 200 and issued.json()["data"]["invoice_number"] == "INV-0000016"
+    partial = await client.post(new_url + "/status", headers=owner_headers, json={"version":3,"status":"partially_paid"})
+    assert partial.status_code == 200
+    assert await mock_db.invoices.find_one({"_id":ObjectId(source["id"])}) == original

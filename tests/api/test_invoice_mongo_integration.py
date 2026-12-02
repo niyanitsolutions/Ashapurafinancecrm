@@ -466,3 +466,21 @@ async def test_real_mongo_direct_save_concurrency_with_issued_replacement(
     assert (await db.counters.find_one({"_id": "INV"}))["seq"] == counter["seq"]
     raw = await db.invoices.find_one({"_id": ObjectId(original["id"])})
     assert "revision_save_lock" not in raw
+
+
+async def test_real_mongo_manual_number_races_and_generator_skip(real_invoice_db, mock_redis):
+    from app.core.exceptions import ConflictError
+    db = real_invoice_db
+    await ensure_invoice_indexes(db)
+    actor = User(id=str(ObjectId()), mobile="9000000001", role="owner")
+    service = InvoiceService(db, mock_redis)
+    payload = InvoiceInput.model_validate(sample() | {"invoice_number": "INV-000002"})
+    results = await asyncio.gather(*(service.create(payload, actor) for _ in range(10)), return_exceptions=True)
+    assert sum(isinstance(row, dict) for row in results) == 1
+    assert sum(isinstance(row, ConflictError) for row in results) == 9
+    automatic = await asyncio.gather(*(service.create(InvoiceInput.model_validate(sample()), actor) for _ in range(10)))
+    assert len({row["invoice_number"] for row in automatic}) == 10
+    assert all(row["invoice_number"] != "INV-000002" for row in automatic)
+    results = await asyncio.gather(*(service.update(row["id"], InvoiceInput.model_validate(sample() | {"invoice_number": "INV-000100"}), actor) for row in automatic), return_exceptions=True)
+    assert sum(isinstance(row, dict) for row in results) == 1
+    assert sum(isinstance(row, ConflictError) for row in results) == 9

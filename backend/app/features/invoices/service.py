@@ -156,8 +156,11 @@ class InvoiceService:
         sort: str = "created_at",
         direction: int = -1,
         archived: bool = False,
+        customer_id: str | None = None,
     ) -> dict[str, Any]:
         query = await self.scope(actor)
+        if customer_id:
+            query["customer_id"] = customer_id
         query["is_archived"] = True if archived else {"$ne": True}
         if search:
             query = {
@@ -236,11 +239,11 @@ class InvoiceService:
     async def preview(self, payload: InvoiceInput, actor: User) -> dict[str, Any]:
         await self.customer_validate(payload, actor)
         return (
-            payload.model_dump(mode="json", exclude={"request_key"})
+            payload.model_dump(mode="json", exclude={"request_key", "source_invoice_id"})
             | calculate(payload.items, payload.tax_type)
             | {
                 "company": await self.snapshot(),
-                "invoice_number": "PREVIEW",
+                "invoice_number": payload.invoice_number or "PREVIEW",
                 "status": "draft",
                 "qr_value": "",
             }
@@ -257,6 +260,16 @@ class InvoiceService:
         correction_reason: str | None = None,
         request_key: str | None = None,
     ) -> dict[str, Any]:
+        if payload.source_invoice_id:
+            source = await self.get(payload.source_invoice_id, actor)
+            if source["status"] == "cancelled" or source.get("is_archived"):
+                raise ConflictError("Cancelled or archived invoices cannot be copied.")
+            if source.get("reissued_at") and source["status"] in {"paid", "partially_paid"}:
+                raise ConflictError("Settled reissued invoices retain their existing copy restrictions.")
+            # Issued reissues already support duplication. Their existing settlement
+            # restrictions remain in place; correction/replacement operations are separate.
+            duplicated_from = source["id"]
+            source_invoice_number = source["invoice_number"]
         request_key = request_key or payload.request_key
         if request_key:
             existing = await self.db.invoices.find_one({"request_key": request_key})
@@ -269,7 +282,12 @@ class InvoiceService:
                     raise ConflictError("Request key already used for another operation.")
                 return await self.get(str(existing["_id"]), actor)
         doc = await self.preview(payload, actor)
-        doc["invoice_number"], reused_from = await allocate(self.db, doc["company"])
+        reused_from = None
+        if payload.invoice_number is not None:
+            await self.validate_number(payload.invoice_number, doc["company"])
+            doc["invoice_number"] = payload.invoice_number
+        else:
+            doc["invoice_number"], reused_from = await allocate(self.db, doc["company"])
         now = utc_now()
         doc.update(
             created_by=actor.require_id(),
@@ -331,7 +349,13 @@ class InvoiceService:
                 raise ConflictError(
                     "The correction was finalized or deleted; review its history."
                 ) from exc
-            raise ConflictError("Invoice number already exists. Please retry.") from exc
+            if payload.invoice_number is None:
+                return await self.create(
+                    payload, actor, duplicated_from=duplicated_from,
+                    replacement_for=replacement_for, source_invoice_number=source_invoice_number,
+                    correction_reason=correction_reason, request_key=request_key,
+                )
+            raise ConflictError("Invoice number already exists. Choose a different invoice number.") from exc
         if reused_from:
             await self.audit(
                 actor,
@@ -362,21 +386,40 @@ class InvoiceService:
         )
         return await self.get(invoice_id, actor)
 
+    async def validate_number(self, number: str, company: dict[str, Any], invoice_id: str | None = None) -> None:
+        prefix = company["prefix"]
+        if not re.fullmatch(re.escape(prefix) + r"[0-9]{6,9}", number):
+            raise ValidationError(f"Invoice number must use prefix {prefix!r} followed by 6 to 9 digits.")
+        query: dict[str, Any] = {"invoice_number": number}
+        if invoice_id:
+            query["_id"] = {"$ne": ObjectId(invoice_id)}
+        if await self.db.invoices.find_one(query):
+            raise ConflictError("Invoice number already exists. Choose a different invoice number.")
+
     async def update(self, invoice_id: str, payload: InvoiceInput, actor: User) -> dict[str, Any]:
         current = await self.get(invoice_id, actor)
         if current["status"] != "draft" or current.get("is_archived"):
             raise ConflictError("Only active draft invoices can be edited.")
+        if payload.source_invoice_id:
+            raise ValidationError("Source invoice can only be selected when creating a new invoice.")
         doc = await self.preview(payload, actor)
+        number = payload.invoice_number or current["invoice_number"]
+        if number != current["invoice_number"]:
+            await self.validate_number(number, current["company"], invoice_id)
         for field in ("invoice_number", "status", "version"):
             doc.pop(field, None)
-        return await self.replace(
-            invoice_id,
-            current,
-            payload.version,
-            doc,
-            actor,
-            "correction_draft_updated" if current.get("replacement_for") else "edited",
-        )
+        doc["invoice_number"] = number
+        try:
+            return await self.replace(
+                invoice_id,
+                current,
+                payload.version,
+                doc,
+                actor,
+                "correction_draft_updated" if current.get("replacement_for") else "edited",
+            )
+        except DuplicateKeyError as exc:
+            raise ConflictError("Invoice number already exists. Choose a different invoice number.") from exc
 
     async def replace(
         self,
@@ -415,6 +458,8 @@ class InvoiceService:
                         action,
                         current["status"],
                         updates.get("status", current["status"]),
+                        previous_invoice_number=current["invoice_number"],
+                        invoice_number=updates.get("invoice_number", current["invoice_number"]),
                         reason=updates.get("cancellation_reason")
                         or updates.get("archive_reason")
                         or updates.get("deletion_reason")
@@ -431,6 +476,8 @@ class InvoiceService:
             actor,
             action,
             invoice_id,
+            previous_invoice_number=current["invoice_number"],
+            invoice_number=updates.get("invoice_number", current["invoice_number"]),
             previous_status=current["status"],
             new_status=updates.get("status", current["status"]),
             reason=updates.get("cancellation_reason")
@@ -566,7 +613,7 @@ class InvoiceService:
         fields = {
             key: old[key]
             for key in InvoiceInput.model_fields
-            if key in old and key != "request_key"
+            if key in old and key not in {"request_key", "invoice_number", "source_invoice_id"}
         }
         fields.update(
             invoice_date=old["invoice_date"] if replacement else now_ist().date().isoformat(),

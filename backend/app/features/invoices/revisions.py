@@ -301,8 +301,12 @@ class InvoiceRevisionService:
     ) -> dict[str, Any]:
         if not payload.reason.strip():
             raise ValidationError("Correction reason is required.")
+        if payload.invoice.invoice_number not in {None, current["invoice_number"]}:
+            raise ValidationError("Issued invoice numbers are locked.")
+        if payload.invoice.source_invoice_id:
+            raise ValidationError("Source invoice can only be selected when creating a new invoice.")
         await self.invoices.customer_validate(payload.invoice, actor)
-        business = payload.invoice.model_dump(mode="json", exclude={"request_key", "version"})
+        business = payload.invoice.model_dump(mode="json", exclude={"request_key", "version", "source_invoice_id", "invoice_number"})
         proposed = (
             snapshot(current)
             | business
