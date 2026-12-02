@@ -1,10 +1,11 @@
+import { displayDob, isDobField } from "@/shared/dob";
 import { formatISTDateTime } from "@/shared/dateFormat";
 import { uploadCustomerDocument } from "@/features/customer/customerUpload";
 import { CustomerDocumentChecklist as DocumentChecklist } from "@/features/customer/components/CustomerDocumentChecklist";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useBlocker, useNavigate, useParams } from "react-router-dom";
 import { ErrorBanner } from "@/components/forms/ErrorBanner";
-import { computeProgress, validateFormData } from "@/components/forms/fieldValidation";
+import { applicationDobErrors, computeProgress, validateFormData } from "@/components/forms/fieldValidation";
 import { FormField } from "@/components/forms/FormField";
 import { ProductSchemaForm, RepeatableGroupsForm, groupBySection } from "@/components/forms/ProductSchemaForm";
 import { SubmitButton } from "@/components/forms/SubmitButton";
@@ -96,10 +97,15 @@ export function ApplicationPage() {
   const skipNextAutosave = useRef(true);
   const saveQueue = useRef<Promise<unknown>>(Promise.resolve());
   const persistDraft = useCallback((payload: Parameters<typeof updateApplication>[1]) => {
+    const errors = formDef && payload.form_data ? applicationDobErrors(formDef, payload.form_data) : {};
+    if (Object.keys(errors).length) {
+      setFieldErrors(previous => ({ ...previous, ...errors }));
+      return Promise.reject(new Error("Correct Date of Birth before saving."));
+    }
     const pending = saveQueue.current.catch(() => undefined).then(() => updateApplication(id!, payload));
     saveQueue.current = pending;
     return pending;
-  }, [id]);
+  }, [id, formDef]);
 
 
   const load = () => {
@@ -513,7 +519,7 @@ export function ApplicationPage() {
                       {fields.map((f) => (
                         <div key={f.key}>
                           <dt className="text-xs text-text/50">{f.label}</dt>
-                          <dd className="text-sm text-text">{String(formData[f.key] ?? "—")}</dd>
+                          <dd className="text-sm text-text">{isDobField(f) ? displayDob(formData[f.key]) || "Not provided" : String(formData[f.key] ?? "—")}</dd>
                         </div>
                       ))}
                     </dl>

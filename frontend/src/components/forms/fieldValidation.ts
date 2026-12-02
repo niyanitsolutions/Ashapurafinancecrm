@@ -1,4 +1,5 @@
-import type { FormField } from "@/features/customer/api";
+import { dobError, isDobField } from "@/shared/dob";
+import type { FormDefinition, FormField } from "@/features/customer/api";
 
 // Phase 3.1 — the frontend mirror of backend/app/features/customer/field_validation.py.
 // This is UX only (inline errors, progress %) — the backend re-validates independently
@@ -54,6 +55,10 @@ export function normalizeFieldValue(field: FormField, value: unknown): unknown {
 export function validateField(field: FormField, value: unknown): string | null {
   if (isBlank(value)) {
     return field.required ? `${field.label} is required.` : null;
+  }
+  if (isDobField(field)) {
+    const error = dobError(value);
+    if (error) return error;
   }
   const text = String(value);
   if (field.field_type === "select" && field.options_source === "static" && field.options && field.options.length > 0) {
@@ -123,4 +128,24 @@ export function computeProgress(fields: FormField[], values: Record<string, unkn
   if (requiredVisible.length === 0) return 100;
   const filled = requiredVisible.filter((f) => !isBlank(values[f.key])).length;
   return Math.round((filled / requiredVisible.length) * 100);
+}
+
+/** Drafts may be incomplete, but a nonempty DOB must always be valid. */
+export function applicationDobErrors(schema: FormDefinition, values: Record<string, unknown>): Record<string, string> {
+  const errors: Record<string, string> = {};
+  const check = (fields: FormField[], answers: Record<string, unknown>, prefix = "") => {
+    for (const field of fields) {
+      if (field.hidden || !isFieldVisible(field, answers) || !isDobField(field) || isBlank(answers[field.key])) continue;
+      const error = validateField(field, answers[field.key]);
+      if (error) errors[prefix + field.key] = error;
+    }
+  };
+  check(schema.fields, values);
+  for (const group of schema.repeatable_groups || []) {
+    const blocks = values[group.key];
+    if (Array.isArray(blocks)) blocks.forEach((block, i) => {
+      if (block && typeof block === "object") check(group.fields, block, `${group.key}.${i}.`);
+    });
+  }
+  return errors;
 }

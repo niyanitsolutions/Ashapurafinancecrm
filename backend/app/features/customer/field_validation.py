@@ -9,6 +9,7 @@ import re
 from typing import Any
 
 from app.features.customer.constants import ConditionOperator, FieldFormat, FieldType, OptionsSource
+from app.features.customer.dob import dob_error, is_dob_field
 from app.features.customer.models import FormFieldDefinition
 
 # One regex per FieldFormat value — the engine-code half of the "engine is code, catalog
@@ -81,6 +82,9 @@ def validate_field_value(field: FormFieldDefinition, value: Any) -> str | None:
     is_empty = value is None or (isinstance(value, str) and value.strip() == "")
     if is_empty:
         return f"{field.label} is required." if field.required else None
+
+    if is_dob_field(field) and (error := dob_error(value)):
+        return error
 
     text = str(value)
     # Production fix — the frontend dropdown alone isn't sufficient: a static-options

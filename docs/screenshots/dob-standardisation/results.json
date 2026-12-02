@@ -1,0 +1,573 @@
+{
+  "results": [
+    {
+      "product": "Personal Loan",
+      "timezoneId": "Asia/Kolkata",
+      "width": 390,
+      "dob": true,
+      "passed": true
+    },
+    {
+      "product": "Business Loan",
+      "timezoneId": "Asia/Kolkata",
+      "width": 390,
+      "dob": true,
+      "passed": true
+    },
+    {
+      "product": "Property Loan",
+      "timezoneId": "Asia/Kolkata",
+      "width": 390,
+      "dob": false,
+      "passed": true
+    },
+    {
+      "product": "Home Loan",
+      "timezoneId": "Asia/Kolkata",
+      "width": 390,
+      "dob": false,
+      "passed": true
+    },
+    {
+      "product": "Education Loan",
+      "timezoneId": "Asia/Kolkata",
+      "width": 390,
+      "dob": false,
+      "passed": true
+    },
+    {
+      "product": "Machinery Loan",
+      "timezoneId": "Asia/Kolkata",
+      "width": 390,
+      "dob": false,
+      "passed": true
+    },
+    {
+      "product": "FD Based Credit Card",
+      "timezoneId": "Asia/Kolkata",
+      "width": 390,
+      "dob": false,
+      "passed": true
+    },
+    {
+      "product": "Used Bike Loan",
+      "timezoneId": "Asia/Kolkata",
+      "width": 390,
+      "dob": false,
+      "passed": true
+    },
+    {
+      "product": "Used Car Loan",
+      "timezoneId": "Asia/Kolkata",
+      "width": 390,
+      "dob": false,
+      "passed": true
+    },
+    {
+      "product": "Personal Loan",
+      "timezoneId": "Asia/Kolkata",
+      "width": 768,
+      "dob": true,
+      "passed": true
+    },
+    {
+      "product": "Business Loan",
+      "timezoneId": "Asia/Kolkata",
+      "width": 768,
+      "dob": true,
+      "passed": true
+    },
+    {
+      "product": "Property Loan",
+      "timezoneId": "Asia/Kolkata",
+      "width": 768,
+      "dob": false,
+      "passed": true
+    },
+    {
+      "product": "Home Loan",
+      "timezoneId": "Asia/Kolkata",
+      "width": 768,
+      "dob": false,
+      "passed": true
+    },
+    {
+      "product": "Education Loan",
+      "timezoneId": "Asia/Kolkata",
+      "width": 768,
+      "dob": false,
+      "passed": true
+    },
+    {
+      "product": "Machinery Loan",
+      "timezoneId": "Asia/Kolkata",
+      "width": 768,
+      "dob": false,
+      "passed": true
+    },
+    {
+      "product": "FD Based Credit Card",
+      "timezoneId": "Asia/Kolkata",
+      "width": 768,
+      "dob": false,
+      "passed": true
+    },
+    {
+      "product": "Used Bike Loan",
+      "timezoneId": "Asia/Kolkata",
+      "width": 768,
+      "dob": false,
+      "passed": true
+    },
+    {
+      "product": "Used Car Loan",
+      "timezoneId": "Asia/Kolkata",
+      "width": 768,
+      "dob": false,
+      "passed": true
+    },
+    {
+      "product": "Personal Loan",
+      "timezoneId": "Asia/Kolkata",
+      "width": 1366,
+      "dob": true,
+      "passed": true
+    },
+    {
+      "product": "Business Loan",
+      "timezoneId": "Asia/Kolkata",
+      "width": 1366,
+      "dob": true,
+      "passed": true
+    },
+    {
+      "product": "Property Loan",
+      "timezoneId": "Asia/Kolkata",
+      "width": 1366,
+      "dob": false,
+      "passed": true
+    },
+    {
+      "product": "Home Loan",
+      "timezoneId": "Asia/Kolkata",
+      "width": 1366,
+      "dob": false,
+      "passed": true
+    },
+    {
+      "product": "Education Loan",
+      "timezoneId": "Asia/Kolkata",
+      "width": 1366,
+      "dob": false,
+      "passed": true
+    },
+    {
+      "product": "Machinery Loan",
+      "timezoneId": "Asia/Kolkata",
+      "width": 1366,
+      "dob": false,
+      "passed": true
+    },
+    {
+      "product": "FD Based Credit Card",
+      "timezoneId": "Asia/Kolkata",
+      "width": 1366,
+      "dob": false,
+      "passed": true
+    },
+    {
+      "product": "Used Bike Loan",
+      "timezoneId": "Asia/Kolkata",
+      "width": 1366,
+      "dob": false,
+      "passed": true
+    },
+    {
+      "product": "Used Car Loan",
+      "timezoneId": "Asia/Kolkata",
+      "width": 1366,
+      "dob": false,
+      "passed": true
+    },
+    {
+      "product": "Personal Loan",
+      "timezoneId": "America/Los_Angeles",
+      "width": 390,
+      "dob": true,
+      "passed": true
+    },
+    {
+      "product": "Business Loan",
+      "timezoneId": "America/Los_Angeles",
+      "width": 390,
+      "dob": true,
+      "passed": true
+    },
+    {
+      "product": "Property Loan",
+      "timezoneId": "America/Los_Angeles",
+      "width": 390,
+      "dob": false,
+      "passed": true
+    },
+    {
+      "product": "Home Loan",
+      "timezoneId": "America/Los_Angeles",
+      "width": 390,
+      "dob": false,
+      "passed": true
+    },
+    {
+      "product": "Education Loan",
+      "timezoneId": "America/Los_Angeles",
+      "width": 390,
+      "dob": false,
+      "passed": true
+    },
+    {
+      "product": "Machinery Loan",
+      "timezoneId": "America/Los_Angeles",
+      "width": 390,
+      "dob": false,
+      "passed": true
+    },
+    {
+      "product": "FD Based Credit Card",
+      "timezoneId": "America/Los_Angeles",
+      "width": 390,
+      "dob": false,
+      "passed": true
+    },
+    {
+      "product": "Used Bike Loan",
+      "timezoneId": "America/Los_Angeles",
+      "width": 390,
+      "dob": false,
+      "passed": true
+    },
+    {
+      "product": "Used Car Loan",
+      "timezoneId": "America/Los_Angeles",
+      "width": 390,
+      "dob": false,
+      "passed": true
+    },
+    {
+      "product": "Personal Loan",
+      "timezoneId": "America/Los_Angeles",
+      "width": 768,
+      "dob": true,
+      "passed": true
+    },
+    {
+      "product": "Business Loan",
+      "timezoneId": "America/Los_Angeles",
+      "width": 768,
+      "dob": true,
+      "passed": true
+    },
+    {
+      "product": "Property Loan",
+      "timezoneId": "America/Los_Angeles",
+      "width": 768,
+      "dob": false,
+      "passed": true
+    },
+    {
+      "product": "Home Loan",
+      "timezoneId": "America/Los_Angeles",
+      "width": 768,
+      "dob": false,
+      "passed": true
+    },
+    {
+      "product": "Education Loan",
+      "timezoneId": "America/Los_Angeles",
+      "width": 768,
+      "dob": false,
+      "passed": true
+    },
+    {
+      "product": "Machinery Loan",
+      "timezoneId": "America/Los_Angeles",
+      "width": 768,
+      "dob": false,
+      "passed": true
+    },
+    {
+      "product": "FD Based Credit Card",
+      "timezoneId": "America/Los_Angeles",
+      "width": 768,
+      "dob": false,
+      "passed": true
+    },
+    {
+      "product": "Used Bike Loan",
+      "timezoneId": "America/Los_Angeles",
+      "width": 768,
+      "dob": false,
+      "passed": true
+    },
+    {
+      "product": "Used Car Loan",
+      "timezoneId": "America/Los_Angeles",
+      "width": 768,
+      "dob": false,
+      "passed": true
+    },
+    {
+      "product": "Personal Loan",
+      "timezoneId": "America/Los_Angeles",
+      "width": 1366,
+      "dob": true,
+      "passed": true
+    },
+    {
+      "product": "Business Loan",
+      "timezoneId": "America/Los_Angeles",
+      "width": 1366,
+      "dob": true,
+      "passed": true
+    },
+    {
+      "product": "Property Loan",
+      "timezoneId": "America/Los_Angeles",
+      "width": 1366,
+      "dob": false,
+      "passed": true
+    },
+    {
+      "product": "Home Loan",
+      "timezoneId": "America/Los_Angeles",
+      "width": 1366,
+      "dob": false,
+      "passed": true
+    },
+    {
+      "product": "Education Loan",
+      "timezoneId": "America/Los_Angeles",
+      "width": 1366,
+      "dob": false,
+      "passed": true
+    },
+    {
+      "product": "Machinery Loan",
+      "timezoneId": "America/Los_Angeles",
+      "width": 1366,
+      "dob": false,
+      "passed": true
+    },
+    {
+      "product": "FD Based Credit Card",
+      "timezoneId": "America/Los_Angeles",
+      "width": 1366,
+      "dob": false,
+      "passed": true
+    },
+    {
+      "product": "Used Bike Loan",
+      "timezoneId": "America/Los_Angeles",
+      "width": 1366,
+      "dob": false,
+      "passed": true
+    },
+    {
+      "product": "Used Car Loan",
+      "timezoneId": "America/Los_Angeles",
+      "width": 1366,
+      "dob": false,
+      "passed": true
+    },
+    {
+      "product": "Personal Loan",
+      "timezoneId": "Pacific/Kiritimati",
+      "width": 390,
+      "dob": true,
+      "passed": true
+    },
+    {
+      "product": "Business Loan",
+      "timezoneId": "Pacific/Kiritimati",
+      "width": 390,
+      "dob": true,
+      "passed": true
+    },
+    {
+      "product": "Property Loan",
+      "timezoneId": "Pacific/Kiritimati",
+      "width": 390,
+      "dob": false,
+      "passed": true
+    },
+    {
+      "product": "Home Loan",
+      "timezoneId": "Pacific/Kiritimati",
+      "width": 390,
+      "dob": false,
+      "passed": true
+    },
+    {
+      "product": "Education Loan",
+      "timezoneId": "Pacific/Kiritimati",
+      "width": 390,
+      "dob": false,
+      "passed": true
+    },
+    {
+      "product": "Machinery Loan",
+      "timezoneId": "Pacific/Kiritimati",
+      "width": 390,
+      "dob": false,
+      "passed": true
+    },
+    {
+      "product": "FD Based Credit Card",
+      "timezoneId": "Pacific/Kiritimati",
+      "width": 390,
+      "dob": false,
+      "passed": true
+    },
+    {
+      "product": "Used Bike Loan",
+      "timezoneId": "Pacific/Kiritimati",
+      "width": 390,
+      "dob": false,
+      "passed": true
+    },
+    {
+      "product": "Used Car Loan",
+      "timezoneId": "Pacific/Kiritimati",
+      "width": 390,
+      "dob": false,
+      "passed": true
+    },
+    {
+      "product": "Personal Loan",
+      "timezoneId": "Pacific/Kiritimati",
+      "width": 768,
+      "dob": true,
+      "passed": true
+    },
+    {
+      "product": "Business Loan",
+      "timezoneId": "Pacific/Kiritimati",
+      "width": 768,
+      "dob": true,
+      "passed": true
+    },
+    {
+      "product": "Property Loan",
+      "timezoneId": "Pacific/Kiritimati",
+      "width": 768,
+      "dob": false,
+      "passed": true
+    },
+    {
+      "product": "Home Loan",
+      "timezoneId": "Pacific/Kiritimati",
+      "width": 768,
+      "dob": false,
+      "passed": true
+    },
+    {
+      "product": "Education Loan",
+      "timezoneId": "Pacific/Kiritimati",
+      "width": 768,
+      "dob": false,
+      "passed": true
+    },
+    {
+      "product": "Machinery Loan",
+      "timezoneId": "Pacific/Kiritimati",
+      "width": 768,
+      "dob": false,
+      "passed": true
+    },
+    {
+      "product": "FD Based Credit Card",
+      "timezoneId": "Pacific/Kiritimati",
+      "width": 768,
+      "dob": false,
+      "passed": true
+    },
+    {
+      "product": "Used Bike Loan",
+      "timezoneId": "Pacific/Kiritimati",
+      "width": 768,
+      "dob": false,
+      "passed": true
+    },
+    {
+      "product": "Used Car Loan",
+      "timezoneId": "Pacific/Kiritimati",
+      "width": 768,
+      "dob": false,
+      "passed": true
+    },
+    {
+      "product": "Personal Loan",
+      "timezoneId": "Pacific/Kiritimati",
+      "width": 1366,
+      "dob": true,
+      "passed": true
+    },
+    {
+      "product": "Business Loan",
+      "timezoneId": "Pacific/Kiritimati",
+      "width": 1366,
+      "dob": true,
+      "passed": true
+    },
+    {
+      "product": "Property Loan",
+      "timezoneId": "Pacific/Kiritimati",
+      "width": 1366,
+      "dob": false,
+      "passed": true
+    },
+    {
+      "product": "Home Loan",
+      "timezoneId": "Pacific/Kiritimati",
+      "width": 1366,
+      "dob": false,
+      "passed": true
+    },
+    {
+      "product": "Education Loan",
+      "timezoneId": "Pacific/Kiritimati",
+      "width": 1366,
+      "dob": false,
+      "passed": true
+    },
+    {
+      "product": "Machinery Loan",
+      "timezoneId": "Pacific/Kiritimati",
+      "width": 1366,
+      "dob": false,
+      "passed": true
+    },
+    {
+      "product": "FD Based Credit Card",
+      "timezoneId": "Pacific/Kiritimati",
+      "width": 1366,
+      "dob": false,
+      "passed": true
+    },
+    {
+      "product": "Used Bike Loan",
+      "timezoneId": "Pacific/Kiritimati",
+      "width": 1366,
+      "dob": false,
+      "passed": true
+    },
+    {
+      "product": "Used Car Loan",
+      "timezoneId": "Pacific/Kiritimati",
+      "width": 1366,
+      "dob": false,
+      "passed": true
+    }
+  ],
+  "production_data_touched": false,
+  "limitation": "Native OS picker popup appearance and real device touch interactions require manual verification."
+}

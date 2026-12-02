@@ -1,3 +1,5 @@
+import { DobInput } from "@/components/forms/DobInput";
+import { isDobField } from "@/shared/dob";
 import { DateInput } from "@/components/forms/DateInput";
 import { useQuery } from "@tanstack/react-query";
 import { normalizeFieldValue } from "@/components/forms/fieldValidation";
@@ -22,17 +24,20 @@ export function DynamicFormField({
   value,
   onChange,
   error,
+  readOnly = false,
 }: {
   field: FormField;
   value: unknown;
   onChange: (key: string, value: unknown) => void;
   error?: string | null;
+  readOnly?: boolean;
 }) {
   const isApiSelect = field.field_type === "select" && field.options_source === "api";
   const { data: apiOptions, isLoading: isLoadingOptions } = useApiOptions(field.options_endpoint, isApiSelect);
   const options = isApiSelect ? apiOptions ?? [] : field.options ?? [];
 
-  const TextInput = field.field_type === "date" ? DateInput : "input";
+  const dob = isDobField(field);
+  const TextInput = dob ? DobInput : field.field_type === "date" ? DateInput : "input";
   const commonProps = {
     id: field.key,
     required: field.required,
@@ -48,7 +53,7 @@ export function DynamicFormField({
   return (
     <div className={`mb-4 ${field.field_type === "textarea" ? "md:col-span-2" : ""}`}>
       <label htmlFor={field.key} className="block text-sm font-medium text-text mb-1">
-        {field.label}
+        {dob ? "Date of Birth" : field.label}
         {field.required && <span className="text-danger"> *</span>}
       </label>
       {field.field_type === "select" ? (
@@ -86,8 +91,11 @@ export function DynamicFormField({
       ) : (
         <TextInput
           {...commonProps}
+          readOnly={dob ? readOnly : undefined}
           type={field.field_type === "number" ? "number" : field.field_type === "date" ? "date" : "text"}
           placeholder={field.field_type === "date" ? undefined : placeholder}
+          min={dob ? field.validation?.min_date ?? undefined : undefined}
+          max={dob ? field.validation?.max_date ?? undefined : undefined}
           title={field.validation?.mask ? `Format: ${field.validation.mask}` : undefined}
           value={(value as string | number) ?? ""}
           onChange={(e) => (field.field_type === "number" ? onChange(field.key, e.target.value === "" ? "" : Number(e.target.value)) : handleTextChange(e.target.value))}

@@ -58,6 +58,7 @@ export function ProductSchemaForm({
                 field={field}
                 value={values[field.key]}
                 onChange={disabled ? noop : onChange}
+                readOnly={disabled}
                 error={errors?.[field.key]}
               />
             ))}

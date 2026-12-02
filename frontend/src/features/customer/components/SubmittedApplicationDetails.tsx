@@ -1,10 +1,11 @@
+import { displayDob, isDobField } from "@/shared/dob";
 import { useRef, useState } from "react";
 import { Link } from "react-router-dom";
 import { Button } from "@/components/buttons/Button";
 import { ErrorBanner } from "@/components/forms/ErrorBanner";
 import { FormField } from "@/components/forms/FormField";
 import { ProductSchemaForm, RepeatableGroupsForm } from "@/components/forms/ProductSchemaForm";
-import { isFieldVisible, validateFormData } from "@/components/forms/fieldValidation";
+import { applicationDobErrors, isFieldVisible, validateFormData } from "@/components/forms/fieldValidation";
 import { usePermissions } from "@/features/access_control/usePermissions";
 import { ApiError } from "@/shared/api/client";
 import { updateSubmittedApplication, type ApplicationDetail, type FormDefinition } from "../api";
@@ -31,7 +32,7 @@ export function SubmittedApplicationDetails({application,schema,onSaved}: {appli
     <ErrorBanner message={error}/>{success && <p role="status" className="mb-3 text-sm text-success">Application details saved.</p>}
     {editing && schema ? <form noValidate onSubmit={async event=>{
       event.preventDefault();if(lock.current)return;
-      const validation=validateFormData(schema.fields,values);setErrors(validation);if(Object.keys(validation).length)return;
+      const validation={...validateFormData(schema.fields,values),...applicationDobErrors(schema,values)};setErrors(validation);if(Object.keys(validation).length)return;
       lock.current=true;setBusy(true);setError(null);
       try {
         const allowed=new Set([...schema.fields.filter(f=>isFieldVisible(f,values)).map(f=>f.key),...(schema.repeatable_groups || []).map(g=>g.key)]);
@@ -45,9 +46,9 @@ export function SubmittedApplicationDetails({application,schema,onSaved}: {appli
     }}>
       <p className="mb-4 text-xs text-textSecondary">These are this application's submitted answers. Shared identity changes use the existing Customer profile workflow; other applications remain unchanged.</p>
       <fieldset disabled={busy}><ProductSchemaForm fields={schema.fields} values={values} onChange={change} errors={errors}/><RepeatableGroupsForm groups={schema.repeatable_groups || []} values={values} onChange={change} errors={errors}/>
-      {readOnlyKeys.length>0 && <section className="mb-4 rounded-lg border border-border p-3"><h3 className="mb-2 text-sm font-medium">Read-only historical answers</h3><dl className="space-y-2 text-sm">{readOnlyKeys.map(key=><div key={key}><dt className="text-xs text-textSecondary">{labels[key] || key.replaceAll("_"," ")}</dt><dd className="break-words">{String(application.form_data[key] ?? "Not provided")}</dd></div>)}</dl></section>}
+      {readOnlyKeys.length>0 && <section className="mb-4 rounded-lg border border-border p-3"><h3 className="mb-2 text-sm font-medium">Read-only historical answers</h3><dl className="space-y-2 text-sm">{readOnlyKeys.map(key=><div key={key}><dt className="text-xs text-textSecondary">{labels[key] || key.replaceAll("_"," ")}</dt><dd className="break-words">{isDobField({key,label:labels[key] || key}) ? displayDob(application.form_data[key]) || "Not provided" : String(application.form_data[key] ?? "Not provided")}</dd></div>)}</dl></section>}
       <FormField label="Reason for correction" required minLength={3} maxLength={500} value={reason} onChange={e=>setReason(e.target.value)}/>
       <div className="flex gap-3"><Button type="submit" loading={busy} disabled={reason.trim().length<3}>Save Changes</Button><Button variant="secondary" disabled={busy} onClick={()=>{setEditing(false);setValues({});setErrors({});setError(null);}}>Cancel</Button></div></fieldset>
-    </form> : <dl className="grid grid-cols-1 gap-3 text-sm sm:grid-cols-2">{Object.entries(application.form_data).map(([key,value])=><div key={key}><dt className="text-xs capitalize text-textSecondary">{labels[key] || key.replaceAll("_"," ")}</dt><dd className="break-words">{Array.isArray(value) ? value.map((block,index)=><div key={index} className="my-1">{typeof block === "object" && block ? Object.entries(block).map(([k,v])=>`${k.replaceAll("_"," ")}: ${v}`).join("; ") : String(block)}</div>) : String(value ?? "Not provided")}</dd></div>)}</dl>}
+    </form> : <dl className="grid grid-cols-1 gap-3 text-sm sm:grid-cols-2">{Object.entries(application.form_data).map(([key,value])=><div key={key}><dt className="text-xs capitalize text-textSecondary">{labels[key] || key.replaceAll("_"," ")}</dt><dd className="break-words">{Array.isArray(value) ? value.map((block,index)=><div key={index} className="my-1">{typeof block === "object" && block ? Object.entries(block).map(([k,v])=>`${k.replaceAll("_"," ")}: ${isDobField(schema?.repeatable_groups?.find(group=>group.key===key)?.fields.find(field=>field.key===k) || {key:k,label:k}) ? displayDob(v) : v}`).join("; ") : String(block)}</div>) : isDobField({key,label:labels[key] || key}) ? displayDob(value) || "Not provided" : String(value ?? "Not provided")}</dd></div>)}</dl>}
   </section>;
 }

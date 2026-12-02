@@ -1494,6 +1494,29 @@ class CustomerService:
                 for field in form_def.fields:
                     if field.key in form_data:
                         form_data[field.key] = normalize_field_value(field, form_data[field.key])
+                # Drafts allow missing required answers, but never persist invalid DOBs.
+                from app.features.customer.dob import is_dob_field
+                from app.features.customer.field_validation import validate_field_value
+
+                dob_errors: dict[str, str] = {}
+
+                def check_dobs(fields, answers, prefix=""):
+                    for field in fields:
+                        value = answers.get(field.key)
+                        if is_dob_field(field) and is_field_visible(field, answers) and value not in (None, ""):
+                            error = validate_field_value(field, value)
+                            if error:
+                                dob_errors[prefix + field.key] = error
+
+                check_dobs(form_def.fields, form_data)
+                for group in form_def.repeatable_groups:
+                    blocks = form_data.get(group.key)
+                    if isinstance(blocks, list):
+                        for index, block in enumerate(blocks):
+                            if isinstance(block, dict):
+                                check_dobs(group.fields, block, f"{group.key}.{index}.")
+                if dob_errors:
+                    raise ValidationError("Check Date of Birth.", details={"field_errors": dob_errors})
             updates["form_data"] = form_data
         if payload.pending_profile is not None:
             updates["pending_profile"] = payload.pending_profile
