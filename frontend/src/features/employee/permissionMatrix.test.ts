@@ -33,3 +33,18 @@ describe("employee permission matrix", () => {
     ]);
   });
 });
+
+
+it("preserves scopes, advanced actions and an inherited child override on save", () => {
+ const catalog: Permission[] = [
+  {id:"root",label:null,module:"leads",resource:"__module__",node_type:"module",actions:["view","create","edit"]},
+  {id:"lead",label:null,module:"leads",resource:"leads",parent_resource:"__module__",actions:["view","edit","assign","export"]},
+ ];
+ const previous = [{permission_id:"root",granted_actions:["view"],module_enabled:true}, {permission_id:"lead",granted_actions:["edit","assign","export"],department_ids:["dept"],branch_ids:["branch"]}];
+ expect(buildMatrixGrants(catalog, {root:new Set(["view","module:enabled"]),lead:new Set(["edit","assign","export"])}, previous)).toEqual(previous);
+});
+it("preserves grants outside the basic matrix without adding module disables", () => {
+ const catalog: Permission[] = [{id:"call",label:null,module:"voice_assistant",resource:"calls",actions:["view"]},{id:"root",label:null,module:"leads",resource:"__module__",node_type:"module",actions:["view"]}];
+ const previous=[{permission_id:"call",granted_actions:["view"],branch_ids:["branch"]}];
+ expect(buildMatrixGrants(catalog, {}, previous)).toEqual(previous);
+});

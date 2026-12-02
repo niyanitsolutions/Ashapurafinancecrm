@@ -18,6 +18,7 @@ vi.mock("@/features/access_control/usePermissions", () => ({
   usePermissions: () => ({
     can: (resource: string) => !applicationsOnly || resource.startsWith("insurance_management:applications"),
     loading: false,
+    isOwner: !applicationsOnly,
   }),
 }));
 
@@ -98,9 +99,10 @@ describe("InsuranceManagementLayout", () => {
     });
     renderAt("/insurance-management/fresh-leads");
 
-    for (const label of ["Policy Leads", "Fresh Leads 0", "Policy Document 0", "Policy Login 0", "Payment 0", "Policy Issued 0", "Re-Eligible 0", "Rejected 0", "On Hold 0", "Settings"]) {
+    for (const label of ["Policy Leads", "Fresh Leads 0", "Policy Document 0", "Policy Login 0", "Payment 0", "Policy Issued 0", "Re-Eligible 0", "Rejected 0", "On Hold 0"]) {
       expect(await screen.findByRole("link", { name: label })).toBeInTheDocument();
     }
+    expect(screen.queryByRole("link", { name: "Settings" })).not.toBeInTheDocument();
     expect(screen.queryByRole("link", { name: "Recruitment Leads" })).not.toBeInTheDocument();
     expect(screen.queryByRole("link", { name: "Advisors" })).not.toBeInTheDocument();
     expect(screen.getByRole("link", { name: "Analytics" })).toBeInTheDocument();

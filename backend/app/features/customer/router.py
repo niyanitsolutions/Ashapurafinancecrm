@@ -66,6 +66,15 @@ StaffDep = Annotated[User, Depends(require_staff)]
 OwnerOnlyDep = Annotated[User, Depends(require_owner)]
 
 
+async def _require_employee_customer_action(service: Any, actor: User, action: str) -> None:
+    if actor.role == EMPLOYEE:
+        from app.features.access_control.permission_engine import PermissionEngine
+        if not await PermissionEngine(service._db).has_permission(
+            actor, module="customer", resource="customers", action=action
+        ):
+            raise ForbiddenError(f"Customer {action} permission is required.")
+
+
 def _schema_perm(action: str) -> Any:
     return require_permission("system_settings", "product_schema", action)
 
@@ -478,6 +487,7 @@ async def get_document_upload_url(
     # `service.get_document_upload_url` does the same role-branched ownership check
     # `get_application`/`list_documents` use, so this can't be reached for an application
     # the caller doesn't own/isn't assigned to.
+    await _require_employee_customer_action(service, current_user, "edit")
     url, s3_key = await service.get_document_upload_url(application_id, payload.document_type_id, payload.file_name, current_user, payload.content_type)
     return ApiResponse[DocumentUploadUrlResponse].ok(DocumentUploadUrlResponse(upload_url=url, s3_key=s3_key))
 
@@ -486,6 +496,7 @@ async def get_document_upload_url(
 async def confirm_document(
     application_id: str, payload: ConfirmDocumentRequest, service: ServiceDep, current_user: CurrentUserDep
 ) -> ApiResponse[ApplicationDocumentResponse]:
+    await _require_employee_customer_action(service, current_user, "edit")
     document = await service.confirm_document(application_id, payload, current_user)
     type_names = await service.resolve_document_type_names([document])
     return ApiResponse[ApplicationDocumentResponse].ok(
@@ -508,6 +519,7 @@ async def mark_document_not_available(
 async def get_document_history(
     application_id: str, document_type_id: str, service: ServiceDep, current_user: CurrentUserDep
 ) -> ApiResponse[list[ApplicationDocumentResponse]]:
+    await _require_employee_customer_action(service, current_user, "view")
     documents = await service.get_document_history(application_id, document_type_id, current_user)
     type_names = await service.resolve_document_type_names(documents)
     items = [
@@ -531,6 +543,7 @@ async def get_application(application_id: str, service: ServiceDep, current_user
     if current_user.role == CUSTOMER:
         application = await service.get_own_application(application_id, current_user)
     elif current_user.role in (OWNER, EMPLOYEE):
+        await _require_employee_customer_action(service, current_user, "view")
         application = await service.get_application_for_staff(application_id, current_user)
     else:
         raise ForbiddenError("You do not have access to this application.")
@@ -554,6 +567,7 @@ async def list_documents(application_id: str, service: ServiceDep, current_user:
     if current_user.role == CUSTOMER:
         documents = await service.list_own_documents(application_id, current_user)
     elif current_user.role in (OWNER, EMPLOYEE):
+        await _require_employee_customer_action(service, current_user, "view")
         documents = await service.list_documents_for_staff(application_id, current_user)
     else:
         raise ForbiddenError("You do not have access to these documents.")

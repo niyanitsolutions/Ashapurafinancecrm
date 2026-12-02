@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { Outlet, useLocation } from "react-router-dom";
+import { Navigate, Outlet, useLocation } from "react-router-dom";
 import { ModuleTabs } from "@/components/layout/ModuleTabs";
 import { usePermissions } from "@/features/access_control/usePermissions";
 import { getInsuranceCaseCounts, type InsuranceCaseCounts } from "@/features/insurance_management/api";
@@ -48,7 +48,7 @@ const TOP_TABS = [
 const COUNT_POLL_INTERVAL_MS = 15_000;
 
 export function InsuranceManagementLayout() {
-  const { can } = usePermissions();
+  const { can, isOwner, loading, error } = usePermissions();
   const { pathname } = useLocation();
   const onPolicyLeads = POLICY_LEADS_PREFIXES.some((prefix) => pathname.startsWith(prefix));
   const [counts, setCounts] = useState<InsuranceCaseCounts | null>(null);
@@ -58,7 +58,7 @@ export function InsuranceManagementLayout() {
     const load = () => getInsuranceCaseCounts().then(setCounts).catch(() => undefined);
     load();
     const interval = window.setInterval(load, COUNT_POLL_INTERVAL_MS);
-    return () => window.clearInterval(interval);
+  return () => window.clearInterval(interval);
   }, [onPolicyLeads]);
 
   // The pipeline stages, each with a live server-computed count badge, plus a link out to
@@ -74,7 +74,7 @@ export function InsuranceManagementLayout() {
     { key: "rejected", label: "Rejected", to: "/insurance-management/rejected", count: counts?.rejected },
     { key: "on_hold", label: "On Hold", to: "/insurance-management/on-hold", count: counts?.on_hold },
     { key: "settings", label: "Settings", to: "/settings/product-schemas?category=insurance" },
-  ].filter((tab) => can(`insurance_management:applications.${tab.key}`, "view"));
+  ].filter((tab) => (tab.key !== "settings" || isOwner) && can(`insurance_management:applications.${tab.key}`, "view"));
 
   const topTabs = TOP_TABS.filter((tab) => {
     if (tab.label === "Policy Leads") {
@@ -93,6 +93,10 @@ export function InsuranceManagementLayout() {
     }
     return can("insurance_management:advisors", "view");
   });
+
+  if (loading) return <p role="status" className="p-6">Loading Insurance Management permissions...</p>;
+  if (error) return <p role="alert" className="p-6">{error}</p>;
+  if (pathname.replace(/\/$/, "") === "/insurance-management" && (policyTabs.length || topTabs.length)) return <Navigate to={policyTabs[0]?.to ?? topTabs[0].to} replace />;
 
   return (
     <>

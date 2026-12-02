@@ -1,3 +1,4 @@
+import { PermissionLoadBoundary } from "@/features/access_control/components/PermissionLoadBoundary";
 import {ProfileCompletionBanner} from "@/features/employee/components/ProfileCompletionBanner";
 import { useEffect, useState } from "react";
 import { Outlet } from "react-router-dom";
@@ -34,7 +35,7 @@ export function AppShell() {
         <Topbar onMenuClick={() => setIsSidebarOpen(true)} />
         <main>
           <ProfileCompletionBanner/>
-          <Outlet />
+          <PermissionLoadBoundary><Outlet /></PermissionLoadBoundary>
         </main>
       </div>
     </div>

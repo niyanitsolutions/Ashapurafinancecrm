@@ -80,7 +80,7 @@ export function AdvisorListPage() {
     setPage(1);
   };
 
-  if (permissionsLoading) return null;
+  if (permissionsLoading) return <p role="status" className="p-6">Loading permissions...</p>;
   if (!canView) return <Navigate to="/dashboard" replace />;
 
   return (

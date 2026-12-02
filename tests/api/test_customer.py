@@ -534,6 +534,8 @@ async def test_owner_lists_and_assigns_application_employee_scoped_to_assignment
     assert r.json()["data"]["assigned_to"] == employee["id"]
 
     assignee_headers = await _login(client, "9566666666", "InitialPass1!")
+    assert (await client.get(f"/api/v1/applications/{application_id}", headers=assignee_headers)).status_code == 403
+    await _grant_customer_permission(client, owner_headers, employee["id"], ["view"], role_name="Assigned Application View")
     r = await client.get(f"/api/v1/applications/{application_id}", headers=assignee_headers)
     assert r.status_code == 200, r.text
 

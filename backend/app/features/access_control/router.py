@@ -45,7 +45,9 @@ class DuplicateRoleRequest(BaseModel):
 @router.get("/my-permissions")
 async def get_my_permissions(service: ServiceDep, current_user: AnyStaffDep) -> ApiResponse[MyPermissionsResponse]:
     grants = await service.get_my_permissions(current_user)
-    return ApiResponse[MyPermissionsResponse].ok(MyPermissionsResponse(grants=grants))
+    return ApiResponse[MyPermissionsResponse].ok(MyPermissionsResponse(
+        grants=grants, catalog={f"{p.module}:{p.resource}": p.actions for p in await service.list_permissions()}
+    ))
 
 
 # ---------------------------------------------------------------------- roles

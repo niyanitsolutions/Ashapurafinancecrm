@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { Outlet } from "react-router-dom";
+import { Navigate, Outlet, useLocation } from "react-router-dom";
 import { ModuleTabs } from "@/components/layout/ModuleTabs";
 import { getLoanCaseCounts, type LoanCaseCounts } from "@/features/loan_management/api";
 import { usePermissions } from "@/features/access_control/usePermissions";
@@ -11,7 +11,8 @@ import { usePermissions } from "@/features/access_control/usePermissions";
 const COUNT_POLL_INTERVAL_MS = 15_000;
 
 export function LoanManagementLayout() {
-  const { can } = usePermissions();
+  const { pathname } = useLocation();
+  const { can, loading, error } = usePermissions();
   const [counts, setCounts] = useState<LoanCaseCounts | null>(null);
 
   useEffect(() => {
@@ -36,6 +37,11 @@ export function LoanManagementLayout() {
     // re_eligible status, its list API and counts are unchanged.
     { key: "rejected", label: "Rejected", to: "/loan-management/rejected", count: counts?.rejected },
   ].filter((tab) => can(`loan_management:applications.${tab.key}`, "view"));
+
+  if (loading) return <p role="status" className="p-6">Loading Loan Management permissions...</p>;
+  if (error) return <p role="alert" className="p-6">{error}</p>;
+  if (tabs.length === 0) return <p role="alert" className="p-6">You do not have permission to access Loan Management.</p>;
+  if (pathname.replace(/\/$/, "") === "/loan-management") return <Navigate to={tabs[0].to} replace />;
 
   return (
     <>

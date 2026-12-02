@@ -1,0 +1,130 @@
+AFS Financial CRM - Employee Permission Audit
+Date: 2026-12-01
+Baseline: main, b11c98330ca3e83dada2346ce94713e21430ecb6. Working tree was clean before this batch.
+No commit, push or deployment performed.
+
+Permission flow and root causes
+Administration stores the existing permission catalogue, role permissions, employee-role links and scopes. The backend PermissionEngine resolves active employee roles, inherited grants, denies and temporary access. API dependencies enforce each action; existing services enforce assignment and workflow restrictions. /my-permissions supplies effective actions to usePermissions; /dashboard/nav supplies navigation. Route guards, layouts and action controls consume these results.
+
+Before: repeated database reads for every catalogue/action evaluation made permission loading expensive. Failed requests could leave empty/loading screens. Frontend stage checks did not mirror the backend's pre-catalogue parent fallback. A child-only grant could fail parent navigation/layout entry. Permission matrix saves could discard advanced actions/scopes or overwrite grants before loading completed. Inactive/deleted role links could remain effective. Customer application/document APIs lacked consistent explicit employee action checks, and read-only document controls could still offer mutations. Document Collection application links could require Customer View even when the employee had only Leads access.
+
+After: request-local permission snapshots eliminate repeated reads without caching authorization across requests. A 15-second permission deadline, fail-closed error and Retry state terminate loading. Catalogue metadata lets the frontend mirror existing stage fallback rules while retaining explicit child denials. Parent navigation/entry accepts existing authorized children; unauthorized siblings remain denied. Matrix saves preserve existing advanced grants and scopes and wait for complete loads. Only active existing roles are evaluated. Customer application/document reads require Customer View and uploads require Customer Edit, alongside unchanged assignment checks. Read-only document controls are gated. Lead-only Document Collection entries use the existing scoped Lead details route where possible.
+
+Existing permissions reused
+leads:leads view/create/edit and existing Follow Up workflow authorization; customer:customers view/edit; loan_management:applications and its existing stage resources/actions; insurance_management:applications, recruitment, recruitment stage resources, advisors; all existing catalogue actions, grants, inheritance and scope rules. No new permission row, role or default assignment is introduced. /my-permissions catalogue metadata is response-only. Daily Update's existing default employee actions and Owner-only deletions/session restrictions remain unchanged.
+
+Coverage evidence
+EMPLOYEE_PERMISSION_COVERAGE.csv maps all discovered module families to existing grants, scope rules and regression sources.
+EMPLOYEE_PERMISSION_ROUTE_INVENTORY.json contains static route discovery. Static discovery is not a claim that every action was exercised in Chromium.
+The isolated browser harness visits 67 routes per account (actual final count in screenshots/employee-permission-audit/results.json), checks core list API responses where applicable, and explicitly exercises Leads permissions, edits/follow-ups/create, restricted IDs, default Daily Update access, Owner directory operations, reassignment and permission-failure UI. Other route visits establish rendering/direct-navigation evidence, not exhaustive business-action execution on every tab.
+
+Validation
+Full backend: 1787 passed, 78 skipped, 2365 warnings. Log: .pytest_cache/permission-audit-backend-complete.txt. Optional external-service/real-service cases skipped; real Chromium test is run separately.
+Focused final backend regressions: 138 passed.
+Ruff changed backend files and new regression/browser tests: passed. New Python test format check: passed.
+Frontend final full suite: 105 files, 546 tests passed; no worker errors. Log: .pytest_cache/permission-audit-frontend-sequential.txt.
+Real Chromium final run: 1 passed (255.66 seconds), five accounts, 67 routes each, 337 recorded route/scenario results. Log: .pytest_cache/permission-audit-browser-final.txt. Browser evidence: docs/screenshots/employee-permission-audit/results.json and five account screenshots.
+Browser View-only: read actions visible, Edit/Follow Up/Create absent, mutation APIs denied. View+Edit: real Lead edit and Follow Up saved. View+Create: Create visible/form opens and protected API create succeeds. Restricted: module actions/API access denied; Daily Update default access remains. Every employee checked another employee lead ID and was denied. Owner directory View/Edit/Disable/Enable/Reset Password/Delete completed through existing UI; Lead reassignment completed through existing API. Old/new assignee lead and linked Daily Update access returned403/200 respectively. Synthetic permission503 displays alert and Retry. No runtime page errors.
+TypeScript tsc -b --noEmit: passed. Final lint: 0 errors, 8 existing fast-refresh warnings. Production Vite build: passed, 543 modules; existing Zod annotation/chunk-size warnings remain. Logs: .pytest_cache/permission-audit-types-final.txt, permission-audit-lint-final.txt, permission-audit-build-final.txt.
+Final git diff --check and Ruff checks: passed. Generated tracked TypeScript build metadata restored to baseline bytes.
+Dedicated test Mongo27288 verified as auditrs and stopped; no disposable test databases remained. Existing Mongo27017 was untouched.
+No unresolved test failures in final runs. Optional skipped external-service cases remain outside this local validation. Browser route coverage is broader than action execution; no claim of exhaustive business-action execution across all 640 API declarations. Existing Owner empty-field edit validation findings remain outside this permission change.
+
+Existing/environment findings
+Default Node18 is incompatible with installed Vitest5; validation uses cached Node22.23.3.
+Earlier concurrent frontend runs hit worker startup timeouts; these are recorded separately from assertion failures and rerun sequentially.
+An existing invoice test deliberately raised an HTTP500 but the in-process transport re-raised it. Test-only raise_app_exceptions=False now verifies the HTTP500 and unchanged draft. No invoice production code changed.
+Owner edit rejects minimal dummy records with missing gender, blank dates or blank alternative mobile. Browser inputs supply valid values. Existing form/backend validation is unchanged.
+TypeScript form input/output type mismatch was corrected using Zod input/output generics; runtime schemas are unchanged.
+
+Preservation
+CustomerService.get_application_for_staff(), Daily Update assignment services, Leads assignment service/repository, hierarchy, workflows, models, migrations and deployment configuration have no diff. Owner permission bypass and Owner-only settings/actions remain. Permission data is not reset or rewritten by this implementation. Production database and live services were not accessed. Chromium uses loopback API and a dedicated loopback Mongo replica set with random disposable test databases; test fixture drops only its own database. Existing local Mongo27017 is untouched.
+No new role/default grants, schema migration, Docker, Nginx/systemd change, production mutation, commit, push or deployment.
+
+Exact files changed (including regression tests and evidence)
+backend/app/features/access_control/permission_engine.py
+backend/app/features/access_control/router.py
+backend/app/features/access_control/schemas.py
+backend/app/features/access_control/service.py
+backend/app/features/customer/router.py
+backend/app/features/dashboard/service.py
+docs/EMPLOYEE_PERMISSION_AUDIT_REPORT.txt
+docs/EMPLOYEE_PERMISSION_COVERAGE.csv
+docs/EMPLOYEE_PERMISSION_ROUTE_INVENTORY.json
+docs/screenshots/employee-permission-audit/ (final screenshots and results.json)
+frontend/src/components/layout/AppShell.tsx
+frontend/src/components/layout/useNavKeys.ts
+frontend/src/features/access_control/api.ts
+frontend/src/features/access_control/components/PermissionLoadBoundary.tsx
+frontend/src/features/access_control/components/RequirePermission.tsx
+frontend/src/features/access_control/pages/PermissionMatrixPage.tsx
+frontend/src/features/access_control/usePermissions.test.tsx
+frontend/src/features/access_control/usePermissions.ts
+frontend/src/features/customer/pages/StaffApplicationDetailsPage.tsx
+frontend/src/features/daily_operations/DailyUpdateLayout.tsx
+frontend/src/features/employee/components/EmployeeAccessReview.tsx
+frontend/src/features/employee/pages/EditEmployeePage.tsx
+frontend/src/features/employee/pages/EmployeeProfilePage.tsx
+frontend/src/features/employee/permissionMatrix.test.ts
+frontend/src/features/employee/permissionMatrix.ts
+frontend/src/features/employee/validation.ts
+frontend/src/features/insurance_management/pages/InsuranceCaseDetailsPage.tsx
+frontend/src/features/insurance_management/pages/InsuranceCaseListPage.tsx
+frontend/src/features/insurance_management/pages/InsuranceManagementLayout.test.tsx
+frontend/src/features/insurance_management/pages/InsuranceManagementLayout.tsx
+frontend/src/features/leads/pages/DocumentCollectionPage.test.tsx
+frontend/src/features/leads/pages/DocumentCollectionPage.tsx
+frontend/src/features/loan_management/pages/LoanCaseDetailsPage.tsx
+frontend/src/features/loan_management/pages/LoanCaseListPage.tsx
+frontend/src/features/loan_management/pages/LoanManagementLayout.tsx
+frontend/src/features/loan_management/pages/LoanManagementPermissions.test.tsx
+frontend/src/features/recruitment/pages/AdvisorListPage.tsx
+frontend/src/features/recruitment/pages/RecruitmentLayout.tsx
+frontend/src/features/recruitment/pages/RecruitmentListPage.tsx
+scripts/employee-permission-ui-check.mjs
+tests/api/test_customer.py
+tests/api/test_customer_documents.py
+tests/api/test_employee_permission_browser.py
+tests/api/test_invoices.py
+tests/api/test_permission_flow_regressions.py
+
+Final Git diff summary
+ .../features/access_control/permission_engine.py   | 39 ++++++++++++---
+ backend/app/features/access_control/router.py      |  4 +-
+ backend/app/features/access_control/schemas.py     |  1 +
+ backend/app/features/access_control/service.py     |  4 +-
+ backend/app/features/customer/router.py            | 14 ++++++
+ backend/app/features/dashboard/service.py          | 24 ++++++++--
+ frontend/src/components/layout/AppShell.tsx        |  3 +-
+ frontend/src/components/layout/useNavKeys.ts       |  4 +-
+ frontend/src/features/access_control/api.ts        |  5 +-
+ .../components/RequirePermission.tsx               |  6 ++-
+ .../access_control/pages/PermissionMatrixPage.tsx  | 15 +++---
+ .../access_control/usePermissions.test.tsx         | 45 ++++++++++++++++-
+ .../src/features/access_control/usePermissions.ts  | 56 ++++++++++++++++++++--
+ .../customer/pages/StaffApplicationDetailsPage.tsx |  6 ++-
+ .../daily_operations/DailyUpdateLayout.tsx         |  5 +-
+ .../employee/components/EmployeeAccessReview.tsx   |  5 +-
+ .../features/employee/pages/EditEmployeePage.tsx   | 33 ++++++++-----
+ .../employee/pages/EmployeeProfilePage.tsx         |  4 +-
+ .../src/features/employee/permissionMatrix.test.ts | 15 ++++++
+ frontend/src/features/employee/permissionMatrix.ts | 22 +++++++--
+ frontend/src/features/employee/validation.ts       |  3 ++
+ .../pages/InsuranceCaseDetailsPage.tsx             |  4 +-
+ .../pages/InsuranceCaseListPage.tsx                |  2 +-
+ .../pages/InsuranceManagementLayout.test.tsx       |  4 +-
+ .../pages/InsuranceManagementLayout.tsx            | 12 +++--
+ .../leads/pages/DocumentCollectionPage.test.tsx    | 21 ++++++--
+ .../leads/pages/DocumentCollectionPage.tsx         | 23 ++++++---
+ .../loan_management/pages/LoanCaseDetailsPage.tsx  |  2 +-
+ .../loan_management/pages/LoanCaseListPage.tsx     | 12 +++--
+ .../loan_management/pages/LoanManagementLayout.tsx | 10 +++-
+ .../features/recruitment/pages/AdvisorListPage.tsx |  2 +-
+ .../recruitment/pages/RecruitmentLayout.tsx        | 10 +++-
+ .../recruitment/pages/RecruitmentListPage.tsx      |  2 +-
+ tests/api/test_customer.py                         |  2 +
+ tests/api/test_customer_documents.py               |  9 +++-
+ tests/api/test_invoices.py                         |  3 ++
+ 36 files changed, 349 insertions(+), 82 deletions(-)
+
+Untracked additions are enumerated above, including test/report/evidence artifacts. HEAD remains b11c983; no commit created.

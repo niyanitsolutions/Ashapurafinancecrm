@@ -1,3 +1,4 @@
+import { usePermissions } from "@/features/access_control/usePermissions";
 import { SubmittedApplicationDetails } from "../components/SubmittedApplicationDetails";
 import { DocumentPassword } from "@/features/customer/components/DocumentPassword";
 import { StaffCustomerProfile } from "@/features/customer/components/StaffCustomerProfile";
@@ -83,6 +84,8 @@ export function StaffApplicationDetailsPage({applicationIdOverride,onClose,onApp
   const { backTo, backLabel, fromDocumentCollection: routeFromDocumentCollection } = useDocumentCollectionBackContext("/leads/document-collection");
   const fromDocumentCollection = embedded || routeFromDocumentCollection;
   const { role } = useAuth();
+  const { can } = usePermissions();
+  const canEditDocuments = can("customer:customers", "edit");
   const [application, setApplication] = useState<ApplicationDetail | null>(null);
   const [documents, setDocuments] = useState<ApplicationDocument[]>([]);
   const [employeeId, setEmployeeId] = useState("");
@@ -188,7 +191,7 @@ export function StaffApplicationDetailsPage({applicationIdOverride,onClose,onApp
       {doc.has_password && <DocumentPassword key={`${applicationId}:${doc.id}`} applicationId={applicationId} documentId={doc.id} />}
       {/* Preview/Download are already rendered by the shared UploadedDocumentCard
           (DocumentChecklist.tsx) — only staff-only actions belong here. */}
-      {doc.verification_status === "pending" && (
+      {canEditDocuments && doc.verification_status === "pending" && (
         <>
           <button type="button" onClick={() => onVerify(doc.id)} className="text-xs font-medium text-success hover:underline">
             Verify
@@ -233,6 +236,7 @@ export function StaffApplicationDetailsPage({applicationIdOverride,onClose,onApp
                 uploadedDocuments={documents}
                 onUpload={onUploadDocument}
                 uploadingFor={uploadingFor}
+                disabled={!canEditDocuments}
                 extraActions={documentExtraActions}
               />
             ) : (

@@ -22,6 +22,7 @@ from app.features.access_control.repository import (
     EmployeeRoleRepository,
     PermissionRepository,
     RolePermissionRepository,
+    RoleRepository,
     TemporaryAccessRepository,
 )
 from app.features.auth.models import ACCOUNT_STATUS_ACTIVE, User
@@ -35,10 +36,31 @@ from app.utils.helpers import is_valid_object_id, to_object_id
 class PermissionEngine:
     def __init__(self, db: AsyncIOMotorDatabase[Any]) -> None:
         self._employees = EmployeeRepository(db)
+        self._roles = RoleRepository(db)
         self._employee_roles = EmployeeRoleRepository(db)
         self._role_permissions = RolePermissionRepository(db)
         self._permissions = PermissionRepository(db)
         self._temporary_access = TemporaryAccessRepository(db)
+        self._snapshot: tuple[Any, ...] | None = None
+
+    async def _active_assignments(self, employee_id: str) -> list[Any]:
+        assignments = await self._employee_roles.find_for_employee(employee_id)
+        role_ids = [to_object_id(a.role_id) for a in assignments if is_valid_object_id(a.role_id)]
+        roles = await self._roles.find_many({"_id": {"$in": role_ids}, "status": {"$ne": "inactive"}}, limit=1000) if role_ids else []
+        active_ids = {role.require_id() for role in roles}
+        return [assignment for assignment in assignments if assignment.role_id in active_ids]
+
+    async def prepare_snapshot(self, user: User, catalog: list[Any]) -> None:
+        """Request-local read snapshot for the many checks in /my-permissions.
+
+        Evaluation remains in has_permission; no cache survives this response or
+        changes the independent authorization performed by action endpoints.
+        """
+        employee = await self._employees.find_by_user_id(user.require_id())
+        assignments = await self._active_assignments(employee.require_id()) if employee else []
+        grants = await self._role_permissions.find_for_roles([a.role_id for a in assignments]) if assignments else []
+        temporary = await self._temporary_access.find_active_for_employee(employee.require_id()) if employee else []
+        self._snapshot = (user.require_id(), employee, assignments, grants, catalog, temporary)
 
     async def has_permission(
         self,
@@ -55,7 +77,8 @@ class PermissionEngine:
         if user.role != EMPLOYEE:
             return False
 
-        employee = await self._employees.find_by_user_id(user.require_id())
+        snapshot = self._snapshot if self._snapshot and self._snapshot[0] == user.require_id() else None
+        employee = snapshot[1] if snapshot else await self._employees.find_by_user_id(user.require_id())
         if employee is None:
             return False
         employee_id = employee.require_id()
@@ -70,7 +93,8 @@ class PermissionEngine:
             if employee.status == "active" and action in EMPLOYEE_ACTIONS.get(resource, ()):
                 return True  # Explicit default-access policy; services still scope every record.
 
-        permission = await self._permissions.find_by_module_resource(module, resource)
+        permission = (next((p for p in snapshot[4] if p.module == module and p.resource == resource), None)
+                      if snapshot else await self._permissions.find_by_module_resource(module, resource))
         if permission is None or action not in permission.actions:
             return False
 
@@ -139,16 +163,18 @@ class PermissionEngine:
         department_id: str | None, branch_id: str | None,
     ) -> bool:
         """Resolve child override -> parent default independently for each role."""
-        assignments = await self._employee_roles.find_for_employee(employee_id)
+        snapshot = self._snapshot if self._snapshot and self._snapshot[1] and self._snapshot[1].require_id() == employee_id else None
+        assignments = snapshot[2] if snapshot else await self._active_assignments(employee_id)
         if not assignments:
             return False
         role_ids = [assignment.role_id for assignment in assignments]
-        grants = await self._role_permissions.find_for_roles(role_ids)
+        grants = snapshot[3] if snapshot else await self._role_permissions.find_for_roles(role_ids)
         grants_by_role: dict[str, dict[str, Any]] = {}
         for grant in grants:
             grants_by_role.setdefault(grant.role_id, {})[grant.permission_id] = grant
 
-        catalog = await self._permissions.find_by_module(permission.module)
+        catalog = ([p for p in snapshot[4] if p.module == permission.module]
+                   if snapshot else await self._permissions.find_by_module(permission.module))
         by_resource = {item.resource: item for item in catalog}
 
         def applies(grant: Any) -> bool:
@@ -205,7 +231,8 @@ class PermissionEngine:
         # Owner enters "09:00"-"18:00" meaning India time) — must be evaluated against
         # IST "now", not UTC. See app/utils/datetime.py's within_daily_window docstring.
         now = now_ist()
-        active = await self._temporary_access.find_active_for_employee(employee_id)
+        snapshot = self._snapshot if self._snapshot and self._snapshot[1] and self._snapshot[1].require_id() == employee_id else None
+        active = snapshot[5] if snapshot else await self._temporary_access.find_active_for_employee(employee_id)
         for grant_set in active:
             if not within_daily_window(grant_set.start_date, grant_set.end_date, grant_set.start_time, grant_set.end_time, now):
                 continue

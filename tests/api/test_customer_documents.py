@@ -402,7 +402,7 @@ async def test_unassigned_employee_denied_assigned_employee_and_owner_allowed(cl
     customer_headers, application_id = await _start_application(client, product, mobile="9800000012")
     await _upload(client, application_id, product["pan_doc_id"], customer_headers)
 
-    await _create_employee(client, owner_headers, master_data, mobile="9500000021", email="bystander-doc@example.com")
+    bystander = await _create_employee(client, owner_headers, master_data, mobile="9500000021", email="bystander-doc@example.com")
     bystander_headers = await _login(client, "9500000021", "InitialPass1!")
     r = await client.get(f"/api/v1/applications/{application_id}/documents", headers=bystander_headers)
     assert r.status_code == 403, r.text
@@ -413,6 +413,13 @@ async def test_unassigned_employee_denied_assigned_employee_and_owner_allowed(cl
     r = await client.post(f"/api/v1/applications/{application_id}/assign", json={"employee_id": assignee["id"]}, headers=owner_headers)
     assert r.status_code == 200, r.text
     assignee_headers = await _login(client, "9500000022", "InitialPass1!")
+    assert (await client.get(f"/api/v1/applications/{application_id}/documents", headers=assignee_headers)).status_code == 403
+    await _grant_customer_permission(client, owner_headers, assignee["id"], ["view"], role_name="Document View")
+    assert (await _upload(client, application_id, product["gst_doc_id"], assignee_headers)).status_code == 403
+    await _grant_customer_permission(client, owner_headers, assignee["id"], ["view", "edit"], role_name="Document Edit")
+    await _grant_customer_permission(client, owner_headers, bystander["id"], ["view", "edit"], role_name="Bystander Document Edit")
+    assert (await client.get(f"/api/v1/applications/{application_id}/documents", headers=bystander_headers)).status_code == 403
+    assert (await _upload(client, application_id, product["gst_doc_id"], bystander_headers)).status_code == 403
 
     r = await client.get(f"/api/v1/applications/{application_id}/documents", headers=assignee_headers)
     assert r.status_code == 200, r.text

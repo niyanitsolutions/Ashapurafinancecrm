@@ -11,6 +11,7 @@ import {
   listPermissions,
   setRolePermissions,
   type Permission,
+  type RolePermissionGrant,
 } from "@/features/access_control/api";
 import { Button } from "@/components/buttons/Button";
 import { ErrorBanner } from "@/components/forms/ErrorBanner";
@@ -19,7 +20,6 @@ import { SelectField } from "@/components/forms/SelectField";
 import { SubmitButton } from "@/components/forms/SubmitButton";
 import { SimplePageLayout } from "@/components/layout/SimplePageLayout";
 import { PermissionMatrixSection } from "@/features/employee/components/PermissionMatrixSection";
-import { sanitizeGrantedActions } from "@/features/access_control/permissionHierarchy";
 import {
   getEmployee,
   listBranches,
@@ -29,9 +29,9 @@ import {
   type BranchItem,
   type MasterDataItem,
 } from "@/features/employee/api";
-import { DENY_PREFIX, MATRIX_ACTIONS, MODULE_DISABLED, MODULE_ENABLED, PERMISSION_MATRIX_ROWS, buildMatrixGrants } from "@/features/employee/permissionMatrix";
+import { DENY_PREFIX, MODULE_DISABLED, MODULE_ENABLED, PERMISSION_MATRIX_ROWS, buildMatrixGrants } from "@/features/employee/permissionMatrix";
 import { getErrorMessage } from "@/features/employee/errors";
-import { updateEmployeeSchema, type UpdateEmployeeFormValues } from "@/features/employee/validation";
+import { updateEmployeeSchema, type UpdateEmployeeFormValues, type UpdateEmployeeFormInput } from "@/features/employee/validation";
 
 // The role this employee's Business Modules section reads from / writes to — the one
 // CreateEmployeePage.tsx auto-creates, identified by its description rather than by name
@@ -50,6 +50,9 @@ export function EditEmployeePage() {
 
   const [permissions, setPermissions] = useState<Permission[]>([]);
   const [permissionsLoadFailed, setPermissionsLoadFailed] = useState(false);
+  const [catalogLoaded, setCatalogLoaded] = useState(false);
+  const [grantsLoaded, setGrantsLoaded] = useState(false);
+  const [priorGrants, setPriorGrants] = useState<RolePermissionGrant[]>([]);
   const [personalRoleId, setPersonalRoleId] = useState<string | null>(null);
   const [hasExtraAccess, setHasExtraAccess] = useState(false);
   const [checkedPermissions, setCheckedPermissions] = useState<Record<string, Set<string>>>({});
@@ -59,7 +62,7 @@ export function EditEmployeePage() {
     handleSubmit,
     reset,
     formState: { errors, isSubmitting },
-  } = useForm<UpdateEmployeeFormValues>({ resolver: zodResolver(updateEmployeeSchema) });
+  } = useForm<UpdateEmployeeFormInput, unknown, UpdateEmployeeFormValues>({ resolver: zodResolver(updateEmployeeSchema) });
 
   useEffect(() => {
     listDepartments().then(setDepartments).catch(() => setDepartments([]));
@@ -71,6 +74,7 @@ export function EditEmployeePage() {
     listPermissions()
       .then((data) => {
         setPermissions(data);
+        setCatalogLoaded(true);
         setPermissionsLoadFailed(false);
       })
       .catch(() => {
@@ -105,7 +109,9 @@ export function EditEmployeePage() {
   // Finds this employee's personal auto-created role (if any) and pre-populates the
   // Permissions matrix from its current grants — see AUTO_ROLE_DESCRIPTION above.
   useEffect(() => {
-    if (!employeeId) return;
+    if (!employeeId || !catalogLoaded) return;
+    let active = true;
+    setGrantsLoaded(false);
     listEmployeeRoles(employeeId)
       .then(async (assignments) => {
         let personal: string | null = null;
@@ -116,32 +122,37 @@ export function EditEmployeePage() {
             break;
           }
         }
+        if (!active) return;
         setPersonalRoleId(personal);
         setHasExtraAccess(assignments.some((a) => a.role_id !== personal));
-        if (!personal) return;
+        if (!personal) { setPriorGrants([]); setGrantsLoaded(true); return; }
 
         const grants = await getRolePermissions(personal);
+        if (!active) return;
+        setPriorGrants(grants);
         const nextChecked: Record<string, Set<string>> = {};
         for (const grant of grants) {
           const row = PERMISSION_MATRIX_ROWS.find((r) => r.module === grant.module && r.resource === grant.resource);
           const hierarchicalModule = permissions.some((p) => p.module === grant.module && p.node_type === "module");
           if (!row && !hierarchicalModule) continue;
-          const relevant = grant.granted_actions.filter((a) => a === "view" || a === "create" || a === "edit");
-          const selected = sanitizeGrantedActions(relevant, MATRIX_ACTIONS);
+          const selected = new Set(grant.granted_actions);
           for (const action of grant.denied_actions ?? []) selected.add(`${DENY_PREFIX}${action}`);
           if (grant.module_enabled === true) selected.add(MODULE_ENABLED);
           if (grant.module_enabled === false) selected.add(MODULE_DISABLED);
           nextChecked[grant.permission_id] = selected;
         }
         setCheckedPermissions(nextChecked);
+        setGrantsLoaded(true);
       })
       .catch(() => {
+        if (!active) return;
         // One bad/orphaned role reference (e.g. a stale EmployeeRole pointing at a
         // deleted role) must not silently leave the Permissions section looking empty
         // with no explanation — surface it instead of failing invisibly.
         setApiError("Couldn't load this employee's current permissions. Please refresh and try again before saving.");
       });
-  }, [employeeId, permissions]);
+    return () => { active = false; };
+  }, [employeeId, permissions, catalogLoaded]);
 
   if (!employeeId) return null;
 
@@ -153,7 +164,7 @@ export function EditEmployeePage() {
     // permission catalog failed to load, buildMatrixGrants can't resolve any row and would
     // silently return an empty grant list regardless of what's actually checked, wiping
     // this employee's real permissions with no error shown. Block the save instead.
-    if (permissionsLoadFailed) {
+    if (permissionsLoadFailed || !grantsLoaded) {
       setApiError("Permissions couldn't be loaded, so saving now would erase this employee's existing access. Please refresh the page and try again.");
       return;
     }
@@ -168,7 +179,7 @@ export function EditEmployeePage() {
       // Permissions matrix — same convenience layer on top of Access Control (Module 3)
       // CreateEmployeePage.tsx uses, just reading from / writing to this employee's
       // existing personal role instead of always creating a new one.
-      const activeGrants = buildMatrixGrants(permissions, checkedPermissions);
+      const activeGrants = buildMatrixGrants(permissions, checkedPermissions, priorGrants);
       if (personalRoleId) {
         await setRolePermissions(personalRoleId, activeGrants);
       } else if (activeGrants.length > 0) {

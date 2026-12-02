@@ -130,8 +130,8 @@ export function InsuranceCaseDetailsPage() {
     : "insurance_management:applications";
   const canEdit = can(stageResource, "edit");
   const canAssign = can("insurance_management:applications", "assign");
-  const canIssuePolicy = can("insurance_management:applications", "approve");
-  const canReject = canEdit || can("insurance_management:applications", "reject");
+  const canIssuePolicy = can(stageResource, "approve");
+  const canReject = canEdit || can(stageResource, "reject");
 
   const { data: formDef } = useProductSchema("insurance", insuranceCase?.product_id);
 

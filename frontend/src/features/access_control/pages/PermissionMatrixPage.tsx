@@ -4,14 +4,15 @@ import { ErrorBanner } from "@/components/forms/ErrorBanner";
 import { FormField } from "@/components/forms/FormField";
 import { SubmitButton } from "@/components/forms/SubmitButton";
 import { SimplePageLayout } from "@/components/layout/SimplePageLayout";
-import { createPermission, getRolePermissions, listPermissions, setRolePermissions, type Permission } from "@/features/access_control/api";
+import { createPermission, getRolePermissions, listPermissions, setRolePermissions, type Permission, type RolePermissionGrant } from "@/features/access_control/api";
 import { getErrorMessage } from "@/features/access_control/errors";
-import { sanitizeGrantedActions } from "@/features/access_control/permissionHierarchy";
 import { PermissionMatrixSection } from "@/features/employee/components/PermissionMatrixSection";
 import { buildMatrixGrants, DENY_PREFIX, MODULE_DISABLED, MODULE_ENABLED } from "@/features/employee/permissionMatrix";
 
 export function PermissionMatrixPage() {
   const { roleId } = useParams<{ roleId: string }>();
+  const [loaded, setLoaded] = useState(false);
+  const [previous, setPrevious] = useState<RolePermissionGrant[]>([]);
   const [permissions, setPermissions] = useState<Permission[]>([]);
   const [grants, setGrants] = useState<Record<string, Set<string>>>({});
   const [error, setError] = useState<string | null>(null);
@@ -23,20 +24,21 @@ export function PermissionMatrixPage() {
 
   const load = async () => {
     if (!roleId) return;
+    setLoaded(false);
     try {
       const [allPermissions, roleGrants] = await Promise.all([listPermissions(), getRolePermissions(roleId)]);
       setPermissions(allPermissions);
-      const permissionById = new Map(allPermissions.map((permission) => [permission.id, permission]));
+      setPrevious(roleGrants);
       const next: Record<string, Set<string>> = {};
       for (const grant of roleGrants) {
-        const available = permissionById.get(grant.permission_id)?.actions ?? grant.granted_actions;
-        const selected = sanitizeGrantedActions(grant.granted_actions, available);
+        const selected = new Set(grant.granted_actions);
         for (const action of grant.denied_actions ?? []) selected.add(`${DENY_PREFIX}${action}`);
         if (grant.module_enabled === true) selected.add(MODULE_ENABLED);
         if (grant.module_enabled === false) selected.add(MODULE_DISABLED);
         next[grant.permission_id] = selected;
       }
       setGrants(next);
+      setLoaded(true);
     } catch (err) {
       setError(getErrorMessage(err));
     }
@@ -50,11 +52,12 @@ export function PermissionMatrixPage() {
   if (!roleId) return null;
 
   const onSave = async () => {
+    if (!loaded) { setError("Wait for the current permissions to load before saving."); return; }
     setError(null);
     setMessage(null);
     setIsSaving(true);
     try {
-      await setRolePermissions(roleId, buildMatrixGrants(permissions, grants));
+      await setRolePermissions(roleId, buildMatrixGrants(permissions, grants, previous));
       setMessage("Permission matrix saved.");
     } catch (err) {
       setError(getErrorMessage(err));

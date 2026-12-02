@@ -1,3 +1,4 @@
+import { ErrorBanner } from "@/components/forms/ErrorBanner";
 import { useState } from "react";
 import { Navigate } from "react-router-dom";
 import { CaseListPage, type CaseListExtraColumn } from "@/components/pages/CaseListPage";
@@ -27,25 +28,28 @@ export function LoanCaseListPage({ fixedStatus }: { fixedStatus?: string } = {})
   const canEdit = can(resource, "edit");
   // Disbursement is available to a case's `approve` holder OR its `edit` holder — mirrors
   // the backend's `require_any_permission(("approve", "edit"))` on POST /disburse.
-  const canDisburse = can("loan_management:applications", "approve") || canEdit;
+  const canDisburse = can(resource, "approve") || canEdit;
   const isReEligible = fixedStatus === "re_eligible";
   const [updatingCase, setUpdatingCase] = useState<LoanCaseDetail | null>(null);
+  const [error, setError] = useState<string | null>(null);
   const [refreshKey, setRefreshKey] = useState(0);
 
-  if (loading) return null;
+  if (loading) return <p role="status" className="p-6">Loading permissions...</p>;
   if (!canView) return <Navigate to="/dashboard" replace />;
 
   const openUpdate = (row: LoanCaseListItem) => {
-    getLoanCase(row.id).then(setUpdatingCase);
+    setError(null);
+    getLoanCase(row.id).then(setUpdatingCase).catch((err: unknown) => setError(err instanceof Error ? err.message : "Unable to open this loan case."));
   };
 
   const refreshCurrent = () => {
-    if (updatingCase) getLoanCase(updatingCase.id).then(setUpdatingCase);
+    if (updatingCase) getLoanCase(updatingCase.id).then(setUpdatingCase).catch((err: unknown) => setError(err instanceof Error ? err.message : "Unable to reload this loan case."));
     setRefreshKey((k) => k + 1);
   };
 
   return (
     <>
+      <ErrorBanner message={error} />
       <CaseListPage
         refreshToken={refreshKey}
         icon="loan"

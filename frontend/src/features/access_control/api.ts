@@ -217,8 +217,9 @@ export interface MyPermissions {
   // Empty for Owner — callers should short-circuit on role === "owner" before ever
   // consulting this, never treat an empty object as "no access" for an Owner session.
   grants: Record<string, string[]>;
+  catalog?: Record<string, string[]>;
 }
 
-export function getMyPermissions() {
-  return apiRequest<MyPermissions>("/my-permissions");
+export function getMyPermissions(signal?: AbortSignal) {
+  return apiRequest<MyPermissions>("/my-permissions", { signal });
 }

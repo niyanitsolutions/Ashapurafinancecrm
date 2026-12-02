@@ -42,7 +42,7 @@ export function InsuranceCaseListPage({ fixedStatus }: { fixedStatus?: string } 
   const [refreshKey, setRefreshKey] = useState(0);
   const [showAdd, setShowAdd] = useState(false);
 
-  if (loading) return null;
+  if (loading) return <p role="status" className="p-6">Loading permissions...</p>;
   if (!canView) return <Navigate to="/dashboard" replace />;
 
   return (

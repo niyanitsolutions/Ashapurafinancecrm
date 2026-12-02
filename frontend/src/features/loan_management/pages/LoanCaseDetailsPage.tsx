@@ -82,7 +82,7 @@ export function LoanCaseDetailsPage() {
     : "loan_management:applications";
   const canEdit = can(stageResource, "edit");
   const canAssign = can("loan_management:applications", "assign");
-  const canDisburse = can("loan_management:applications", "approve") || canEdit;
+  const canDisburse = can(stageResource, "approve") || canEdit;
 
   const load = () => {
     if (!caseId) return;

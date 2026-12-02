@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from "react";
-import { Outlet } from "react-router-dom";
+import { Navigate, Outlet, useLocation } from "react-router-dom";
 import { ModuleTabs } from "@/components/layout/ModuleTabs";
 import { getRecruitmentCounts, type RecruitmentCounts } from "@/features/recruitment/api";
 import { usePermissions } from "@/features/access_control/usePermissions";
@@ -12,7 +12,8 @@ export interface RecruitmentOutletContext {
 }
 
 export function RecruitmentLayout() {
-  const { can } = usePermissions();
+  const { pathname } = useLocation();
+  const { can, loading, error } = usePermissions();
   const [counts, setCounts] = useState<RecruitmentCounts | null>(null);
 
   const loadCounts = useCallback(() => {
@@ -41,6 +42,11 @@ export function RecruitmentLayout() {
     { key: "agency_code", label: "Agency Code", to: `${BASE}/agency-code`, matchKey: "insurance_cases", count: counts?.agency_code },
     { key: "rejected", label: "Rejected", to: `${BASE}/rejected`, matchKey: "insurance_cases", count: counts?.rejected },
   ].filter((tab) => can(`insurance_management:recruitment.${tab.key}`, "view"));
+
+  if (loading) return <p role="status" className="p-6">Loading permissions...</p>;
+  if (error) return <p role="alert" className="p-6">{error}</p>;
+  if (tabs.length === 0) return <p role="alert" className="p-6">You do not have permission to access Recruitment Leads.</p>;
+  if (pathname.replace(/\/$/, "") === BASE) return <Navigate to={tabs[0].to} replace />;
 
   return (
     <>

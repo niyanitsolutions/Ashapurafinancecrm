@@ -1,0 +1,2025 @@
+{
+  "results": [
+    {
+      "account": "view",
+      "route": "/leads",
+      "url": "/leads",
+      "rendered": true
+    },
+    {
+      "account": "view",
+      "route": "/leads/my",
+      "url": "/leads/my",
+      "rendered": true
+    },
+    {
+      "account": "view",
+      "route": "/leads/document-collection",
+      "url": "/leads/document-collection",
+      "rendered": true
+    },
+    {
+      "account": "view",
+      "route": "/leads/rejected",
+      "url": "/leads/rejected",
+      "rendered": true
+    },
+    {
+      "account": "view",
+      "route": "/leads/assigned",
+      "url": "/leads/assigned",
+      "rendered": true
+    },
+    {
+      "account": "view",
+      "route": "/loan-management/cases",
+      "url": "/loan-management/cases",
+      "rendered": true
+    },
+    {
+      "account": "view",
+      "route": "/loan-management/credit-evaluation",
+      "url": "/loan-management/credit-evaluation",
+      "rendered": true
+    },
+    {
+      "account": "view",
+      "route": "/loan-management/offer-acceptance",
+      "url": "/loan-management/offer-acceptance",
+      "rendered": true
+    },
+    {
+      "account": "view",
+      "route": "/loan-management/additional-documents",
+      "url": "/loan-management/additional-documents",
+      "rendered": true
+    },
+    {
+      "account": "view",
+      "route": "/loan-management/rv-ov-ref",
+      "url": "/loan-management/rv-ov-ref",
+      "rendered": true
+    },
+    {
+      "account": "view",
+      "route": "/loan-management/esign-nach-kyc",
+      "url": "/loan-management/esign-nach-kyc",
+      "rendered": true
+    },
+    {
+      "account": "view",
+      "route": "/loan-management/final-evaluation",
+      "url": "/loan-management/final-evaluation",
+      "rendered": true
+    },
+    {
+      "account": "view",
+      "route": "/loan-management/send-for-disbursement",
+      "url": "/loan-management/send-for-disbursement",
+      "rendered": true
+    },
+    {
+      "account": "view",
+      "route": "/loan-management/disbursements",
+      "url": "/loan-management/disbursements",
+      "rendered": true
+    },
+    {
+      "account": "view",
+      "route": "/loan-management/on-hold",
+      "url": "/loan-management/on-hold",
+      "rendered": true
+    },
+    {
+      "account": "view",
+      "route": "/loan-management/rejected",
+      "url": "/loan-management/rejected",
+      "rendered": true
+    },
+    {
+      "account": "view",
+      "route": "/insurance-management/fresh-leads",
+      "url": "/insurance-management/fresh-leads",
+      "rendered": true
+    },
+    {
+      "account": "view",
+      "route": "/insurance-management/policy-document",
+      "url": "/insurance-management/policy-document",
+      "rendered": true
+    },
+    {
+      "account": "view",
+      "route": "/insurance-management/policy-login",
+      "url": "/insurance-management/policy-login",
+      "rendered": true
+    },
+    {
+      "account": "view",
+      "route": "/insurance-management/payment",
+      "url": "/insurance-management/payment",
+      "rendered": true
+    },
+    {
+      "account": "view",
+      "route": "/insurance-management/policy-issued",
+      "url": "/insurance-management/policy-issued",
+      "rendered": true
+    },
+    {
+      "account": "view",
+      "route": "/insurance-management/re-eligible",
+      "url": "/insurance-management/re-eligible",
+      "rendered": true
+    },
+    {
+      "account": "view",
+      "route": "/insurance-management/rejected",
+      "url": "/insurance-management/rejected",
+      "rendered": true
+    },
+    {
+      "account": "view",
+      "route": "/insurance-management/on-hold",
+      "url": "/insurance-management/on-hold",
+      "rendered": true
+    },
+    {
+      "account": "view",
+      "route": "/insurance-management/advisors",
+      "url": "/insurance-management/advisors",
+      "rendered": true
+    },
+    {
+      "account": "view",
+      "route": "/insurance-management/analytics",
+      "url": "/insurance-management/analytics",
+      "rendered": true
+    },
+    {
+      "account": "view",
+      "route": "/insurance-management/recruitment/fresh",
+      "url": "/insurance-management/recruitment/fresh",
+      "rendered": true
+    },
+    {
+      "account": "view",
+      "route": "/insurance-management/recruitment/bop",
+      "url": "/insurance-management/recruitment/bop",
+      "rendered": true
+    },
+    {
+      "account": "view",
+      "route": "/insurance-management/recruitment/doc-collection",
+      "url": "/insurance-management/recruitment/doc-collection",
+      "rendered": true
+    },
+    {
+      "account": "view",
+      "route": "/insurance-management/recruitment/exam-fee-status",
+      "url": "/insurance-management/recruitment/exam-fee-status",
+      "rendered": true
+    },
+    {
+      "account": "view",
+      "route": "/insurance-management/recruitment/examination",
+      "url": "/insurance-management/recruitment/examination",
+      "rendered": true
+    },
+    {
+      "account": "view",
+      "route": "/insurance-management/recruitment/re-examination",
+      "url": "/insurance-management/recruitment/re-examination",
+      "rendered": true
+    },
+    {
+      "account": "view",
+      "route": "/insurance-management/recruitment/agency-code",
+      "url": "/insurance-management/recruitment/agency-code",
+      "rendered": true
+    },
+    {
+      "account": "view",
+      "route": "/insurance-management/recruitment/rejected",
+      "url": "/insurance-management/recruitment/rejected",
+      "rendered": true
+    },
+    {
+      "account": "view",
+      "route": "/daily-operations/follow-ups",
+      "url": "/daily-operations/follow-ups",
+      "rendered": true
+    },
+    {
+      "account": "view",
+      "route": "/daily-operations/progress",
+      "url": "/daily-operations/progress",
+      "rendered": true
+    },
+    {
+      "account": "view",
+      "route": "/daily-operations/sessions",
+      "url": "/daily-operations/sessions",
+      "rendered": true
+    },
+    {
+      "account": "view",
+      "route": "/daily-operations/issues",
+      "url": "/daily-operations/issues",
+      "rendered": true
+    },
+    {
+      "account": "view",
+      "route": "/daily-operations/transfers",
+      "url": "/daily-operations/transfers",
+      "rendered": true
+    },
+    {
+      "account": "view",
+      "route": "/dashboard",
+      "url": "/dashboard",
+      "rendered": true
+    },
+    {
+      "account": "view",
+      "route": "/customers",
+      "url": "/leads/document-collection",
+      "rendered": true
+    },
+    {
+      "account": "view",
+      "route": "/invoices",
+      "url": "/dashboard",
+      "rendered": true
+    },
+    {
+      "account": "view",
+      "route": "/voice-assistant",
+      "url": "/dashboard",
+      "rendered": true
+    },
+    {
+      "account": "view",
+      "route": "/referral-partners",
+      "url": "/referral-partners",
+      "rendered": true
+    },
+    {
+      "account": "view",
+      "route": "/reports",
+      "url": "/reports",
+      "rendered": true
+    },
+    {
+      "account": "view",
+      "route": "/scheduled-reports",
+      "url": "/scheduled-reports",
+      "rendered": true
+    },
+    {
+      "account": "view",
+      "route": "/communication",
+      "url": "/communication",
+      "rendered": true
+    },
+    {
+      "account": "view",
+      "route": "/conversations",
+      "url": "/conversations",
+      "rendered": true
+    },
+    {
+      "account": "view",
+      "route": "/support-tickets",
+      "url": "/support-tickets",
+      "rendered": true
+    },
+    {
+      "account": "view",
+      "route": "/integrations",
+      "url": "/integrations",
+      "rendered": true
+    },
+    {
+      "account": "view",
+      "route": "/lead-capture",
+      "url": "/lead-capture",
+      "rendered": true
+    },
+    {
+      "account": "view",
+      "route": "/tasks",
+      "url": "/tasks",
+      "rendered": true
+    },
+    {
+      "account": "view",
+      "route": "/notifications",
+      "url": "/notifications",
+      "rendered": true
+    },
+    {
+      "account": "view",
+      "route": "/profile",
+      "url": "/profile",
+      "rendered": true
+    },
+    {
+      "account": "view",
+      "route": "/profile/onboarding",
+      "url": "/profile/onboarding",
+      "rendered": true
+    },
+    {
+      "account": "view",
+      "route": "/profile/leave",
+      "url": "/profile/leave",
+      "rendered": true
+    },
+    {
+      "account": "view",
+      "route": "/profile/attendance",
+      "url": "/profile/attendance",
+      "rendered": true
+    },
+    {
+      "account": "view",
+      "route": "/profile/sessions",
+      "url": "/profile/sessions",
+      "rendered": true
+    },
+    {
+      "account": "view",
+      "route": "/profile/login-history",
+      "url": "/profile/login-history",
+      "rendered": true
+    },
+    {
+      "account": "view",
+      "route": "/profile/edit-request",
+      "url": "/profile/edit-request",
+      "rendered": true
+    },
+    {
+      "account": "view",
+      "route": "/leads/top-up",
+      "url": "/leads/top-up",
+      "rendered": true
+    },
+    {
+      "account": "view",
+      "route": "/leads/re-eligible",
+      "url": "/leads/re-eligible",
+      "rendered": true
+    },
+    {
+      "account": "view",
+      "route": "/leads/new",
+      "url": "/leads",
+      "rendered": true
+    },
+    {
+      "account": "view",
+      "route": "/invoices/new",
+      "url": "/dashboard",
+      "rendered": true
+    },
+    {
+      "account": "view",
+      "route": "/roles",
+      "url": "/profile",
+      "rendered": true
+    },
+    {
+      "account": "view",
+      "route": "/settings",
+      "url": "/profile",
+      "rendered": true
+    },
+    {
+      "account": "view",
+      "route": "/bin",
+      "url": "/profile",
+      "rendered": true
+    },
+    {
+      "account": "view+edit",
+      "route": "/leads",
+      "url": "/leads",
+      "rendered": true
+    },
+    {
+      "account": "view+edit",
+      "route": "/leads/my",
+      "url": "/leads/my",
+      "rendered": true
+    },
+    {
+      "account": "view+edit",
+      "route": "/leads/document-collection",
+      "url": "/leads/document-collection",
+      "rendered": true
+    },
+    {
+      "account": "view+edit",
+      "route": "/leads/rejected",
+      "url": "/leads/rejected",
+      "rendered": true
+    },
+    {
+      "account": "view+edit",
+      "route": "/leads/assigned",
+      "url": "/leads/assigned",
+      "rendered": true
+    },
+    {
+      "account": "view+edit",
+      "route": "/loan-management/cases",
+      "url": "/loan-management/cases",
+      "rendered": true
+    },
+    {
+      "account": "view+edit",
+      "route": "/loan-management/credit-evaluation",
+      "url": "/loan-management/credit-evaluation",
+      "rendered": true
+    },
+    {
+      "account": "view+edit",
+      "route": "/loan-management/offer-acceptance",
+      "url": "/loan-management/offer-acceptance",
+      "rendered": true
+    },
+    {
+      "account": "view+edit",
+      "route": "/loan-management/additional-documents",
+      "url": "/loan-management/additional-documents",
+      "rendered": true
+    },
+    {
+      "account": "view+edit",
+      "route": "/loan-management/rv-ov-ref",
+      "url": "/loan-management/rv-ov-ref",
+      "rendered": true
+    },
+    {
+      "account": "view+edit",
+      "route": "/loan-management/esign-nach-kyc",
+      "url": "/loan-management/esign-nach-kyc",
+      "rendered": true
+    },
+    {
+      "account": "view+edit",
+      "route": "/loan-management/final-evaluation",
+      "url": "/loan-management/final-evaluation",
+      "rendered": true
+    },
+    {
+      "account": "view+edit",
+      "route": "/loan-management/send-for-disbursement",
+      "url": "/loan-management/send-for-disbursement",
+      "rendered": true
+    },
+    {
+      "account": "view+edit",
+      "route": "/loan-management/disbursements",
+      "url": "/loan-management/disbursements",
+      "rendered": true
+    },
+    {
+      "account": "view+edit",
+      "route": "/loan-management/on-hold",
+      "url": "/loan-management/on-hold",
+      "rendered": true
+    },
+    {
+      "account": "view+edit",
+      "route": "/loan-management/rejected",
+      "url": "/loan-management/rejected",
+      "rendered": true
+    },
+    {
+      "account": "view+edit",
+      "route": "/insurance-management/fresh-leads",
+      "url": "/insurance-management/fresh-leads",
+      "rendered": true
+    },
+    {
+      "account": "view+edit",
+      "route": "/insurance-management/policy-document",
+      "url": "/insurance-management/policy-document",
+      "rendered": true
+    },
+    {
+      "account": "view+edit",
+      "route": "/insurance-management/policy-login",
+      "url": "/insurance-management/policy-login",
+      "rendered": true
+    },
+    {
+      "account": "view+edit",
+      "route": "/insurance-management/payment",
+      "url": "/insurance-management/payment",
+      "rendered": true
+    },
+    {
+      "account": "view+edit",
+      "route": "/insurance-management/policy-issued",
+      "url": "/insurance-management/policy-issued",
+      "rendered": true
+    },
+    {
+      "account": "view+edit",
+      "route": "/insurance-management/re-eligible",
+      "url": "/insurance-management/re-eligible",
+      "rendered": true
+    },
+    {
+      "account": "view+edit",
+      "route": "/insurance-management/rejected",
+      "url": "/insurance-management/rejected",
+      "rendered": true
+    },
+    {
+      "account": "view+edit",
+      "route": "/insurance-management/on-hold",
+      "url": "/insurance-management/on-hold",
+      "rendered": true
+    },
+    {
+      "account": "view+edit",
+      "route": "/insurance-management/advisors",
+      "url": "/insurance-management/advisors",
+      "rendered": true
+    },
+    {
+      "account": "view+edit",
+      "route": "/insurance-management/analytics",
+      "url": "/insurance-management/analytics",
+      "rendered": true
+    },
+    {
+      "account": "view+edit",
+      "route": "/insurance-management/recruitment/fresh",
+      "url": "/insurance-management/recruitment/fresh",
+      "rendered": true
+    },
+    {
+      "account": "view+edit",
+      "route": "/insurance-management/recruitment/bop",
+      "url": "/insurance-management/recruitment/bop",
+      "rendered": true
+    },
+    {
+      "account": "view+edit",
+      "route": "/insurance-management/recruitment/doc-collection",
+      "url": "/insurance-management/recruitment/doc-collection",
+      "rendered": true
+    },
+    {
+      "account": "view+edit",
+      "route": "/insurance-management/recruitment/exam-fee-status",
+      "url": "/insurance-management/recruitment/exam-fee-status",
+      "rendered": true
+    },
+    {
+      "account": "view+edit",
+      "route": "/insurance-management/recruitment/examination",
+      "url": "/insurance-management/recruitment/examination",
+      "rendered": true
+    },
+    {
+      "account": "view+edit",
+      "route": "/insurance-management/recruitment/re-examination",
+      "url": "/insurance-management/recruitment/re-examination",
+      "rendered": true
+    },
+    {
+      "account": "view+edit",
+      "route": "/insurance-management/recruitment/agency-code",
+      "url": "/insurance-management/recruitment/agency-code",
+      "rendered": true
+    },
+    {
+      "account": "view+edit",
+      "route": "/insurance-management/recruitment/rejected",
+      "url": "/insurance-management/recruitment/rejected",
+      "rendered": true
+    },
+    {
+      "account": "view+edit",
+      "route": "/daily-operations/follow-ups",
+      "url": "/daily-operations/follow-ups",
+      "rendered": true
+    },
+    {
+      "account": "view+edit",
+      "route": "/daily-operations/progress",
+      "url": "/daily-operations/progress",
+      "rendered": true
+    },
+    {
+      "account": "view+edit",
+      "route": "/daily-operations/sessions",
+      "url": "/daily-operations/sessions",
+      "rendered": true
+    },
+    {
+      "account": "view+edit",
+      "route": "/daily-operations/issues",
+      "url": "/daily-operations/issues",
+      "rendered": true
+    },
+    {
+      "account": "view+edit",
+      "route": "/daily-operations/transfers",
+      "url": "/daily-operations/transfers",
+      "rendered": true
+    },
+    {
+      "account": "view+edit",
+      "route": "/dashboard",
+      "url": "/dashboard",
+      "rendered": true
+    },
+    {
+      "account": "view+edit",
+      "route": "/customers",
+      "url": "/leads/document-collection",
+      "rendered": true
+    },
+    {
+      "account": "view+edit",
+      "route": "/invoices",
+      "url": "/dashboard",
+      "rendered": true
+    },
+    {
+      "account": "view+edit",
+      "route": "/voice-assistant",
+      "url": "/dashboard",
+      "rendered": true
+    },
+    {
+      "account": "view+edit",
+      "route": "/referral-partners",
+      "url": "/referral-partners",
+      "rendered": true
+    },
+    {
+      "account": "view+edit",
+      "route": "/reports",
+      "url": "/reports",
+      "rendered": true
+    },
+    {
+      "account": "view+edit",
+      "route": "/scheduled-reports",
+      "url": "/scheduled-reports",
+      "rendered": true
+    },
+    {
+      "account": "view+edit",
+      "route": "/communication",
+      "url": "/communication",
+      "rendered": true
+    },
+    {
+      "account": "view+edit",
+      "route": "/conversations",
+      "url": "/conversations",
+      "rendered": true
+    },
+    {
+      "account": "view+edit",
+      "route": "/support-tickets",
+      "url": "/support-tickets",
+      "rendered": true
+    },
+    {
+      "account": "view+edit",
+      "route": "/integrations",
+      "url": "/integrations",
+      "rendered": true
+    },
+    {
+      "account": "view+edit",
+      "route": "/lead-capture",
+      "url": "/lead-capture",
+      "rendered": true
+    },
+    {
+      "account": "view+edit",
+      "route": "/tasks",
+      "url": "/tasks",
+      "rendered": true
+    },
+    {
+      "account": "view+edit",
+      "route": "/notifications",
+      "url": "/notifications",
+      "rendered": true
+    },
+    {
+      "account": "view+edit",
+      "route": "/profile",
+      "url": "/profile",
+      "rendered": true
+    },
+    {
+      "account": "view+edit",
+      "route": "/profile/onboarding",
+      "url": "/profile/onboarding",
+      "rendered": true
+    },
+    {
+      "account": "view+edit",
+      "route": "/profile/leave",
+      "url": "/profile/leave",
+      "rendered": true
+    },
+    {
+      "account": "view+edit",
+      "route": "/profile/attendance",
+      "url": "/profile/attendance",
+      "rendered": true
+    },
+    {
+      "account": "view+edit",
+      "route": "/profile/sessions",
+      "url": "/profile/sessions",
+      "rendered": true
+    },
+    {
+      "account": "view+edit",
+      "route": "/profile/login-history",
+      "url": "/profile/login-history",
+      "rendered": true
+    },
+    {
+      "account": "view+edit",
+      "route": "/profile/edit-request",
+      "url": "/profile/edit-request",
+      "rendered": true
+    },
+    {
+      "account": "view+edit",
+      "route": "/leads/top-up",
+      "url": "/leads/top-up",
+      "rendered": true
+    },
+    {
+      "account": "view+edit",
+      "route": "/leads/re-eligible",
+      "url": "/leads/re-eligible",
+      "rendered": true
+    },
+    {
+      "account": "view+edit",
+      "route": "/leads/new",
+      "url": "/leads",
+      "rendered": true
+    },
+    {
+      "account": "view+edit",
+      "route": "/invoices/new",
+      "url": "/dashboard",
+      "rendered": true
+    },
+    {
+      "account": "view+edit",
+      "route": "/roles",
+      "url": "/profile",
+      "rendered": true
+    },
+    {
+      "account": "view+edit",
+      "route": "/settings",
+      "url": "/profile",
+      "rendered": true
+    },
+    {
+      "account": "view+edit",
+      "route": "/bin",
+      "url": "/profile",
+      "rendered": true
+    },
+    {
+      "account": "view+create",
+      "route": "/leads",
+      "url": "/leads",
+      "rendered": true
+    },
+    {
+      "account": "view+create",
+      "route": "/leads/my",
+      "url": "/leads/my",
+      "rendered": true
+    },
+    {
+      "account": "view+create",
+      "route": "/leads/document-collection",
+      "url": "/leads/document-collection",
+      "rendered": true
+    },
+    {
+      "account": "view+create",
+      "route": "/leads/rejected",
+      "url": "/leads/rejected",
+      "rendered": true
+    },
+    {
+      "account": "view+create",
+      "route": "/leads/assigned",
+      "url": "/leads/assigned",
+      "rendered": true
+    },
+    {
+      "account": "view+create",
+      "route": "/loan-management/cases",
+      "url": "/loan-management/cases",
+      "rendered": true
+    },
+    {
+      "account": "view+create",
+      "route": "/loan-management/credit-evaluation",
+      "url": "/loan-management/credit-evaluation",
+      "rendered": true
+    },
+    {
+      "account": "view+create",
+      "route": "/loan-management/offer-acceptance",
+      "url": "/loan-management/offer-acceptance",
+      "rendered": true
+    },
+    {
+      "account": "view+create",
+      "route": "/loan-management/additional-documents",
+      "url": "/loan-management/additional-documents",
+      "rendered": true
+    },
+    {
+      "account": "view+create",
+      "route": "/loan-management/rv-ov-ref",
+      "url": "/loan-management/rv-ov-ref",
+      "rendered": true
+    },
+    {
+      "account": "view+create",
+      "route": "/loan-management/esign-nach-kyc",
+      "url": "/loan-management/esign-nach-kyc",
+      "rendered": true
+    },
+    {
+      "account": "view+create",
+      "route": "/loan-management/final-evaluation",
+      "url": "/loan-management/final-evaluation",
+      "rendered": true
+    },
+    {
+      "account": "view+create",
+      "route": "/loan-management/send-for-disbursement",
+      "url": "/loan-management/send-for-disbursement",
+      "rendered": true
+    },
+    {
+      "account": "view+create",
+      "route": "/loan-management/disbursements",
+      "url": "/loan-management/disbursements",
+      "rendered": true
+    },
+    {
+      "account": "view+create",
+      "route": "/loan-management/on-hold",
+      "url": "/loan-management/on-hold",
+      "rendered": true
+    },
+    {
+      "account": "view+create",
+      "route": "/loan-management/rejected",
+      "url": "/loan-management/rejected",
+      "rendered": true
+    },
+    {
+      "account": "view+create",
+      "route": "/insurance-management/fresh-leads",
+      "url": "/insurance-management/fresh-leads",
+      "rendered": true
+    },
+    {
+      "account": "view+create",
+      "route": "/insurance-management/policy-document",
+      "url": "/insurance-management/policy-document",
+      "rendered": true
+    },
+    {
+      "account": "view+create",
+      "route": "/insurance-management/policy-login",
+      "url": "/insurance-management/policy-login",
+      "rendered": true
+    },
+    {
+      "account": "view+create",
+      "route": "/insurance-management/payment",
+      "url": "/insurance-management/payment",
+      "rendered": true
+    },
+    {
+      "account": "view+create",
+      "route": "/insurance-management/policy-issued",
+      "url": "/insurance-management/policy-issued",
+      "rendered": true
+    },
+    {
+      "account": "view+create",
+      "route": "/insurance-management/re-eligible",
+      "url": "/insurance-management/re-eligible",
+      "rendered": true
+    },
+    {
+      "account": "view+create",
+      "route": "/insurance-management/rejected",
+      "url": "/insurance-management/rejected",
+      "rendered": true
+    },
+    {
+      "account": "view+create",
+      "route": "/insurance-management/on-hold",
+      "url": "/insurance-management/on-hold",
+      "rendered": true
+    },
+    {
+      "account": "view+create",
+      "route": "/insurance-management/advisors",
+      "url": "/insurance-management/advisors",
+      "rendered": true
+    },
+    {
+      "account": "view+create",
+      "route": "/insurance-management/analytics",
+      "url": "/insurance-management/analytics",
+      "rendered": true
+    },
+    {
+      "account": "view+create",
+      "route": "/insurance-management/recruitment/fresh",
+      "url": "/insurance-management/recruitment/fresh",
+      "rendered": true
+    },
+    {
+      "account": "view+create",
+      "route": "/insurance-management/recruitment/bop",
+      "url": "/insurance-management/recruitment/bop",
+      "rendered": true
+    },
+    {
+      "account": "view+create",
+      "route": "/insurance-management/recruitment/doc-collection",
+      "url": "/insurance-management/recruitment/doc-collection",
+      "rendered": true
+    },
+    {
+      "account": "view+create",
+      "route": "/insurance-management/recruitment/exam-fee-status",
+      "url": "/insurance-management/recruitment/exam-fee-status",
+      "rendered": true
+    },
+    {
+      "account": "view+create",
+      "route": "/insurance-management/recruitment/examination",
+      "url": "/insurance-management/recruitment/examination",
+      "rendered": true
+    },
+    {
+      "account": "view+create",
+      "route": "/insurance-management/recruitment/re-examination",
+      "url": "/insurance-management/recruitment/re-examination",
+      "rendered": true
+    },
+    {
+      "account": "view+create",
+      "route": "/insurance-management/recruitment/agency-code",
+      "url": "/insurance-management/recruitment/agency-code",
+      "rendered": true
+    },
+    {
+      "account": "view+create",
+      "route": "/insurance-management/recruitment/rejected",
+      "url": "/insurance-management/recruitment/rejected",
+      "rendered": true
+    },
+    {
+      "account": "view+create",
+      "route": "/daily-operations/follow-ups",
+      "url": "/daily-operations/follow-ups",
+      "rendered": true
+    },
+    {
+      "account": "view+create",
+      "route": "/daily-operations/progress",
+      "url": "/daily-operations/progress",
+      "rendered": true
+    },
+    {
+      "account": "view+create",
+      "route": "/daily-operations/sessions",
+      "url": "/daily-operations/sessions",
+      "rendered": true
+    },
+    {
+      "account": "view+create",
+      "route": "/daily-operations/issues",
+      "url": "/daily-operations/issues",
+      "rendered": true
+    },
+    {
+      "account": "view+create",
+      "route": "/daily-operations/transfers",
+      "url": "/daily-operations/transfers",
+      "rendered": true
+    },
+    {
+      "account": "view+create",
+      "route": "/dashboard",
+      "url": "/dashboard",
+      "rendered": true
+    },
+    {
+      "account": "view+create",
+      "route": "/customers",
+      "url": "/leads/document-collection",
+      "rendered": true
+    },
+    {
+      "account": "view+create",
+      "route": "/invoices",
+      "url": "/dashboard",
+      "rendered": true
+    },
+    {
+      "account": "view+create",
+      "route": "/voice-assistant",
+      "url": "/dashboard",
+      "rendered": true
+    },
+    {
+      "account": "view+create",
+      "route": "/referral-partners",
+      "url": "/referral-partners",
+      "rendered": true
+    },
+    {
+      "account": "view+create",
+      "route": "/reports",
+      "url": "/reports",
+      "rendered": true
+    },
+    {
+      "account": "view+create",
+      "route": "/scheduled-reports",
+      "url": "/scheduled-reports",
+      "rendered": true
+    },
+    {
+      "account": "view+create",
+      "route": "/communication",
+      "url": "/communication",
+      "rendered": true
+    },
+    {
+      "account": "view+create",
+      "route": "/conversations",
+      "url": "/conversations",
+      "rendered": true
+    },
+    {
+      "account": "view+create",
+      "route": "/support-tickets",
+      "url": "/support-tickets",
+      "rendered": true
+    },
+    {
+      "account": "view+create",
+      "route": "/integrations",
+      "url": "/integrations",
+      "rendered": true
+    },
+    {
+      "account": "view+create",
+      "route": "/lead-capture",
+      "url": "/lead-capture",
+      "rendered": true
+    },
+    {
+      "account": "view+create",
+      "route": "/tasks",
+      "url": "/tasks",
+      "rendered": true
+    },
+    {
+      "account": "view+create",
+      "route": "/notifications",
+      "url": "/notifications",
+      "rendered": true
+    },
+    {
+      "account": "view+create",
+      "route": "/profile",
+      "url": "/profile",
+      "rendered": true
+    },
+    {
+      "account": "view+create",
+      "route": "/profile/onboarding",
+      "url": "/profile/onboarding",
+      "rendered": true
+    },
+    {
+      "account": "view+create",
+      "route": "/profile/leave",
+      "url": "/profile/leave",
+      "rendered": true
+    },
+    {
+      "account": "view+create",
+      "route": "/profile/attendance",
+      "url": "/profile/attendance",
+      "rendered": true
+    },
+    {
+      "account": "view+create",
+      "route": "/profile/sessions",
+      "url": "/profile/sessions",
+      "rendered": true
+    },
+    {
+      "account": "view+create",
+      "route": "/profile/login-history",
+      "url": "/profile/login-history",
+      "rendered": true
+    },
+    {
+      "account": "view+create",
+      "route": "/profile/edit-request",
+      "url": "/profile/edit-request",
+      "rendered": true
+    },
+    {
+      "account": "view+create",
+      "route": "/leads/top-up",
+      "url": "/leads/top-up",
+      "rendered": true
+    },
+    {
+      "account": "view+create",
+      "route": "/leads/re-eligible",
+      "url": "/leads/re-eligible",
+      "rendered": true
+    },
+    {
+      "account": "view+create",
+      "route": "/leads/new",
+      "url": "/leads/new",
+      "rendered": true
+    },
+    {
+      "account": "view+create",
+      "route": "/invoices/new",
+      "url": "/dashboard",
+      "rendered": true
+    },
+    {
+      "account": "view+create",
+      "route": "/roles",
+      "url": "/profile",
+      "rendered": true
+    },
+    {
+      "account": "view+create",
+      "route": "/settings",
+      "url": "/profile",
+      "rendered": true
+    },
+    {
+      "account": "view+create",
+      "route": "/bin",
+      "url": "/profile",
+      "rendered": true
+    },
+    {
+      "account": "restricted",
+      "route": "/leads",
+      "url": "/leads",
+      "rendered": true
+    },
+    {
+      "account": "restricted",
+      "route": "/leads/my",
+      "url": "/leads/my",
+      "rendered": true
+    },
+    {
+      "account": "restricted",
+      "route": "/leads/document-collection",
+      "url": "/leads/document-collection",
+      "rendered": true
+    },
+    {
+      "account": "restricted",
+      "route": "/leads/rejected",
+      "url": "/leads/rejected",
+      "rendered": true
+    },
+    {
+      "account": "restricted",
+      "route": "/leads/assigned",
+      "url": "/leads/assigned",
+      "rendered": true
+    },
+    {
+      "account": "restricted",
+      "route": "/loan-management/cases",
+      "url": "/loan-management/cases",
+      "rendered": true
+    },
+    {
+      "account": "restricted",
+      "route": "/loan-management/credit-evaluation",
+      "url": "/loan-management/credit-evaluation",
+      "rendered": true
+    },
+    {
+      "account": "restricted",
+      "route": "/loan-management/offer-acceptance",
+      "url": "/loan-management/offer-acceptance",
+      "rendered": true
+    },
+    {
+      "account": "restricted",
+      "route": "/loan-management/additional-documents",
+      "url": "/loan-management/additional-documents",
+      "rendered": true
+    },
+    {
+      "account": "restricted",
+      "route": "/loan-management/rv-ov-ref",
+      "url": "/loan-management/rv-ov-ref",
+      "rendered": true
+    },
+    {
+      "account": "restricted",
+      "route": "/loan-management/esign-nach-kyc",
+      "url": "/loan-management/esign-nach-kyc",
+      "rendered": true
+    },
+    {
+      "account": "restricted",
+      "route": "/loan-management/final-evaluation",
+      "url": "/loan-management/final-evaluation",
+      "rendered": true
+    },
+    {
+      "account": "restricted",
+      "route": "/loan-management/send-for-disbursement",
+      "url": "/loan-management/send-for-disbursement",
+      "rendered": true
+    },
+    {
+      "account": "restricted",
+      "route": "/loan-management/disbursements",
+      "url": "/loan-management/disbursements",
+      "rendered": true
+    },
+    {
+      "account": "restricted",
+      "route": "/loan-management/on-hold",
+      "url": "/loan-management/on-hold",
+      "rendered": true
+    },
+    {
+      "account": "restricted",
+      "route": "/loan-management/rejected",
+      "url": "/loan-management/rejected",
+      "rendered": true
+    },
+    {
+      "account": "restricted",
+      "route": "/insurance-management/fresh-leads",
+      "url": "/dashboard",
+      "rendered": true
+    },
+    {
+      "account": "restricted",
+      "route": "/insurance-management/policy-document",
+      "url": "/dashboard",
+      "rendered": true
+    },
+    {
+      "account": "restricted",
+      "route": "/insurance-management/policy-login",
+      "url": "/dashboard",
+      "rendered": true
+    },
+    {
+      "account": "restricted",
+      "route": "/insurance-management/payment",
+      "url": "/dashboard",
+      "rendered": true
+    },
+    {
+      "account": "restricted",
+      "route": "/insurance-management/policy-issued",
+      "url": "/dashboard",
+      "rendered": true
+    },
+    {
+      "account": "restricted",
+      "route": "/insurance-management/re-eligible",
+      "url": "/dashboard",
+      "rendered": true
+    },
+    {
+      "account": "restricted",
+      "route": "/insurance-management/rejected",
+      "url": "/dashboard",
+      "rendered": true
+    },
+    {
+      "account": "restricted",
+      "route": "/insurance-management/on-hold",
+      "url": "/dashboard",
+      "rendered": true
+    },
+    {
+      "account": "restricted",
+      "route": "/insurance-management/advisors",
+      "url": "/dashboard",
+      "rendered": true
+    },
+    {
+      "account": "restricted",
+      "route": "/insurance-management/analytics",
+      "url": "/insurance-management/analytics",
+      "rendered": true
+    },
+    {
+      "account": "restricted",
+      "route": "/insurance-management/recruitment/fresh",
+      "url": "/insurance-management/recruitment/fresh",
+      "rendered": true
+    },
+    {
+      "account": "restricted",
+      "route": "/insurance-management/recruitment/bop",
+      "url": "/insurance-management/recruitment/bop",
+      "rendered": true
+    },
+    {
+      "account": "restricted",
+      "route": "/insurance-management/recruitment/doc-collection",
+      "url": "/insurance-management/recruitment/doc-collection",
+      "rendered": true
+    },
+    {
+      "account": "restricted",
+      "route": "/insurance-management/recruitment/exam-fee-status",
+      "url": "/insurance-management/recruitment/exam-fee-status",
+      "rendered": true
+    },
+    {
+      "account": "restricted",
+      "route": "/insurance-management/recruitment/examination",
+      "url": "/insurance-management/recruitment/examination",
+      "rendered": true
+    },
+    {
+      "account": "restricted",
+      "route": "/insurance-management/recruitment/re-examination",
+      "url": "/insurance-management/recruitment/re-examination",
+      "rendered": true
+    },
+    {
+      "account": "restricted",
+      "route": "/insurance-management/recruitment/agency-code",
+      "url": "/insurance-management/recruitment/agency-code",
+      "rendered": true
+    },
+    {
+      "account": "restricted",
+      "route": "/insurance-management/recruitment/rejected",
+      "url": "/insurance-management/recruitment/rejected",
+      "rendered": true
+    },
+    {
+      "account": "restricted",
+      "route": "/daily-operations/follow-ups",
+      "url": "/daily-operations/follow-ups",
+      "rendered": true
+    },
+    {
+      "account": "restricted",
+      "route": "/daily-operations/progress",
+      "url": "/daily-operations/progress",
+      "rendered": true
+    },
+    {
+      "account": "restricted",
+      "route": "/daily-operations/sessions",
+      "url": "/daily-operations/sessions",
+      "rendered": true
+    },
+    {
+      "account": "restricted",
+      "route": "/daily-operations/issues",
+      "url": "/daily-operations/issues",
+      "rendered": true
+    },
+    {
+      "account": "restricted",
+      "route": "/daily-operations/transfers",
+      "url": "/daily-operations/transfers",
+      "rendered": true
+    },
+    {
+      "account": "restricted",
+      "route": "/dashboard",
+      "url": "/dashboard",
+      "rendered": true
+    },
+    {
+      "account": "restricted",
+      "route": "/customers",
+      "url": "/leads/document-collection",
+      "rendered": true
+    },
+    {
+      "account": "restricted",
+      "route": "/invoices",
+      "url": "/dashboard",
+      "rendered": true
+    },
+    {
+      "account": "restricted",
+      "route": "/voice-assistant",
+      "url": "/dashboard",
+      "rendered": true
+    },
+    {
+      "account": "restricted",
+      "route": "/referral-partners",
+      "url": "/referral-partners",
+      "rendered": true
+    },
+    {
+      "account": "restricted",
+      "route": "/reports",
+      "url": "/reports",
+      "rendered": true
+    },
+    {
+      "account": "restricted",
+      "route": "/scheduled-reports",
+      "url": "/scheduled-reports",
+      "rendered": true
+    },
+    {
+      "account": "restricted",
+      "route": "/communication",
+      "url": "/communication",
+      "rendered": true
+    },
+    {
+      "account": "restricted",
+      "route": "/conversations",
+      "url": "/conversations",
+      "rendered": true
+    },
+    {
+      "account": "restricted",
+      "route": "/support-tickets",
+      "url": "/support-tickets",
+      "rendered": true
+    },
+    {
+      "account": "restricted",
+      "route": "/integrations",
+      "url": "/integrations",
+      "rendered": true
+    },
+    {
+      "account": "restricted",
+      "route": "/lead-capture",
+      "url": "/lead-capture",
+      "rendered": true
+    },
+    {
+      "account": "restricted",
+      "route": "/tasks",
+      "url": "/tasks",
+      "rendered": true
+    },
+    {
+      "account": "restricted",
+      "route": "/notifications",
+      "url": "/notifications",
+      "rendered": true
+    },
+    {
+      "account": "restricted",
+      "route": "/profile",
+      "url": "/profile",
+      "rendered": true
+    },
+    {
+      "account": "restricted",
+      "route": "/profile/onboarding",
+      "url": "/profile/onboarding",
+      "rendered": true
+    },
+    {
+      "account": "restricted",
+      "route": "/profile/leave",
+      "url": "/profile/leave",
+      "rendered": true
+    },
+    {
+      "account": "restricted",
+      "route": "/profile/attendance",
+      "url": "/profile/attendance",
+      "rendered": true
+    },
+    {
+      "account": "restricted",
+      "route": "/profile/sessions",
+      "url": "/profile/sessions",
+      "rendered": true
+    },
+    {
+      "account": "restricted",
+      "route": "/profile/login-history",
+      "url": "/profile/login-history",
+      "rendered": true
+    },
+    {
+      "account": "restricted",
+      "route": "/profile/edit-request",
+      "url": "/profile/edit-request",
+      "rendered": true
+    },
+    {
+      "account": "restricted",
+      "route": "/leads/top-up",
+      "url": "/leads/top-up",
+      "rendered": true
+    },
+    {
+      "account": "restricted",
+      "route": "/leads/re-eligible",
+      "url": "/dashboard",
+      "rendered": true
+    },
+    {
+      "account": "restricted",
+      "route": "/leads/new",
+      "url": "/leads",
+      "rendered": true
+    },
+    {
+      "account": "restricted",
+      "route": "/invoices/new",
+      "url": "/dashboard",
+      "rendered": true
+    },
+    {
+      "account": "restricted",
+      "route": "/roles",
+      "url": "/profile",
+      "rendered": true
+    },
+    {
+      "account": "restricted",
+      "route": "/settings",
+      "url": "/profile",
+      "rendered": true
+    },
+    {
+      "account": "restricted",
+      "route": "/bin",
+      "url": "/profile",
+      "rendered": true
+    },
+    {
+      "account": "Owner",
+      "route": "/leads",
+      "url": "/leads",
+      "rendered": true
+    },
+    {
+      "account": "Owner",
+      "route": "/leads/my",
+      "url": "/leads/my",
+      "rendered": true
+    },
+    {
+      "account": "Owner",
+      "route": "/leads/document-collection",
+      "url": "/leads/document-collection",
+      "rendered": true
+    },
+    {
+      "account": "Owner",
+      "route": "/leads/rejected",
+      "url": "/leads/rejected",
+      "rendered": true
+    },
+    {
+      "account": "Owner",
+      "route": "/leads/assigned",
+      "url": "/leads/assigned",
+      "rendered": true
+    },
+    {
+      "account": "Owner",
+      "route": "/loan-management/cases",
+      "url": "/loan-management/cases",
+      "rendered": true
+    },
+    {
+      "account": "Owner",
+      "route": "/loan-management/credit-evaluation",
+      "url": "/loan-management/credit-evaluation",
+      "rendered": true
+    },
+    {
+      "account": "Owner",
+      "route": "/loan-management/offer-acceptance",
+      "url": "/loan-management/offer-acceptance",
+      "rendered": true
+    },
+    {
+      "account": "Owner",
+      "route": "/loan-management/additional-documents",
+      "url": "/loan-management/additional-documents",
+      "rendered": true
+    },
+    {
+      "account": "Owner",
+      "route": "/loan-management/rv-ov-ref",
+      "url": "/loan-management/rv-ov-ref",
+      "rendered": true
+    },
+    {
+      "account": "Owner",
+      "route": "/loan-management/esign-nach-kyc",
+      "url": "/loan-management/esign-nach-kyc",
+      "rendered": true
+    },
+    {
+      "account": "Owner",
+      "route": "/loan-management/final-evaluation",
+      "url": "/loan-management/final-evaluation",
+      "rendered": true
+    },
+    {
+      "account": "Owner",
+      "route": "/loan-management/send-for-disbursement",
+      "url": "/loan-management/send-for-disbursement",
+      "rendered": true
+    },
+    {
+      "account": "Owner",
+      "route": "/loan-management/disbursements",
+      "url": "/loan-management/disbursements",
+      "rendered": true
+    },
+    {
+      "account": "Owner",
+      "route": "/loan-management/on-hold",
+      "url": "/loan-management/on-hold",
+      "rendered": true
+    },
+    {
+      "account": "Owner",
+      "route": "/loan-management/rejected",
+      "url": "/loan-management/rejected",
+      "rendered": true
+    },
+    {
+      "account": "Owner",
+      "route": "/insurance-management/fresh-leads",
+      "url": "/insurance-management/fresh-leads",
+      "rendered": true
+    },
+    {
+      "account": "Owner",
+      "route": "/insurance-management/policy-document",
+      "url": "/insurance-management/policy-document",
+      "rendered": true
+    },
+    {
+      "account": "Owner",
+      "route": "/insurance-management/policy-login",
+      "url": "/insurance-management/policy-login",
+      "rendered": true
+    },
+    {
+      "account": "Owner",
+      "route": "/insurance-management/payment",
+      "url": "/insurance-management/payment",
+      "rendered": true
+    },
+    {
+      "account": "Owner",
+      "route": "/insurance-management/policy-issued",
+      "url": "/insurance-management/policy-issued",
+      "rendered": true
+    },
+    {
+      "account": "Owner",
+      "route": "/insurance-management/re-eligible",
+      "url": "/insurance-management/re-eligible",
+      "rendered": true
+    },
+    {
+      "account": "Owner",
+      "route": "/insurance-management/rejected",
+      "url": "/insurance-management/rejected",
+      "rendered": true
+    },
+    {
+      "account": "Owner",
+      "route": "/insurance-management/on-hold",
+      "url": "/insurance-management/on-hold",
+      "rendered": true
+    },
+    {
+      "account": "Owner",
+      "route": "/insurance-management/advisors",
+      "url": "/insurance-management/advisors",
+      "rendered": true
+    },
+    {
+      "account": "Owner",
+      "route": "/insurance-management/analytics",
+      "url": "/insurance-management/analytics",
+      "rendered": true
+    },
+    {
+      "account": "Owner",
+      "route": "/insurance-management/recruitment/fresh",
+      "url": "/insurance-management/recruitment/fresh",
+      "rendered": true
+    },
+    {
+      "account": "Owner",
+      "route": "/insurance-management/recruitment/bop",
+      "url": "/insurance-management/recruitment/bop",
+      "rendered": true
+    },
+    {
+      "account": "Owner",
+      "route": "/insurance-management/recruitment/doc-collection",
+      "url": "/insurance-management/recruitment/doc-collection",
+      "rendered": true
+    },
+    {
+      "account": "Owner",
+      "route": "/insurance-management/recruitment/exam-fee-status",
+      "url": "/insurance-management/recruitment/exam-fee-status",
+      "rendered": true
+    },
+    {
+      "account": "Owner",
+      "route": "/insurance-management/recruitment/examination",
+      "url": "/insurance-management/recruitment/examination",
+      "rendered": true
+    },
+    {
+      "account": "Owner",
+      "route": "/insurance-management/recruitment/re-examination",
+      "url": "/insurance-management/recruitment/re-examination",
+      "rendered": true
+    },
+    {
+      "account": "Owner",
+      "route": "/insurance-management/recruitment/agency-code",
+      "url": "/insurance-management/recruitment/agency-code",
+      "rendered": true
+    },
+    {
+      "account": "Owner",
+      "route": "/insurance-management/recruitment/rejected",
+      "url": "/insurance-management/recruitment/rejected",
+      "rendered": true
+    },
+    {
+      "account": "Owner",
+      "route": "/daily-operations/follow-ups",
+      "url": "/daily-operations/follow-ups",
+      "rendered": true
+    },
+    {
+      "account": "Owner",
+      "route": "/daily-operations/progress",
+      "url": "/daily-operations/progress",
+      "rendered": true
+    },
+    {
+      "account": "Owner",
+      "route": "/daily-operations/sessions",
+      "url": "/daily-operations/sessions",
+      "rendered": true
+    },
+    {
+      "account": "Owner",
+      "route": "/daily-operations/issues",
+      "url": "/daily-operations/issues",
+      "rendered": true
+    },
+    {
+      "account": "Owner",
+      "route": "/daily-operations/transfers",
+      "url": "/daily-operations/transfers",
+      "rendered": true
+    },
+    {
+      "account": "Owner",
+      "route": "/dashboard",
+      "url": "/dashboard",
+      "rendered": true
+    },
+    {
+      "account": "Owner",
+      "route": "/customers",
+      "url": "/leads/document-collection",
+      "rendered": true
+    },
+    {
+      "account": "Owner",
+      "route": "/invoices",
+      "url": "/invoices",
+      "rendered": true
+    },
+    {
+      "account": "Owner",
+      "route": "/voice-assistant",
+      "url": "/voice-assistant",
+      "rendered": true
+    },
+    {
+      "account": "Owner",
+      "route": "/referral-partners",
+      "url": "/referral-partners",
+      "rendered": true
+    },
+    {
+      "account": "Owner",
+      "route": "/reports",
+      "url": "/reports",
+      "rendered": true
+    },
+    {
+      "account": "Owner",
+      "route": "/scheduled-reports",
+      "url": "/scheduled-reports",
+      "rendered": true
+    },
+    {
+      "account": "Owner",
+      "route": "/communication",
+      "url": "/communication",
+      "rendered": true
+    },
+    {
+      "account": "Owner",
+      "route": "/conversations",
+      "url": "/conversations",
+      "rendered": true
+    },
+    {
+      "account": "Owner",
+      "route": "/support-tickets",
+      "url": "/support-tickets",
+      "rendered": true
+    },
+    {
+      "account": "Owner",
+      "route": "/integrations",
+      "url": "/integrations",
+      "rendered": true
+    },
+    {
+      "account": "Owner",
+      "route": "/lead-capture",
+      "url": "/lead-capture",
+      "rendered": true
+    },
+    {
+      "account": "Owner",
+      "route": "/tasks",
+      "url": "/tasks",
+      "rendered": true
+    },
+    {
+      "account": "Owner",
+      "route": "/notifications",
+      "url": "/notifications",
+      "rendered": true
+    },
+    {
+      "account": "Owner",
+      "route": "/profile",
+      "url": "/profile",
+      "rendered": true
+    },
+    {
+      "account": "Owner",
+      "route": "/profile/onboarding",
+      "url": "/profile/onboarding",
+      "rendered": true
+    },
+    {
+      "account": "Owner",
+      "route": "/profile/leave",
+      "url": "/profile/leave",
+      "rendered": true
+    },
+    {
+      "account": "Owner",
+      "route": "/profile/attendance",
+      "url": "/profile/attendance",
+      "rendered": true
+    },
+    {
+      "account": "Owner",
+      "route": "/profile/sessions",
+      "url": "/profile/sessions",
+      "rendered": true
+    },
+    {
+      "account": "Owner",
+      "route": "/profile/login-history",
+      "url": "/profile/login-history",
+      "rendered": true
+    },
+    {
+      "account": "Owner",
+      "route": "/profile/edit-request",
+      "url": "/profile/edit-request",
+      "rendered": true
+    },
+    {
+      "account": "Owner",
+      "route": "/leads/top-up",
+      "url": "/leads/top-up",
+      "rendered": true
+    },
+    {
+      "account": "Owner",
+      "route": "/leads/re-eligible",
+      "url": "/leads/re-eligible",
+      "rendered": true
+    },
+    {
+      "account": "Owner",
+      "route": "/leads/new",
+      "url": "/leads/new",
+      "rendered": true
+    },
+    {
+      "account": "Owner",
+      "route": "/invoices/new",
+      "url": "/invoices/new",
+      "rendered": true
+    },
+    {
+      "account": "Owner",
+      "route": "/roles",
+      "url": "/roles",
+      "rendered": true
+    },
+    {
+      "account": "Owner",
+      "route": "/settings",
+      "url": "/settings",
+      "rendered": true
+    },
+    {
+      "account": "Owner",
+      "route": "/bin",
+      "url": "/bin",
+      "rendered": true
+    },
+    {
+      "scenario": "Owner reassignment",
+      "previousAssignee": "403 for lead and linked Daily Update",
+      "newAssignee": "200 for lead and linked Daily Update"
+    },
+    {
+      "account": "view+edit",
+      "route": "/daily-operations",
+      "permissionFailure": "visible retry state"
+    }
+  ],
+  "production_data_touched": false
+}

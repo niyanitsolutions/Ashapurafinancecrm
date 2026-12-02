@@ -3,10 +3,10 @@ import { MemoryRouter, useLocation } from "react-router-dom";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { DocumentCollectionPage } from "./DocumentCollectionPage";
 const request = vi.hoisted(() => vi.fn());
-const permissions = vi.hoisted(() => ({ actions: ["view"] as string[] }));
+const permissions = vi.hoisted(() => ({ actions: ["view"] as string[], customerView: true }));
 vi.mock("@/shared/api/client", () => ({ apiRequest: request }));
-vi.mock("@/features/access_control/usePermissions", () => ({ usePermissions: () => ({ isOwner: false, can: (key: string, action: string) => key === "leads:leads" && permissions.actions.includes(action) }) }));
-beforeEach(() => { request.mockReset(); permissions.actions = ["view"]; });
+vi.mock("@/features/access_control/usePermissions", () => ({ usePermissions: () => ({ isOwner: false, can: (key: string, action: string) => (key === "leads:leads" && permissions.actions.includes(action)) || (key === "customer:customers" && action === "view" && permissions.customerView) }) }));
+beforeEach(() => { request.mockReset(); permissions.actions = ["view"]; permissions.customerView = true; });
 it("defaults to 200 customer rows, expands applications and applies filters server-side", async () => {
   request.mockImplementation((url: string) => Promise.resolve(url.includes("filter-options") ? {} : url.includes("group_key") ? { items: [{ id: "a1", application_code: "AFS-APP-1", product_name: "Home Loan", status: "submitted" }], total: 1 } : { items: [{ id: "c1", name: "Current Customer", customer_code: "AFS-CUS-1", application_count: 2 }], total: 1 }));
   render(<MemoryRouter><DocumentCollectionPage /></MemoryRouter>);
@@ -78,4 +78,19 @@ it.each([[], ["view"], ["view", "edit"], ["view", "create"]].map(actions => ({ac
    expect(request).toHaveBeenCalledWith("/leads/lead-1");
  }
  if (actions.includes("create")) expect(screen.getByRole("link", {name: "Create Lead"})).toHaveAttribute("href", "/leads/new");
+});
+
+it("keeps a scoped Lead view without granting Customer/application viewing", async () => {
+ permissions.customerView=false;
+ request.mockImplementation((url:string)=>Promise.resolve(url.includes("filter-options")?{}:{items:[{...groupRow,application_count:1,primary:{...groupRow.primary,lead_id:"linked-lead"}}],total:1}));
+ render(<MemoryRouter><DocumentCollectionPage/></MemoryRouter>);
+ expect(await screen.findByRole("link",{name:"View"})).toHaveAttribute("href","/leads/linked-lead");
+ expect(screen.getByRole("link",{name:"AFS-APP-1"})).toHaveAttribute("href","/leads/linked-lead");
+});
+it("does not offer an unauthorized application View for a lead-less record", async () => {
+ permissions.customerView=false;
+ request.mockImplementation((url:string)=>Promise.resolve(url.includes("filter-options")?{}:{items:[{...groupRow,application_count:1}],total:1}));
+ render(<MemoryRouter><DocumentCollectionPage/></MemoryRouter>);
+ await screen.findByText("Current Customer");expect(screen.queryByRole("link",{name:"View"})).not.toBeInTheDocument();
+ expect(screen.queryByRole("link",{name:"AFS-APP-1"})).not.toBeInTheDocument();
 });

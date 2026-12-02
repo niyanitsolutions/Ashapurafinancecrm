@@ -13,6 +13,7 @@ from motor.motor_asyncio import AsyncIOMotorDatabase
 from app.constants.roles import OWNER
 from app.core.exceptions import ValidationError
 from app.features.access_control.permission_engine import PermissionEngine
+from app.features.access_control.repository import PermissionRepository
 from app.features.auth.models import User
 from app.features.dashboard.filters import DashboardFilters
 from app.features.dashboard.models import DashboardLayoutPreference, DashboardWidget, NavItem
@@ -57,14 +58,29 @@ class DashboardService:
     async def get_nav(self, user: User) -> list[NavItem]:
         items = await self._nav_items.find_many({}, limit=100, sort=[("order", 1)])
         visible = []
+        catalog = []
+        if user.role != OWNER:
+            catalog = await PermissionRepository(self._db).find_many({}, limit=1000)
+            await self._engine.prepare_snapshot(user, catalog)
         for item in items:
             if item.owner_only and user.role != OWNER:
                 continue
-            if not await self._is_permitted(
+            permitted = await self._is_permitted(
                 user, required_module=item.required_module, required_resource=item.required_resource, required_action=item.required_action
-            ):
-                continue
-            visible.append(item)
+            )
+            if not permitted and item.required_action == "view" and item.required_module and item.required_resource:
+                # A tab-only grant must expose its module entry without granting the
+                # parent API or sibling tabs. Each destination still authorizes itself.
+                for child in catalog:
+                    if child.module != item.required_module:
+                        continue
+                    if (child.resource.startswith(item.required_resource + ".") or item.key == "insurance_cases" and child.resource in {"recruitment", "advisors"} or item.key == "insurance_cases" and child.resource.startswith("recruitment.")) and await self._engine.has_permission(
+                        user, module=child.module, resource=child.resource, action="view"
+                    ):
+                        permitted = True
+                        break
+            if permitted:
+                visible.append(item)
         return visible
 
     # ---------------------------------------------------------------- layout

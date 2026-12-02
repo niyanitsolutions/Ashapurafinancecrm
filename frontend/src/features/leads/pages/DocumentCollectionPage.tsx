@@ -31,8 +31,16 @@ const columns = ["", "Application / Lead Code", "Customer Name", "Mobile", "Sour
 function Status({ value }: { value?: string }) { return <span className={`inline-flex rounded-full px-2 py-0.5 text-xs font-medium ${value === "submitted" ? "bg-blue-50 text-blue-700" : value === "active" ? "bg-green-50 text-green-700" : "bg-orange-50 text-orange-800"}`}>{value === "draft" ? "Pending" : value ? value.charAt(0).toUpperCase()+value.slice(1) : "Not recorded"}</span>; }
 function sourceName(app?: Application) { return app?.source_name || (app?.submission_source && app.submission_source !== "unknown" ? app.submission_source.replaceAll("_", " ") : "Not recorded"); }
 const cell = "px-3 py-2.5 align-middle break-words";
-function RecordCells({ app, group }: { app?: Application; group: Group }) { const location=useLocation();return <>
-  <td className={`${cell} whitespace-nowrap`}>{app?.id ? <Link className="font-medium text-primary hover:underline" to={app.record_kind === "lead" ? `/leads/${app.id}` : `/leads/document-collection?${new URLSearchParams({...Object.fromEntries(new URLSearchParams(location.search)),application:app.id})}`}>{app.application_code}</Link> : group.customer_code ? <Link className="font-medium text-primary hover:underline" to={`/leads/document-collection?customer_id=${encodeURIComponent(group.id)}&expand=${encodeURIComponent(group.id)}`}>{group.customer_code}</Link> : "Not recorded"}{app?.id && group.customer_code && <Link className="mt-1 block text-xs text-textSecondary hover:underline" to={`/leads/document-collection?customer_id=${encodeURIComponent(group.id)}&expand=${encodeURIComponent(group.id)}`}>{group.customer_code}</Link>}</td>
+function recordViewUrl(app: Application, search: string, canViewApplication: boolean): string | null {
+  if (app.record_kind === "lead") return `/leads/${app.id}`;
+  if (canViewApplication) return `/leads/document-collection?${new URLSearchParams({...Object.fromEntries(new URLSearchParams(search)), application: app.id})}`;
+  // Lead-only viewers keep their existing scoped Lead view; application/KYC data
+  // continues to require the separate Customer View grant enforced by its APIs.
+  return app.lead_id ? `/leads/${app.lead_id}` : null;
+}
+
+function RecordCells({ app, group, canViewApplication }: { app?: Application; group: Group; canViewApplication: boolean }) { const location=useLocation();const viewUrl=app ? recordViewUrl(app,location.search,canViewApplication) : null;return <>
+  <td className={`${cell} whitespace-nowrap`}>{app?.id ? viewUrl ? <Link className="font-medium text-primary hover:underline" to={viewUrl}>{app.application_code}</Link> : <span className="font-medium text-primary">{app.application_code}</span> : group.customer_code ? <Link className="font-medium text-primary hover:underline" to={`/leads/document-collection?customer_id=${encodeURIComponent(group.id)}&expand=${encodeURIComponent(group.id)}`}>{group.customer_code}</Link> : "Not recorded"}{app?.id && group.customer_code && <Link className="mt-1 block text-xs text-textSecondary hover:underline" to={`/leads/document-collection?customer_id=${encodeURIComponent(group.id)}&expand=${encodeURIComponent(group.id)}`}>{group.customer_code}</Link>}</td>
   <td className={`${cell} font-semibold`}>{app?.customer_name || group.name}</td><td className={`${cell} whitespace-nowrap`}>{app?.mobile || group.mobile || "Not recorded"}</td>
   <td className={cell}><span className="inline-flex max-w-full whitespace-normal rounded-full bg-blue-50 px-2 py-0.5 text-xs capitalize text-blue-700">{app ? sourceName(app) : "Per application"}</span></td>
   <td className={`${cell}`}>{app?.product_name || "See applications"}</td><td className={cell}>{app ? app.assigned_to_name || "Unassigned" : "Per application"}</td><td className={cell}>{app ? <Status value={app.status} /> : <span className="text-xs text-textSecondary">Per application</span>}</td><td className={cell}><Status value={app?.customer_status || group.primary?.customer_status} /></td>
@@ -43,11 +51,12 @@ function RecordCells({ app, group }: { app?: Application; group: Group }) { cons
 function ApplicationActions({ app, owner, onDelete, onChanged }: {app: Application; group: Group; owner: boolean; onDelete: (id: string) => void; onChanged: () => void}) {
   const { can } = usePermissions();
   const location=useLocation();
+  const viewUrl=recordViewUrl(app,location.search,can("customer:customers","view"));
   const [link,setLink] = useState<Application | null>(null);
   const [move,setMove] = useState<Application | null>(null);
   const [updating,setUpdating] = useState<LeadListItem | null>(null);
   const [error,setError] = useState<string | null>(null);
-  return <><ErrorBanner message={error} /><div className="flex flex-wrap items-center gap-1">{can("leads:leads", "view") && <Link className="rounded-full border border-border px-2 py-1 text-xs text-primary" to={app.record_kind === "lead" ? `/leads/${app.id}` : `/leads/document-collection?${new URLSearchParams({...Object.fromEntries(new URLSearchParams(location.search)),application:app.id})}`}>View</Link>}
+  return <><ErrorBanner message={error} /><div className="flex flex-wrap items-center gap-1">{can("leads:leads", "view") && viewUrl && <Link className="rounded-full border border-border px-2 py-1 text-xs text-primary" to={viewUrl}>View</Link>}
       {app.lead_id && can("leads:leads", "edit") && <><Button className="!min-h-8 !px-2 !py-1 !text-xs" size="sm" variant="secondary" onClick={async () => { try { setUpdating(await getLead(app.lead_id!)); } catch(err) { setError(err instanceof Error ? err.message : "Unable to load Lead update."); } }}>Update</Button><details className="relative"><summary className="flex min-h-8 cursor-pointer items-center rounded-lg border border-border px-2 py-1 text-xs">More</summary><div className="absolute right-0 z-20 mt-1 flex min-w-36 flex-col gap-2 rounded-lg border border-border bg-card p-2 shadow-card"><Link className="text-xs text-primary underline" to={`/leads/${app.lead_id}`} state={{ startEditing: true }}>Edit Lead</Link><Button size="sm" variant="secondary" onClick={()=>setLink(app)}>Generate Link</Button></div></details></>}
       {!app.lead_id && app.product_category === "loan" && can("leads:leads", "edit") && <Button className="!min-h-8 !px-2 !py-1 !text-xs" size="sm" variant="secondary" onClick={() => setMove(app)}>Update</Button>}
       {owner && app.record_kind !== "lead" && <Button className="!min-h-8 !px-2 !py-1 !text-xs" size="sm" variant="danger" aria-label="Delete application" onClick={() => onDelete(app.id)}>Delete</Button>}
@@ -62,7 +71,7 @@ function ColumnWidths() { return <colgroup>{widths.map((width,i) => <col key={i}
 
 const control = "w-full rounded-lg border border-border bg-card px-3 py-2 text-sm";
 
-function Applications({ group, query, selected, toggle, onDelete, owner, onChanged }: { group: Group; query: string; selected: Set<string>; toggle: (id: string) => void; onDelete: (id: string) => void; owner: boolean; onChanged: () => void }) {
+function Applications({ group, query, selected, toggle, onDelete, owner, onChanged, canViewApplication }: { group: Group; query: string; selected: Set<string>; toggle: (id: string) => void; onDelete: (id: string) => void; owner: boolean; onChanged: () => void; canViewApplication: boolean }) {
   const [page, setPage] = useState(1);
   const [data, setData] = useState<Page<Application> | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -79,7 +88,7 @@ function Applications({ group, query, selected, toggle, onDelete, owner, onChang
     <div className="overflow-x-auto"><table className="w-full table-fixed min-w-[1403px] text-left text-sm"><ColumnWidths /><tbody>
     {data?.items.map((app, i) => <tr key={app.id} className={`border-t border-border ${page === 1 && i === 0 ? "bg-primary/5" : "bg-card"}`}>
       <td className={cell}>{owner && app.record_kind !== "lead" && <input aria-label={`Select ${app.application_code}`} type="checkbox" checked={selected.has(app.id)} onChange={() => toggle(app.id)} />}</td>
-      <RecordCells app={app} group={group} />
+      <RecordCells app={app} group={group} canViewApplication={canViewApplication} />
       <td className={cell}><ApplicationActions app={app} group={group} owner={owner} onDelete={onDelete} onChanged={onChanged} /></td>
     </tr>)}
     </tbody></table></div>
@@ -172,10 +181,10 @@ export function DocumentCollectionPage() {
       {data?.items.map(group => <Fragment key={group.id}>
         <tr data-customer-group={group.id} className="border-t border-border hover:bg-background/50">
           <td className={cell}>{isOwner && <input aria-label={`Select ${group.name}`} type="checkbox" disabled={group.application_count !== 1 || !group.primary?.id || group.primary.record_kind === "lead"} title={group.application_count !== 1 ? "Expand to select individual applications" : undefined} checked={Boolean(group.primary?.id && selected.has(group.primary.id))} onChange={() => { if(group.primary?.id) toggle(group.primary.id); }} />}</td>
-          <RecordCells app={group.application_count > 1 ? undefined : group.primary} group={group} />
+          <RecordCells app={group.application_count > 1 ? undefined : group.primary} group={group} canViewApplication={can("customer:customers","view")} />
           <td className={cell}>{group.application_count > 1 ? <><Button className="!min-h-8 !px-2 !py-1 !text-xs" variant="secondary" size="sm" aria-expanded={open.has(group.id)} aria-controls={`applications-${group.id}`} onClick={() => { setVisited(old => new Set([...old, group.id])); setOpen(old => { const next = new Set(old); if(next.has(group.id)) next.delete(group.id); else next.add(group.id); return next; }); }}>{open.has(group.id) ? "Collapse" : "Expand"}</Button><span className="mt-1 block text-xs text-textSecondary">{group.application_count} Applications</span></> : group.primary && <ApplicationActions app={group.primary} group={group} owner={isOwner} onDelete={setDeleting} onChanged={() => setRevision(v => v+1)} />}{group.latest_submission && <small className="mt-1 block text-textSecondary">Latest submitted {formatISTDate(group.latest_submission)}</small>}</td>
         </tr>
-        {group.application_count > 1 && visited.has(group.id) && <tr hidden={!open.has(group.id)} id={`applications-${group.id}`}><td colSpan={11} className="p-0"><Applications group={group} query={query} selected={selected} toggle={toggle} owner={isOwner} onDelete={setDeleting} onChanged={() => setRevision(v => v+1)} /></td></tr>}
+        {group.application_count > 1 && visited.has(group.id) && <tr hidden={!open.has(group.id)} id={`applications-${group.id}`}><td colSpan={11} className="p-0"><Applications canViewApplication={can("customer:customers","view")} group={group} query={query} selected={selected} toggle={toggle} owner={isOwner} onDelete={setDeleting} onChanged={() => setRevision(v => v+1)} /></td></tr>}
       </Fragment>)}
       </tbody></table></div></div>
     {data && data.total === 0 && <p>No matching customers or applications.</p>}

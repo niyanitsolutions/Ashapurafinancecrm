@@ -665,6 +665,9 @@ async def test_image_snapshot_failure_does_not_issue(
 ):
     from app.features.invoices import service
 
+    # Exercise the intentional HTTP 500 response, rather than re-raising the
+    # simulated server exception through the in-process test transport.
+    client._transport.raise_app_exceptions = False
     await configure(client, owner_headers)
     await mock_db.company_settings.update_one(
         {"singleton_key": "default"}, {"$set": {"logo_s3_key": "company/logo/test.png"}}

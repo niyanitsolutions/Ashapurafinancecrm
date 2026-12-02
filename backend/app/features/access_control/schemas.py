@@ -164,6 +164,7 @@ class MyPermissionsResponse(BaseModel):
     # (every write still goes through require_permission independently). Empty for
     # Owner — the frontend treats Owner as unrestricted and never consults this.
     grants: dict[str, list[str]]
+    catalog: dict[str, list[str]] = Field(default_factory=dict)
 
 
 class PermissionActionsResponse(BaseModel):

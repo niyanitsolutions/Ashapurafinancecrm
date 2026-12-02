@@ -483,7 +483,9 @@ class AccessControlService:
         result: dict[str, list[str]] = {}
         # Resolve the live catalog so newly added child tabs automatically participate
         # in inheritance without another hardcoded UI-support list change.
-        for permission in await self.list_permissions():
+        catalog = await self.list_permissions()
+        await self._engine.prepare_snapshot(user, catalog)
+        for permission in catalog:
             module, resource, actions = permission.module, permission.resource, permission.actions
             granted = [a for a in actions if await self._engine.has_permission(user, module=module, resource=resource, action=a)]
             if granted:

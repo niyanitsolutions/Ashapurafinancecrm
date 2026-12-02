@@ -9,7 +9,7 @@ import { SimplePageLayout } from "@/components/layout/SimplePageLayout";
 import { getOwnProfile, updateOwnProfile, type EmployeeDetail } from "@/features/employee/api";
 import { StatusBadge } from "@/features/employee/components/StatusBadge";
 import { getErrorMessage } from "@/features/employee/errors";
-import { selfUpdateEmployeeSchema, type SelfUpdateEmployeeFormValues } from "@/features/employee/validation";
+import { selfUpdateEmployeeSchema, type SelfUpdateEmployeeFormValues, type SelfUpdateEmployeeFormInput } from "@/features/employee/validation";
 
 export function EmployeeProfilePage() {
   const [employee, setEmployee] = useState<EmployeeDetail | null>(null);
@@ -22,7 +22,7 @@ export function EmployeeProfilePage() {
     handleSubmit,
     reset,
     formState: { errors, isSubmitting },
-  } = useForm<SelfUpdateEmployeeFormValues>({ resolver: zodResolver(selfUpdateEmployeeSchema) });
+  } = useForm<SelfUpdateEmployeeFormInput, unknown, SelfUpdateEmployeeFormValues>({ resolver: zodResolver(selfUpdateEmployeeSchema) });
 
   useEffect(() => {
     getOwnProfile()

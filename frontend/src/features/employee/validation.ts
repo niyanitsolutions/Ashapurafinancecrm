@@ -86,3 +86,6 @@ export const selfUpdateEmployeeSchema = z.object({
   permanent_address: addressSchema.optional(),
 });
 export type SelfUpdateEmployeeFormValues = z.infer<typeof selfUpdateEmployeeSchema>;
+
+export type UpdateEmployeeFormInput = z.input<typeof updateEmployeeSchema>;
+export type SelfUpdateEmployeeFormInput = z.input<typeof selfUpdateEmployeeSchema>;

@@ -56,12 +56,22 @@ export function findRowPermission(permissions: Permission[], row: MatrixRow): Pe
 // with nothing checked contributes no grant at all (same as before). Filters against
 // the row's live `Permission.actions` so a nonexistent action for that row (e.g. "create"
 // on Loan Management) can never be silently included even if UI state somehow set it.
-export function buildMatrixGrants(permissions: Permission[], checked: Record<string, Set<string>>): RolePermissionGrantInput[] {
+export function buildMatrixGrants(permissions: Permission[], checked: Record<string, Set<string>>, previous?: RolePermissionGrantInput[]): RolePermissionGrantInput[] {
   const grants: RolePermissionGrantInput[] = [];
   const hierarchicalModules = new Set(permissions.filter((p) => p.node_type === "module").map((p) => p.module));
   for (const permission of permissions) {
     const legacyRow = PERMISSION_MATRIX_ROWS.some((row) => row.module === permission.module && row.resource === permission.resource);
-    if (!legacyRow && !hierarchicalModules.has(permission.module)) continue;
+    const old = previous?.find((grant) => grant.permission_id === permission.id);
+    if (!legacyRow && !hierarchicalModules.has(permission.module)) {
+      if (old) grants.push({
+        permission_id: old.permission_id, granted_actions: old.granted_actions,
+        ...(old.denied_actions !== undefined ? {denied_actions: old.denied_actions} : {}),
+        ...(old.module_enabled !== undefined ? {module_enabled: old.module_enabled} : {}),
+        ...(old.department_ids !== undefined ? {department_ids: old.department_ids} : {}),
+        ...(old.branch_ids !== undefined ? {branch_ids: old.branch_ids} : {}),
+      });
+      continue;
+    }
     const checkedForRow = checked[permission.id] ?? new Set<string>();
     const actions = permission.actions.filter((action) => checkedForRow.has(action));
     const denied_actions = permission.actions.filter(
@@ -71,15 +81,17 @@ export function buildMatrixGrants(permissions: Permission[], checked: Record<str
       ? true
       : checkedForRow.has(MODULE_DISABLED)
         ? false
-        : permission.node_type === "module"
-          ? false
-          : undefined;
+        : previous !== undefined
+          ? old?.module_enabled ?? undefined
+          : permission.node_type === "module" ? false : undefined;
     if (actions.length === 0 && denied_actions.length === 0 && module_enabled === undefined) continue;
     grants.push({
       permission_id: permission.id,
       granted_actions: actions,
       ...(denied_actions.length > 0 ? { denied_actions } : {}),
       ...(module_enabled !== undefined ? { module_enabled } : {}),
+      ...(old?.department_ids !== undefined ? { department_ids: old.department_ids } : {}),
+      ...(old?.branch_ids !== undefined ? { branch_ids: old.branch_ids } : {}),
     });
   }
   return grants;

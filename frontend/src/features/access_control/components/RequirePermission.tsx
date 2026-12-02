@@ -1,3 +1,4 @@
+import { Button } from "@/components/buttons/Button";
 import { Navigate, Outlet } from "react-router-dom";
 import { usePermissions } from "@/features/access_control/usePermissions";
 
@@ -10,11 +11,12 @@ import { usePermissions } from "@/features/access_control/usePermissions";
 // /leads/new, which otherwise renders the full Create Lead form before the user ever
 // calls the create API.
 export function RequirePermission({ module, resource, action, redirectTo }: { module: string; resource: string; action: string; redirectTo: string }) {
-  const { can, loading } = usePermissions();
+  const { can, loading, error, retry } = usePermissions();
 
   if (loading) {
-    return null;
+    return <p role="status" className="p-6">Loading permissions...</p>;
   }
+  if (error) return <div role="alert" className="p-6"><p>{error}</p><Button onClick={retry}>Retry permissions</Button></div>;
   if (!can(`${module}:${resource}`, action)) {
     return <Navigate to={redirectTo} replace />;
   }

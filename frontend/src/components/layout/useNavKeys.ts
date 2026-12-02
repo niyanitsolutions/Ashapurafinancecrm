@@ -13,7 +13,9 @@ export function useNavKeys(): Set<string> | undefined {
     // Never reuse an Owner's navigation after an Employee signs in in the same tab.
     queryKey: ["dashboard-nav", userId],
     queryFn: getNav,
-    staleTime: 60_000,
+    staleTime: 0,
+    refetchOnMount: "always",
+    retry: false,
     enabled: !!userId,
   });
   if (isError) return new Set();
