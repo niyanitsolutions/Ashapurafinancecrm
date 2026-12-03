@@ -1,8 +1,7 @@
 """Module 7 — Referral Partner Portal business logic.
 
-Reuses, unmodified: Auth's `AuthService.send_otp` (decisions 003/011's own invite
-mechanism — a Referral Partner's `User` account and OTP invite are created by *calling*
-that existing method, not reimplementing it) and Leads' `LeadService.create_lead`/
+Owner account creation reuses the shared User identity and password policy.
+Lead submission reuses Leads' `LeadService.create_lead`/
 `update_lead` (Module 6A, frozen — a Referral Partner's "Add Lead"/edit-own-lead actions
 are the exact same service calls Owner/Employee use, just invoked with the Referral
 Partner's own `User` as actor). `Lead`'s own schema is never modified — `ReferralLead` is
@@ -12,13 +11,14 @@ a separate mapping collection, and external status is computed on read, never st
 from typing import Any
 
 from motor.motor_asyncio import AsyncIOMotorDatabase
+from pymongo.errors import DuplicateKeyError, PyMongoError
 from redis.asyncio import Redis
 
+from app.constants.roles import OWNER
 from app.constants.roles import REFERRAL_PARTNER as REFERRAL_PARTNER_ROLE
-from app.core.exceptions import ForbiddenError, NotFoundError, ValidationError
-from app.features.auth.models import User
+from app.core.exceptions import ConflictError, ForbiddenError, NotFoundError, ValidationError
+from app.features.auth.models import ACCOUNT_STATUS_ACTIVE, User
 from app.features.auth.repository import UserRepository
-from app.features.auth.service import AuthService
 from app.features.customer.repository import ApplicationRepository
 from app.features.leads.models import Lead
 from app.features.leads.repository import LeadRepository
@@ -63,18 +63,16 @@ from app.features.system_settings.repository import (
 )
 from app.features.workflow_engine.constants import CaseType, InsuranceStatus, LoanStatus
 from app.features.workflow_engine.repository import ApplicationWorkflowRepository
-from app.shared.audit_log import write_audit_log
+from app.security.password import hash_password
+from app.shared.audit_log import AuditLog, write_audit_log
 from app.utils.datetime import utc_now
 from app.utils.id_generator import IdPrefix, generate_id
 
 
 class ReferralPartnerManagementService:
     def __init__(self, db: AsyncIOMotorDatabase[Any], redis: Redis | None = None) -> None:
-        # `redis` is only needed by `create_partner` (it invites via Auth's own OTP
-        # flow) — every other method, including the worker-driven commission-entry
-        # creation path, never touches it. Kept optional rather than always
-        # constructing `AuthService` eagerly, so the scheduled job (which has no Redis
-        # client of its own reason to construct) doesn't need a throwaway one.
+        # Retain the optional argument for existing HTTP/worker callers. Account
+        # creation no longer issues OTP invitations or needs Redis.
         self._db = db
         self._redis = redis
         self._partners = ReferralPartnerRepository(db)
@@ -93,22 +91,47 @@ class ReferralPartnerManagementService:
     # ================================================================== Owner: partner lifecycle
 
     async def create_partner(self, payload: CreateReferralPartnerRequest, actor: User) -> ReferralPartner:
-        assert self._redis is not None  # only the real HTTP-driven path (which has a Redis client) reaches here
-        auth = AuthService(self._db, self._redis)
-        await auth.send_otp(mobile=payload.mobile, role=REFERRAL_PARTNER_ROLE, inviter=actor)
-        user = await self._users.find_by_mobile(payload.mobile)
-        assert user is not None  # send_otp just created (or resent to) this exact mobile/role
-
-        partner_code = await generate_id(self._db, IdPrefix.REFERRAL_PARTNER)
-        partner = ReferralPartner(
-            partner_code=partner_code, user_id=user.require_id(), full_name=payload.full_name, mobile=payload.mobile,
-            email=payload.email, business_name=payload.business_name, created_by=actor.require_id(),
+        if actor.role != OWNER or actor.status != ACCOUNT_STATUS_ACTIVE:
+            raise ForbiddenError("Only an active Owner can create Partner accounts.")
+        await self._users.require_available_mobile(payload.mobile)
+        user = User(
+            mobile=payload.mobile, role=REFERRAL_PARTNER_ROLE,
+            status=ACCOUNT_STATUS_ACTIVE, password_hash=hash_password(payload.initial_password),
+            must_change_password=payload.temporary_password, created_by=actor.require_id(),
         )
-        partner_id = await self._partners.insert(partner)
-        await write_audit_log(self._db, event_type=AuditEvent.PARTNER_CREATED, user_id=actor.require_id(), metadata={"partner_id": partner_id})
-        found = await self._partners.find_by_id(partner_id)
-        assert found is not None
-        return found
+        # Business-code gaps on rollback are safe; the code counter is not identity.
+        partner_code = await generate_id(self._db, IdPrefix.REFERRAL_PARTNER)
+        for attempt in range(3):
+            try:
+                async with await self._db.client.start_session() as session, session.start_transaction():
+                    await self._users.require_available_mobile(payload.mobile, session=session)
+                    result = await self._db["users"].insert_one(
+                        user.model_dump(by_alias=True, exclude={"id"}), session=session,
+                    )
+                    partner = ReferralPartner(
+                        partner_code=partner_code, user_id=str(result.inserted_id),
+                        full_name=payload.full_name, mobile=payload.mobile, email=payload.email,
+                        business_name=payload.business_name, created_by=actor.require_id(),
+                    )
+                    result = await self._db["referral_partners"].insert_one(
+                        partner.model_dump(by_alias=True, exclude={"id"}), session=session,
+                    )
+                    partner.id = str(result.inserted_id)
+                    audit = AuditLog(
+                        event_type=AuditEvent.PARTNER_CREATED, user_id=actor.require_id(),
+                        metadata={"partner_id": partner.require_id(), "temporary_password": payload.temporary_password},
+                    )
+                    await self._db["audit_logs"].insert_one(
+                        audit.model_dump(by_alias=True, exclude={"id"}), session=session,
+                    )
+            except DuplicateKeyError as exc:
+                raise ConflictError("This mobile belongs to an existing identity. Owner review is required.") from exc
+            except PyMongoError as exc:
+                if attempt == 2 or not exc.has_error_label("TransientTransactionError"):
+                    raise
+                continue
+            break
+        return partner
 
     async def approve_partner(self, partner_id: str, actor: User) -> ReferralPartner:
         partner = await self.get_partner(partner_id)

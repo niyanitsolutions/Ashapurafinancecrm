@@ -3,7 +3,7 @@ app/constants/ package because these are Auth's own internal vocabulary, not
 cross-cutting keys other features need to reference.
 """
 
-from app.constants.roles import CUSTOMER, EMPLOYEE, OWNER, REFERRAL_PARTNER
+from app.constants.roles import CUSTOMER, EMPLOYEE, OWNER
 
 
 class OtpPurpose:
@@ -16,11 +16,10 @@ class OtpPurpose:
 # Which roles can ever be created via the OTP-invitation flow, and who is authorized to
 # invite each one. There is no public self-signup for any role (see
 # docs/decisions/DECISIONS.md #007, #011) — Owner/Employee are provisioned outside Auth
-# entirely (seed script / future User Management); Customer and Referral Partner are
-# created only when an already-authenticated staff member invites them.
+# entirely. Only Customers use invitations; Partner accounts are now provisioned
+# with an initial password through the Owner-only Partner creation API.
 INVITER_ROLES_BY_INVITEE_ROLE: dict[str, frozenset[str]] = {
     CUSTOMER: frozenset({OWNER, EMPLOYEE}),
-    REFERRAL_PARTNER: frozenset({OWNER}),
 }
 INVITABLE_ROLES = tuple(INVITER_ROLES_BY_INVITEE_ROLE.keys())
 

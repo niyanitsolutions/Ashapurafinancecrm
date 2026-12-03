@@ -84,7 +84,10 @@ function toQuery(params: Record<string, string | number | undefined>): string {
 
 // ---- Owner: partner lifecycle ----
 
-export function createReferralPartner(payload: { full_name: string; mobile: string; email?: string; business_name?: string }) {
+export function createReferralPartner(payload: {
+  full_name: string; mobile: string; email?: string; business_name?: string;
+  initial_password: string; confirm_password: string; temporary_password: boolean;
+}) {
   return apiRequest<ReferralPartner>("/referral-partners", { method: "POST", body: JSON.stringify(payload) });
 }
 

@@ -1,14 +1,30 @@
 from datetime import datetime
 from typing import Any
 
-from pydantic import BaseModel, EmailStr, Field
+from pydantic import BaseModel, EmailStr, Field, model_validator
+
+from app.security.password import PasswordStr
 
 
 class CreateReferralPartnerRequest(BaseModel):
-    full_name: str
+    full_name: str = Field(min_length=1, max_length=200)
     mobile: str = Field(pattern=r"^[6-9]\d{9}$")
     email: EmailStr | None = None
     business_name: str | None = None
+    initial_password: PasswordStr = Field(repr=False)
+    confirm_password: str = Field(repr=False)
+    temporary_password: bool = False
+
+    @model_validator(mode="after")
+    def validate_account_details(self) -> "CreateReferralPartnerRequest":
+        self.full_name = self.full_name.strip()
+        if not self.full_name:
+            raise ValueError("Full name is required.")
+        if self.initial_password != self.confirm_password:
+            raise ValueError("Password confirmation does not match.")
+        if len(self.initial_password.encode("utf-8")) > 72:
+            raise ValueError("Password must be at most 72 bytes.")
+        return self
 
 
 class ReferralPartnerResponse(BaseModel):

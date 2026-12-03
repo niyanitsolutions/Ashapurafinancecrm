@@ -3,14 +3,14 @@
 named Employee as a delegable actor. Referral Partner self-service reuses the same
 `require_customer`-style plain role check.
 
-As of the Employee Permission Matrix redesign, partner list/detail/create gained a real
+As of the Employee Permission Matrix redesign, partner list/detail gained a real
 `require_permission("referral_partner_management", "partners", action)` gate
 (`_perm()` in router.py) alongside the existing `require_owner` routes — additive only:
 `PermissionEngine.has_permission` unconditionally passes Owner before any grant lookup,
 so Owner's behavior is unchanged; an Employee whose role has been granted
-view/create on `referral_partner_management:partners` gets a first-ever access path
-into this module. `approve`/`deactivate` (lifecycle actions) and all Commission routes
-remain `require_owner`-only, unchanged."""
+view on `referral_partner_management:partners` can read those records. Creation now
+uses `require_owner` exclusively, irrespective of historical create grants.
+`approve`/`deactivate` and all Commission routes remain Owner-only, unchanged."""
 
 from typing import Annotated, Any
 
@@ -41,4 +41,6 @@ def get_referral_partner_management_service(
 def require_referral_partner(current_user: CurrentUserDep) -> User:
     if current_user.role != REFERRAL_PARTNER:
         raise ForbiddenError("This action is restricted to Referral Partners.")
+    if current_user.must_change_password:
+        raise ForbiddenError("Change your temporary password before using the Partner Portal.")
     return current_user

@@ -1,5 +1,5 @@
 """End-to-end tests for Module 7 (Referral Partner Portal): Owner-creates ->
-invite-and-set-password -> Owner-approval-gate lifecycle, Add Lead / View Submitted
+initial-password login -> Owner-approval-gate lifecycle, Add Lead / View Submitted
 Leads with the external (never-internal) status mapping and the "editable until
 processing starts" edit cutoff (docs/decisions/DECISIONS.md), Commission Rules (Owner,
 percentage/flat, product+partner scoping), and the Commission Ledger — including the
@@ -7,6 +7,7 @@ percentage/flat, product+partner scoping), and the Commission Ledger — includi
 must never change that entry's stored amount.
 """
 
+import pytest
 from bson import ObjectId
 
 from app.features.auth.models import ACCOUNT_STATUS_ACTIVE
@@ -14,8 +15,165 @@ from app.features.customer.models import Application
 from app.features.system_settings.models import LeadSource, LoanProduct
 from app.features.workflow_engine.constants import CaseType, LoanStatus
 from app.features.workflow_engine.models import ApplicationWorkflow, LoanCaseDetails
-from app.security.password import hash_password
+from app.security.password import verify_password
 from app.worker.tasks.referral_partner import check_commission_triggers
+
+
+def _account_payload(**updates):
+    return {
+        "full_name": "New Partner", "mobile": "9700000200", "email": "partner@example.com",
+        "initial_password": "PartnerPass1!", "confirm_password": "PartnerPass1!", **updates,
+    }
+
+
+async def test_owner_creates_password_account_without_otp(client, mock_db, owner_headers, monkeypatch):
+    from app.features.auth.service import AuthService
+
+    async def no_otp(*args, **kwargs):
+        raise AssertionError("Partner creation must not issue an OTP")
+
+    monkeypatch.setattr(AuthService, "send_otp", no_otp)
+    response = await client.post("/api/v1/referral-partners", json=_account_payload(), headers=owner_headers)
+    assert response.status_code == 200, response.text
+    partner = response.json()["data"]
+    assert partner["approval_status"] == "pending_approval"
+    user = await mock_db.users.find_one({"mobile": "9700000200"})
+    assert verify_password("PartnerPass1!", user["password_hash"])
+    assert user["status"] == ACCOUNT_STATUS_ACTIVE
+    assert user["role"] == "referral_partner"
+    assert not user["is_mobile_verified"]
+    assert not user["must_change_password"]
+    assert "PartnerPass1!" not in repr(await mock_db.audit_logs.find({}).to_list(None))
+    assert "PartnerPass1!" not in response.text
+    assert "password_hash" not in response.text
+    assert await mock_db.audit_logs.count_documents({"metadata.partner_id": partner["id"]}) == 1
+    headers = await _login(client, "9700000200", "PartnerPass1!")
+    assert (await client.get("/api/v1/referral-partners/me", headers=headers)).status_code == 200
+
+
+async def test_temporary_password_change_and_partner_recovery(client, mock_db, owner_headers):
+    response = await client.post("/api/v1/referral-partners", json=_account_payload(temporary_password=True), headers=owner_headers)
+    assert response.status_code == 200, response.text
+    login = await client.post("/api/v1/auth/login", json={"mobile": "9700000200", "password": "PartnerPass1!"})
+    assert login.status_code == 200, login.text
+    assert login.json()["data"]["must_change_password"] is True
+    headers = {"Authorization": f"Bearer {login.json()['data']['access_token']}"}
+    assert (await client.get("/api/v1/referral-partners/me", headers=headers)).status_code == 403
+    before = await mock_db.users.find_one({"mobile": "9700000200"})
+    rejected = await client.post("/api/v1/auth/change-password", json={"current_password": "PartnerPass1!", "new_password": "PartnerPass1!"}, headers=headers)
+    assert rejected.status_code == 422, rejected.text
+    assert rejected.json()["error"]["code"] == "validation_error"
+    assert rejected.json()["error"]["message"] == "New password must differ from your current password."
+    assert await mock_db.users.find_one({"mobile": "9700000200"}) == before
+    assert before["must_change_password"] is True
+    assert (await client.get("/api/v1/referral-partners/me", headers=headers)).status_code == 403
+    change = await client.post("/api/v1/auth/change-password", json={"current_password": "PartnerPass1!", "new_password": "ChangedPass2!"}, headers=headers)
+    assert change.status_code == 200, change.text
+    user = await mock_db.users.find_one({"mobile": "9700000200"})
+    assert user["password_hash"] != before["password_hash"]
+    assert verify_password("ChangedPass2!", user["password_hash"])
+    assert not verify_password("PartnerPass1!", user["password_hash"])
+    assert not user["must_change_password"]
+    assert (await client.get("/api/v1/referral-partners/me", headers=headers)).status_code == 200
+    forgot = await client.post("/api/v1/auth/forgot-password", json={"mobile": "9700000200"})
+    assert forgot.status_code == 200, forgot.text
+    otp = forgot.json()["data"]["dev_otp"]
+    verified = await client.post("/api/v1/auth/verify-otp", json={"mobile": "9700000200", "otp": otp, "purpose": "forgot_password"})
+    assert verified.status_code == 200, verified.text
+    reset = await client.post("/api/v1/auth/reset-password", json={"otp_verified_token": verified.json()["data"]["otp_verified_token"], "new_password": "RecoveredPass3!"})
+    assert reset.status_code == 200, reset.text
+    await _login(client, "9700000200", "RecoveredPass3!")
+
+
+@pytest.mark.parametrize("updates", [
+    {"initial_password": "weak", "confirm_password": "weak"},
+    {"confirm_password": "Mismatch1!"},
+    {"mobile": "12345"}, {"full_name": "   "},
+    {"initial_password": "Aa1!" + "é" * 35, "confirm_password": "Aa1!" + "é" * 35},
+])
+async def test_invalid_account_details_leave_no_identity(client, mock_db, owner_headers, updates):
+    response = await client.post("/api/v1/referral-partners", json=_account_payload(**updates), headers=owner_headers)
+    assert response.status_code == 422, response.text
+    assert "PartnerPass1!" not in response.text
+    assert await mock_db.users.count_documents({"role": "referral_partner"}) == 0
+    assert await mock_db.referral_partners.count_documents({}) == 0
+
+
+@pytest.mark.parametrize("role,deleted,formatted", [
+    ("customer", False, False), ("employee", False, False),
+    ("referral_partner", False, False), ("customer", True, False),
+    ("customer", False, True),
+])
+async def test_existing_identity_is_never_replaced(client, mock_db, owner_headers, role, deleted, formatted):
+    from app.features.auth.models import User
+
+    user = User(mobile="9700000200", role=role, password_hash="existing-hash", is_deleted=deleted)
+    doc = user.model_dump(by_alias=True, exclude={"id"})
+    if formatted:
+        doc["mobile"] = "+91 97000 00200"
+    result = await mock_db.users.insert_one(doc)
+    before = await mock_db.users.find_one({"_id": result.inserted_id})
+    response = await client.post("/api/v1/referral-partners", json=_account_payload(), headers=owner_headers)
+    assert response.status_code == 409, response.text
+    assert await mock_db.users.find_one({"_id": result.inserted_id}) == before
+    assert await mock_db.referral_partners.count_documents({}) == 0
+
+
+async def test_retry_does_not_duplicate_partner_or_reset_password(client, mock_db, owner_headers):
+    first = await client.post("/api/v1/referral-partners", json=_account_payload(), headers=owner_headers)
+    assert first.status_code == 200, first.text
+    second = await client.post("/api/v1/referral-partners", json=_account_payload(initial_password="DifferentPass2!", confirm_password="DifferentPass2!"), headers=owner_headers)
+    assert second.status_code == 409, second.text
+    assert await mock_db.referral_partners.count_documents({}) == 1
+    await _login(client, "9700000200", "PartnerPass1!")
+
+
+async def test_unauthenticated_partner_creation_denied(client):
+    response = await client.post("/api/v1/referral-partners", json=_account_payload())
+    assert response.status_code == 401, response.text
+
+
+async def test_old_creation_payload_cannot_issue_an_invitation(client, mock_db, owner_headers):
+    response = await client.post(
+        "/api/v1/referral-partners", json={"full_name": "Old Invite", "mobile": "9700000800"}, headers=owner_headers,
+    )
+    assert response.status_code == 422, response.text
+    assert await mock_db.users.count_documents({"mobile": "9700000800"}) == 0
+    assert await mock_db.referral_partners.count_documents({}) == 0
+
+
+async def test_existing_partner_account_and_profile_remain_unchanged(client, mock_db, owner_headers):
+    from app.features.auth.models import User
+    from app.features.referral_partner_management.models import ReferralPartner
+    from app.security.password import hash_password
+
+    user = User(mobile="9700000600", role="referral_partner", password_hash=hash_password("LegacyPass1!"))
+    result = await mock_db.users.insert_one(user.model_dump(by_alias=True, exclude={"id"}))
+    partner = ReferralPartner(
+        user_id=str(result.inserted_id), mobile=user.mobile,
+        full_name="Existing Partner", partner_code="AFS-REF-EXISTING", approval_status="active",
+    )
+    result = await mock_db.referral_partners.insert_one(partner.model_dump(by_alias=True, exclude={"id"}))
+    before = await mock_db.referral_partners.find_one({"_id": result.inserted_id})
+    headers = await _login(client, user.mobile, "LegacyPass1!")
+    assert (await client.get("/api/v1/referral-partners/me", headers=headers)).status_code == 200
+    denied = await client.post("/api/v1/referral-partners", json=_account_payload(), headers=headers)
+    assert denied.status_code == 403, denied.text
+    conflict = await client.post("/api/v1/referral-partners", json=_account_payload(mobile=user.mobile), headers=owner_headers)
+    assert conflict.status_code == 409, conflict.text
+    assert await mock_db.referral_partners.find_one({"_id": result.inserted_id}) == before
+
+
+async def test_creation_service_rejects_non_owner_even_without_router(mock_db):
+    from app.core.exceptions import ForbiddenError
+    from app.features.auth.models import User
+    from app.features.referral_partner_management.schemas import CreateReferralPartnerRequest
+    from app.features.referral_partner_management.service import ReferralPartnerManagementService
+
+    actor = User(id=str(ObjectId()), mobile="9700000700", role="employee")
+    with pytest.raises(ForbiddenError):
+        await ReferralPartnerManagementService(mock_db).create_partner(CreateReferralPartnerRequest(**_account_payload()), actor)
+    assert await mock_db.users.count_documents({}) == 0
 
 
 async def _seed_referral_source_and_loan_product(mock_db) -> dict:
@@ -44,20 +202,14 @@ async def _login(client, mobile, password):
 
 
 async def _create_and_approve_partner(client, mock_db, owner_headers, *, mobile="9700000001", password="PartnerPass1!") -> tuple[dict, dict]:
-    """Owner creates a Referral Partner (invite path — a real `users` row is created
-    pending_password). Tests don't re-exercise Auth's own OTP mechanism (already covered
-    by test_auth.py) — the invited user's password is set directly in mock_db, the same
-    shortcut `_seed_staff_user` (conftest.py) already takes for Owner/Employee. Returns
-    (partner_response, partner_headers), already Owner-approved."""
+    """Create through the real Owner API, approve and log in without editing identity data."""
     r = await client.post(
-        "/api/v1/referral-partners", json={"full_name": "Referral Co", "mobile": mobile, "business_name": "Referral Co Pvt Ltd"}, headers=owner_headers
+        "/api/v1/referral-partners", json={"full_name": "Referral Co", "mobile": mobile, "business_name": "Referral Co Pvt Ltd", "initial_password": password, "confirm_password": password}, headers=owner_headers
     )
     assert r.status_code == 200, r.text
     partner = r.json()["data"]
     assert partner["approval_status"] == "pending_approval"
     assert partner["partner_code"].startswith("AFS-REF-")
-
-    await mock_db["users"].update_one({"mobile": mobile}, {"$set": {"password_hash": hash_password(password), "status": ACCOUNT_STATUS_ACTIVE}})
 
     r = await client.post(f"/api/v1/referral-partners/{partner['id']}/approve", json={}, headers=owner_headers)
     assert r.status_code == 200, r.text
@@ -71,13 +223,10 @@ async def _create_and_approve_partner(client, mock_db, owner_headers, *, mobile=
 
 
 async def test_partner_approval_lifecycle_and_pre_approval_restrictions(client, mock_db, owner_headers, employee_headers):
-    r = await client.post("/api/v1/referral-partners", json={"full_name": "New Partner", "mobile": "9700000002"}, headers=owner_headers)
+    r = await client.post("/api/v1/referral-partners", json={"full_name": "New Partner", "mobile": "9700000002", "initial_password": "PartnerPass1!", "confirm_password": "PartnerPass1!"}, headers=owner_headers)
     assert r.status_code == 200, r.text
     partner = r.json()["data"]
 
-    await mock_db["users"].update_one(
-        {"mobile": "9700000002"}, {"$set": {"password_hash": hash_password("PartnerPass1!"), "status": ACCOUNT_STATUS_ACTIVE}}
-    )
     partner_headers = await _login(client, "9700000002", "PartnerPass1!")
 
     # Login works before approval; portal actions don't.
@@ -92,9 +241,7 @@ async def test_partner_approval_lifecycle_and_pre_approval_restrictions(client, 
     )
     assert r.status_code == 403, r.text
 
-    # Approve/deactivate stay Owner-only always. Create now also accepts a permitted
-    # Employee (see test_employee_granted_partner_create_via_role below) — this
-    # `employee_headers` actor holds zero grants, so it's still denied here.
+    # Creation and lifecycle actions stay Owner-only, irrespective of matrix grants.
     r = await client.post("/api/v1/referral-partners", json={"full_name": "X", "mobile": "9700000099"}, headers=employee_headers)
     assert r.status_code == 403, r.text
     r = await client.post(f"/api/v1/referral-partners/{partner['id']}/approve", json={}, headers=employee_headers)
@@ -355,30 +502,20 @@ async def test_employee_granted_partner_view_via_role(client, mock_db, owner_hea
     assert r.status_code == 200, r.text
 
 
-async def test_employee_granted_partner_create_permission_still_blocked_by_auth_invite_rule(client, mock_db, owner_headers, master_data):
-    """The router-level `referral_partner_management:partners:create` grant is real and
-    reachable (proven by test_employee_denied_partner_list_without_permission passing
-    without it), but `POST /referral-partners` also goes through Auth's own, separate,
-    frozen invite-role check (`INVITER_ROLES_BY_INVITEE_ROLE[REFERRAL_PARTNER] ==
-    {OWNER}`, auth/constants.py) — deliberately untouched, per the "no Auth changes"
-    scope boundary. So today a Create grant on this row is real router-level scaffolding
-    that reaches the endpoint but still can't complete the invite; same class of no-op
-    as Customer's `create` action (see customer/router.py notes) until/unless a product
-    decision widens the Auth invite-role set for Referral Partner.
-
-    Granted with `view` alongside `create` — View->Create/Edit hierarchy (View must be
-    granted for Create/Edit to take effect) means a `create`-only grant would now be
-    rejected by `set_role_permissions` itself, before ever reaching this test's actual
-    target (Auth's invite-role check)."""
+async def test_employee_granted_partner_create_permission_still_blocked_by_owner_gate(client, mock_db, owner_headers, master_data):
+    """Historical view/create grants retain read access but cannot provision accounts."""
     employee = await _create_employee(client, owner_headers, master_data, "9500000103", "create.partner@example.com")
     headers = await _login(client, "9500000103", "InitialPass1!")
     await _grant_partner_permission(client, owner_headers, employee["id"], ["view", "create"])
 
     r = await client.post(
-        "/api/v1/referral-partners", json={"full_name": "Employee-Created Partner", "mobile": "9700000103"}, headers=headers
+        "/api/v1/referral-partners", json={"full_name": "Employee-Created Partner", "mobile": "9700000103", "initial_password": "PartnerPass1!", "confirm_password": "PartnerPass1!"}, headers=headers
     )
     assert r.status_code == 403, r.text
-    assert "cannot invite" in r.json()["error"]["message"]
+    assert "Owner" in r.json()["error"]["message"]
+    assert await mock_db.users.count_documents({"mobile": "9700000103"}) == 0
+    assert await mock_db.referral_partners.count_documents({}) == 0
+    assert (await client.get("/api/v1/referral-partners", headers=headers)).status_code == 200
 
 
 async def test_employee_cannot_approve_or_deactivate_partner_via_basic_grant(client, mock_db, owner_headers, master_data):
@@ -399,5 +536,5 @@ async def test_owner_partner_management_unaffected_by_new_permission_dependency(
     # for Owner.
     r = await client.get("/api/v1/referral-partners", headers=owner_headers)
     assert r.status_code == 200, r.text
-    r = await client.post("/api/v1/referral-partners", json={"full_name": "Owner Direct", "mobile": "9700000105"}, headers=owner_headers)
+    r = await client.post("/api/v1/referral-partners", json={"full_name": "Owner Direct", "mobile": "9700000105", "initial_password": "PartnerPass1!", "confirm_password": "PartnerPass1!"}, headers=owner_headers)
     assert r.status_code == 200, r.text

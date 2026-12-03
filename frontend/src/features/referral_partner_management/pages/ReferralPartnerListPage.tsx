@@ -8,6 +8,8 @@ import { ConfirmDialog } from "@/components/overlays/ConfirmDialog";
 import { Modal } from "@/components/overlays/Modal";
 import { Pagination } from "@/components/tables/Pagination";
 import { usePermissions } from "@/features/access_control/usePermissions";
+import { isPasswordStrong, PasswordStrengthChecklist } from "@/features/auth/components/PasswordStrengthChecklist";
+import { Icon } from "@/theme/icons";
 import { useListDelete } from "@/features/bin/useListDelete";
 import { getErrorMessage } from "@/features/customer/errors";
 import {
@@ -24,17 +26,37 @@ function CreatePartnerModal({ onClose, onSaved }: { onClose: () => void; onSaved
   const [fullName, setFullName] = useState("");
   const [mobile, setMobile] = useState("");
   const [email, setEmail] = useState("");
-  const [businessName, setBusinessName] = useState("");
+  const [password, setPassword] = useState("");
+  const [confirmPassword, setConfirmPassword] = useState("");
+  const [showPassword, setShowPassword] = useState(false);
+  const [temporaryPassword, setTemporaryPassword] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [isSubmitting, setIsSubmitting] = useState(false);
 
   const onSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     setError(null);
+    if (!fullName.trim()) {
+      setError("Full name is required.");
+      return;
+    }
+    if (!isPasswordStrong(password) || new TextEncoder().encode(password).length > 72) {
+      setError("Password must meet the requirements below and be at most 72 bytes.");
+      return;
+    }
+    if (password !== confirmPassword) {
+      setError("Password confirmation does not match.");
+      return;
+    }
     setIsSubmitting(true);
     try {
-      await createReferralPartner({ full_name: fullName, mobile, email: email || undefined, business_name: businessName || undefined });
-      onSaved("Referral Partner created and invited.");
+      await createReferralPartner({
+        full_name: fullName.trim(), mobile, email: email || undefined,
+        initial_password: password, confirm_password: confirmPassword, temporary_password: temporaryPassword,
+      });
+      setPassword("");
+      setConfirmPassword("");
+      onSaved(`Partner account created. They can log in with mobile ${mobile} and the initial password you set${temporaryPassword ? "; a password change is required on first login" : ""}. Referrals remain blocked until approval.`);
     } catch (err) {
       setError(getErrorMessage(err));
     } finally {
@@ -45,16 +67,16 @@ function CreatePartnerModal({ onClose, onSaved }: { onClose: () => void; onSaved
   return (
     <Modal
       open
-      onClose={onClose}
-      title="Create Referral Partner"
-      description="Sends a signup invite (OTP) to the given mobile number. They can set a password right away, but can't submit leads until approved."
+      onClose={() => { if (!isSubmitting) onClose(); }}
+      title="Create Partner Account"
+      description="Set an initial password and share it securely with the Partner. The account starts pending approval."
       footer={
         <>
-          <Button variant="secondary" size="sm" onClick={onClose}>
+          <Button variant="secondary" size="sm" onClick={onClose} disabled={isSubmitting}>
             Cancel
           </Button>
           <Button type="submit" form="create-partner-form" size="sm" loading={isSubmitting}>
-            Create &amp; Invite
+            Create Account
           </Button>
         </>
       }
@@ -62,19 +84,36 @@ function CreatePartnerModal({ onClose, onSaved }: { onClose: () => void; onSaved
       <form id="create-partner-form" onSubmit={onSubmit}>
         <ErrorBanner message={error} />
         <div className="grid grid-cols-1 gap-x-4 sm:grid-cols-2">
-          <FormField label="Full Name" value={fullName} onChange={(e) => setFullName(e.target.value)} required />
-          <FormField label="Mobile" value={mobile} onChange={(e) => setMobile(e.target.value)} required />
-          <FormField label="Email (optional)" type="email" value={email} onChange={(e) => setEmail(e.target.value)} />
-          <FormField label="Business Name (optional)" value={businessName} onChange={(e) => setBusinessName(e.target.value)} />
+          <FormField label="Full Name" value={fullName} onChange={(e) => setFullName(e.target.value)} maxLength={200} disabled={isSubmitting} required />
+          <FormField label="Mobile Number" type="tel" inputMode="numeric" pattern="[6-9][0-9]{9}" maxLength={10} value={mobile} onChange={(e) => setMobile(e.target.value)} disabled={isSubmitting} required />
+          <FormField label="Email Address (optional)" type="email" value={email} onChange={(e) => setEmail(e.target.value)} disabled={isSubmitting} />
         </div>
+        <div className="relative">
+          <FormField label="Initial Password" type={showPassword ? "text" : "password"} autoComplete="new-password" value={password} onChange={(e) => { setPassword(e.target.value); setTemporaryPassword(false); }} className="pr-12" disabled={isSubmitting} required />
+          <button type="button" aria-label={showPassword ? "Hide passwords" : "Show passwords"} aria-pressed={showPassword} className="absolute right-3 top-9 text-text/60" onClick={() => setShowPassword(!showPassword)}>
+            <Icon name={showPassword ? "eye-off" : "eye"} />
+          </button>
+        </div>
+        <PasswordStrengthChecklist password={password} />
+        <FormField label="Confirm Password" type={showPassword ? "text" : "password"} autoComplete="new-password" value={confirmPassword} onChange={(e) => setConfirmPassword(e.target.value)} disabled={isSubmitting} required />
+        <Button type="button" variant="secondary" size="sm" disabled={isSubmitting} onClick={() => {
+          setError(null);
+          const random = crypto.getRandomValues(new Uint8Array(18));
+          const generated = `Aa1!${Array.from(random, (n) => n.toString(16).padStart(2, "0")).join("")}`;
+          setPassword(generated);
+          setConfirmPassword(generated);
+          setTemporaryPassword(true);
+          setShowPassword(true);
+        }}>Generate Temporary Password</Button>
+        {temporaryPassword && <p className="mt-2 text-sm text-text/60">The Partner must change this temporary password on first login. Copy it now and share it securely; it cannot be retrieved later.</p>}
       </form>
     </Modal>
   );
 }
 
 export function ReferralPartnerListPage() {
-  const { can, isOwner } = usePermissions();
-  const canCreate = can("referral_partner_management:partners", "create");
+  const { isOwner } = usePermissions();
+  const canCreate = isOwner;
   const [reloadKey, setReloadKey] = useState(0);
   const del = useListDelete("referral_partners", () => setReloadKey((k) => k + 1));
   const [items, setItems] = useState<ReferralPartner[]>([]);
@@ -118,7 +157,7 @@ export function ReferralPartnerListPage() {
     <SimplePageLayout
       title="Channel Partners"
       subtitle="Manage the partners who refer leads to you, and their approval status."
-      actions={canCreate ? <Button size="sm" onClick={() => setIsCreateOpen(true)}>+ Create Referral Partner</Button> : undefined}
+      actions={canCreate ? <Button size="sm" onClick={() => setIsCreateOpen(true)}>+ Create Partner Account</Button> : undefined}
     >
       {message && <p className="mb-4 text-sm text-success">{message}</p>}
       <ErrorBanner message={error} />
@@ -139,7 +178,7 @@ export function ReferralPartnerListPage() {
           icon="referral"
           title="No channel partners yet"
           description="Add your first channel partner to start tracking their referred leads and commissions."
-          primaryAction={canCreate ? { label: "+ Create Referral Partner", onClick: () => setIsCreateOpen(true) } : undefined}
+          primaryAction={canCreate ? { label: "+ Create Partner Account", onClick: () => setIsCreateOpen(true) } : undefined}
         />
       ) : (
         <div className="bg-card border border-border rounded-card shadow-card overflow-x-auto">
@@ -215,7 +254,7 @@ export function ReferralPartnerListPage() {
 
       <Pagination page={page} totalPages={totalPages} totalItems={total} pageSize={PAGE_SIZE} itemLabel="partners" onPageChange={setPage} />
 
-      {isCreateOpen && (
+      {isCreateOpen && canCreate && (
         <CreatePartnerModal
           onClose={() => setIsCreateOpen(false)}
           onSaved={(successMessage) => {

@@ -42,9 +42,8 @@ def _perm(action: str) -> Any:
     return require_permission("referral_partner_management", "partners", action)
 
 
-# Additive to OwnerDep, not a replacement — see dependencies.py's module docstring.
+# List/detail retain the matrix view gate; account creation uses OwnerDep.
 PartnerViewDep = Annotated[User, _perm("view")]
-PartnerCreateDep = Annotated[User, _perm("create")]
 
 
 # ---------------------------------------------------------------------- Referral Partner self-service
@@ -106,7 +105,7 @@ async def list_own_commission_entries(
 
 
 @router.post("/referral-partners")
-async def create_partner(payload: CreateReferralPartnerRequest, service: ServiceDep, actor: PartnerCreateDep) -> ApiResponse[ReferralPartnerResponse]:
+async def create_partner(payload: CreateReferralPartnerRequest, service: ServiceDep, actor: OwnerDep) -> ApiResponse[ReferralPartnerResponse]:
     partner = await service.create_partner(payload, actor)
     return ApiResponse[ReferralPartnerResponse].ok(mappers.partner_to_response(partner))
 

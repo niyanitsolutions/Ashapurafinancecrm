@@ -14,7 +14,13 @@ from redis.asyncio import Redis
 
 from app.config.security import get_security_policy
 from app.config.settings import get_settings
-from app.core.exceptions import ConflictError, ForbiddenError, NotFoundError, UnauthorizedError
+from app.core.exceptions import (
+    ConflictError,
+    ForbiddenError,
+    NotFoundError,
+    UnauthorizedError,
+    ValidationError,
+)
 from app.features.auth import lockout_service, otp_service
 from app.features.auth.constants import (
     INVITABLE_ROLES,
@@ -266,6 +272,8 @@ class AuthService:
             raise ForbiddenError("This account uses a PIN. Use Forgot PIN to change it.")
         if user is None or user.password_hash is None or not verify_password(current_password, user.password_hash):
             raise InvalidCredentialsError("Current password is incorrect.")
+        if verify_password(new_password, user.password_hash):
+            raise ValidationError("New password must differ from your current password.")
 
         changes = (
             {

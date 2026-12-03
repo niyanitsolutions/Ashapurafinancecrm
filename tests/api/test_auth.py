@@ -98,16 +98,17 @@ async def test_employee_can_invite_customer_but_not_referral_partner(client, emp
         json={"mobile": REFERRAL_MOBILE, "role": "referral_partner"},
         headers=employee_headers,
     )
-    assert r.status_code == 403, r.text
-    assert r.json()["error"]["code"] == "forbidden"
+    assert r.status_code == 422, r.text
+    assert r.json()["error"]["code"] == "invalid_role_for_signup"
 
 
-async def test_owner_can_invite_referral_partner(client, owner_headers):
-    otp = await _invite(client, owner_headers, REFERRAL_MOBILE, "referral_partner")
-    body = await _complete_signup(client, REFERRAL_MOBILE, otp, "PartnerPass1!")
-    assert body["is_new_user"] is True
-    tokens = await _login(client, REFERRAL_MOBILE, "PartnerPass1!")
-    assert tokens["role"] == "referral_partner"
+async def test_owner_cannot_use_retired_partner_invitation(client, owner_headers, mock_db):
+    r = await client.post(
+        "/api/v1/auth/send-otp", json={"mobile": REFERRAL_MOBILE, "role": "referral_partner"}, headers=owner_headers,
+    )
+    assert r.status_code == 422, r.text
+    assert r.json()["error"]["code"] == "invalid_role_for_signup"
+    assert await mock_db.users.count_documents({"mobile": REFERRAL_MOBILE}) == 0
 
 
 async def test_send_otp_already_registered(client, owner_headers):
@@ -208,7 +209,7 @@ async def test_forgot_password_unknown_mobile_is_silent(client):
 
 
 async def test_reset_password_ticket_is_single_use(client, owner_headers):
-    otp = await _invite(client, owner_headers, REFERRAL_MOBILE, "referral_partner")
+    otp = await _invite(client, owner_headers, REFERRAL_MOBILE, "customer")
     r = await client.post(
         "/api/v1/auth/verify-otp",
         json={"mobile": REFERRAL_MOBILE, "otp": otp, "purpose": "signup"},
@@ -250,6 +251,36 @@ async def test_change_password_success(client, owner_headers):
         "/api/v1/auth/login", json={"mobile": CUSTOMER_MOBILE, "password": "SuperSecret1!"}
     )
     assert r.status_code == 401
+    await _login(client, CUSTOMER_MOBILE, "SuperSecret2!")
+
+
+async def test_normal_password_change_rejects_reuse_without_mutating_account(client, mock_db, owner_headers):
+    await _signup_customer(client, owner_headers)
+    tokens = await _login(client, CUSTOMER_MOBILE, "SuperSecret1!")
+    headers = {"Authorization": f"Bearer {tokens['access_token']}"}
+    before = await mock_db.users.find_one({"mobile": CUSTOMER_MOBILE})
+    audit_count = await mock_db.audit_logs.count_documents({"event_type": "password_change"})
+
+    rejected = await client.post(
+        "/api/v1/auth/change-password",
+        json={"current_password": "SuperSecret1!", "new_password": "SuperSecret1!"}, headers=headers,
+    )
+    assert rejected.status_code == 422, rejected.text
+    assert rejected.json()["error"]["code"] == "validation_error"
+    assert rejected.json()["error"]["message"] == "New password must differ from your current password."
+    assert await mock_db.users.find_one({"mobile": CUSTOMER_MOBILE}) == before
+    assert before["must_change_password"] is False
+    assert await mock_db.audit_logs.count_documents({"event_type": "password_change"}) == audit_count
+    await _login(client, CUSTOMER_MOBILE, "SuperSecret1!")
+
+    changed = await client.post(
+        "/api/v1/auth/change-password",
+        json={"current_password": "SuperSecret1!", "new_password": "SuperSecret2!"}, headers=headers,
+    )
+    assert changed.status_code == 200, changed.text
+    after = await mock_db.users.find_one({"mobile": CUSTOMER_MOBILE})
+    assert after["password_hash"] != before["password_hash"]
+    assert after["must_change_password"] is False
     await _login(client, CUSTOMER_MOBILE, "SuperSecret2!")
 
 

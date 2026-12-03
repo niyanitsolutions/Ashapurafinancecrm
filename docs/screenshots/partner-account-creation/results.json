@@ -1,0 +1,23 @@
+[
+  {
+    "width": 390,
+    "owner_created": true,
+    "employee_denied": true,
+    "partner_changed_password": true,
+    "horizontal_overflow": false
+  },
+  {
+    "width": 768,
+    "owner_created": true,
+    "employee_denied": true,
+    "partner_changed_password": true,
+    "horizontal_overflow": false
+  },
+  {
+    "width": 1366,
+    "owner_created": true,
+    "employee_denied": true,
+    "partner_changed_password": true,
+    "horizontal_overflow": false
+  }
+]
