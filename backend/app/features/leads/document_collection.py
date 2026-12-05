@@ -50,10 +50,19 @@ class CollectionFilters(BaseModel):
 
 
 def lookup(collection: str, local: str, alias: str) -> list[dict[str, Any]]:
+    return lookups((collection, local, alias))
+
+
+def lookups(*joins: tuple[str, str, str]) -> list[dict[str, Any]]:
+    """Batch independent joins to stay within the production 50-stage limit.
+
+    Resolve aliases together only after all lookups. Joins whose local field uses
+    another alias must remain in a later batch.
+    """
     return [
         {
             "$set": {
-                "_join": {
+                ("_join" if len(joins) == 1 else "_join_" + alias): {
                     "$convert": {
                         "input": "$" + local,
                         "to": "objectId",
@@ -61,17 +70,18 @@ def lookup(collection: str, local: str, alias: str) -> list[dict[str, Any]]:
                         "onNull": None,
                     }
                 }
+                for _, local, alias in joins
             }
         },
-        {
+        *({
             "$lookup": {
                 "from": collection,
-                "localField": "_join",
+                "localField": "_join" if len(joins) == 1 else "_join_" + alias,
                 "foreignField": "_id",
                 "as": alias,
             }
-        },
-        {"$set": {alias: {"$arrayElemAt": ["$" + alias, 0]}}},
+        } for collection, _, alias in joins),
+        {"$set": {alias: {"$arrayElemAt": ["$" + alias, 0]} for _, _, alias in joins}},
     ]
 
 
@@ -224,10 +234,12 @@ async def pipeline(
             }
         }
     ]
-    p += lookup("employees", "assigned_to", "employee")
-    p += lookup("loan_products", "product_id", "loan_product")
-    p += lookup("referral_partners", "partner_attribution.partner_id", "referral_partner")
-    p += lookup("insurance_products", "product_id", "insurance_product")
+    p += lookups(
+        ("employees", "assigned_to", "employee"),
+        ("loan_products", "product_id", "loan_product"),
+        ("referral_partners", "partner_attribution.partner_id", "referral_partner"),
+        ("insurance_products", "product_id", "insurance_product"),
+    )
     p += [
         {
             "$lookup": {
@@ -349,10 +361,12 @@ async def pipeline(
             }
         },
     ]
-    p += lookup("lead_sources", "lead.source_id", "source")
-    p += lookup("branches", "employee.branch_id", "branch")
-    p += lookup("designations", "employee.designation_id", "designation")
-    p += lookup("users", "assigned_by", "assigner_user")
+    p += lookups(
+        ("lead_sources", "lead.source_id", "source"),
+        ("branches", "employee.branch_id", "branch"),
+        ("designations", "employee.designation_id", "designation"),
+        ("users", "assigned_by", "assigner_user"),
+    )
     p += [
         {
             "$lookup": {
