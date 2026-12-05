@@ -30,3 +30,11 @@ Marked "ready" per the original brief but the concrete use case isn't defined ye
 ## Two-Factor Authentication
 
 Not implemented; `security/` is structured (separate OTP/JWT/token/hashing modules) so adding a 2FA step later composes with existing primitives rather than requiring a rewrite.
+
+## Partner Portal controls (2026-12-03)
+
+Owner dependencies enforce account creation, KYC review/configuration and financial mutations. Partner dependencies enforce temporary-password replacement, own-record access, current KYC, account activation and current agreement acceptance. Hash verification rejects password reuse before saving or clearing the forced-change flag. Existing Employee grants are unchanged.
+
+KYC answers and documents use authenticated encryption; S3 objects remain private with server-side encryption. Ordinary responses mask bank/PAN fields; Owner reveal is audited. PDF passwords are transient, parsed content is validated, document downloads are authorized and retention deadlines apply before cleanup. Signature draw/upload is supported. Manual KYC does not verify government or bank ownership. No antivirus or automatic bank transfer integration is claimed.
+
+Production requires private bucket/IAM and version-delete permissions, encryption-key custody, approved retention/consent terms, and scheduled retention/agreement notification workers. Mongo transactions require a replica set/mongos; standalone writes have no fallback. Read [implementation report](PARTNER_PORTAL_IMPLEMENTATION_REPORT.md) before staging or cutover.

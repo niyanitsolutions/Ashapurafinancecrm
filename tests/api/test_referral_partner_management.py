@@ -9,14 +9,22 @@ must never change that entry's stored amount.
 
 import pytest
 from bson import ObjectId
+from test_partner_kyc import approve_existing_partner_kyc, private_store  # noqa: F401
 
 from app.features.auth.models import ACCOUNT_STATUS_ACTIVE
 from app.features.customer.models import Application
+from app.features.leads.models import Lead
+from app.features.referral_partner_management.models import ReferralLead
 from app.features.system_settings.models import LeadSource, LoanProduct
 from app.features.workflow_engine.constants import CaseType, LoanStatus
 from app.features.workflow_engine.models import ApplicationWorkflow, LoanCaseDetails
 from app.security.password import verify_password
 from app.worker.tasks.referral_partner import check_commission_triggers
+
+
+@pytest.fixture(autouse=True)
+def partner_kyc_storage(private_store):
+    return private_store
 
 
 def _account_payload(**updates):
@@ -184,6 +192,21 @@ async def _seed_referral_source_and_loan_product(mock_db) -> dict:
     return {"source_id": str(source_id), "product_category": "loan", "product_id": str(product_id)}
 
 
+async def _seed_historical_referral(mock_db, partner_id, refs, *, full_name, mobile, remarks=None):
+    """Preserve legacy-history coverage without invoking the retired creation API.
+
+    Authorized by the user on 2026-12-03; all existing read/edit/status/commission
+    assertions below remain. New creation is exercised by test_partner_referrals.
+    """
+    lead = Lead(lead_code=f"AFS-LEAD-HIST-{mobile}", full_name=full_name, mobile=mobile,
+                source_id=refs["source_id"], product_category=refs["product_category"],
+                product_id=refs["product_id"], remarks=remarks)
+    lead_id = (await mock_db.leads.insert_one(lead.model_dump(by_alias=True, exclude={"id"}))).inserted_id
+    mapping = ReferralLead(partner_id=partner_id, lead_id=str(lead_id))
+    await mock_db.referral_leads.insert_one(mapping.model_dump(by_alias=True, exclude={"id"}))
+    return str(lead_id)
+
+
 async def _create_employee(client, owner_headers, master_data, mobile, email):
     payload = {
         "mobile": mobile, "initial_password": "InitialPass1!", "first_name": "Staff", "last_name": "Member", "email": email,
@@ -210,6 +233,8 @@ async def _create_and_approve_partner(client, mock_db, owner_headers, *, mobile=
     partner = r.json()["data"]
     assert partner["approval_status"] == "pending_approval"
     assert partner["partner_code"].startswith("AFS-REF-")
+
+    await approve_existing_partner_kyc(client, owner_headers, partner, password)
 
     r = await client.post(f"/api/v1/referral-partners/{partner['id']}/approve", json={}, headers=owner_headers)
     assert r.status_code == 200, r.text
@@ -248,6 +273,9 @@ async def test_partner_approval_lifecycle_and_pre_approval_restrictions(client, 
     assert r.status_code == 403, r.text
 
     r = await client.post(f"/api/v1/referral-partners/{partner['id']}/approve", json={}, headers=owner_headers)
+    assert r.status_code == 422, r.text  # Account creation is not document KYC.
+    await approve_existing_partner_kyc(client, owner_headers, partner)
+    r = await client.post(f"/api/v1/referral-partners/{partner['id']}/approve", json={}, headers=owner_headers)
     assert r.status_code == 200, r.text
     r = await client.post(f"/api/v1/referral-partners/{partner['id']}/approve", json={}, headers=owner_headers)
     assert r.status_code == 422, r.text  # already active
@@ -271,13 +299,10 @@ async def test_add_lead_view_and_edit_until_processing_starts(client, mock_db, o
     refs = await _seed_referral_source_and_loan_product(mock_db)
     _partner, partner_headers = await _create_and_approve_partner(client, mock_db, owner_headers)
 
-    r = await client.post(
-        "/api/v1/referral-partners/me/leads",
-        json={"full_name": "Prospect One", "mobile": "9800000001", "product_category": refs["product_category"], "product_id": refs["product_id"], "remarks": "hot lead"},
-        headers=partner_headers,
-    )
+    await _seed_historical_referral(mock_db, _partner["id"], refs, full_name="Prospect One", mobile="9800000001", remarks="hot lead")
+    r = await client.get("/api/v1/referral-partners/me/leads", headers=partner_headers)
     assert r.status_code == 200, r.text
-    added = r.json()["data"]
+    added = r.json()["data"][0]
     assert added["external_status"] == "submitted"
     assert added["editable"] is True
     lead_id = added["lead_id"]
@@ -326,13 +351,7 @@ async def test_external_status_approved_and_rejected_never_expose_internal_statu
     _partner, partner_headers = await _create_and_approve_partner(client, mock_db, owner_headers, mobile="9700000003")
 
     async def _add_and_wire_case(mobile: str, current_status: str) -> str:
-        r = await client.post(
-            "/api/v1/referral-partners/me/leads",
-            json={"full_name": "Prospect", "mobile": mobile, "product_category": refs["product_category"], "product_id": refs["product_id"]},
-            headers=partner_headers,
-        )
-        assert r.status_code == 200, r.text
-        lead_id = r.json()["data"]["lead_id"]
+        lead_id = await _seed_historical_referral(mock_db, _partner["id"], refs, full_name="Prospect", mobile=mobile)
 
         application = Application(
             application_code="AFS-APP-TEST", user_id="000000000000000000000001", lead_id=lead_id,
@@ -389,13 +408,7 @@ async def test_commission_rule_crud_entry_creation_and_snapshot_is_immutable(cli
     assert r.status_code == 200, r.text
     assert len(r.json()["data"]) == 1
 
-    r = await client.post(
-        "/api/v1/referral-partners/me/leads",
-        json={"full_name": "Big Ticket", "mobile": "9800000004", "product_category": "loan", "product_id": refs["product_id"]},
-        headers=partner_headers,
-    )
-    assert r.status_code == 200, r.text
-    lead_id = r.json()["data"]["lead_id"]
+    lead_id = await _seed_historical_referral(mock_db, partner["id"], refs, full_name="Big Ticket", mobile="9800000004")
 
     application = Application(
         application_code="AFS-APP-COMM", user_id="000000000000000000000001", lead_id=lead_id,

@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react";
+import { Link } from "react-router-dom";
 import { Button } from "@/components/buttons/Button";
 import { ErrorBanner } from "@/components/forms/ErrorBanner";
 import { FormField } from "@/components/forms/FormField";
@@ -224,15 +225,16 @@ export function ReferralPartnerListPage() {
                     <td className="px-4 py-3">{partner.full_name}</td>
                     <td className="px-4 py-3">{partner.mobile}</td>
                     <td className="px-4 py-3">{partner.business_name || "—"}</td>
-                    <td className="px-4 py-3 capitalize">{partner.approval_status.replace("_", " ")}</td>
+                    <td className="px-4 py-3 capitalize">{partner.approval_status.replace("_", " ")}<span className="block text-xs text-text/60">KYC: {(partner.kyc_status ?? "pending").replaceAll("_", " ")}</span></td>
                     <td className="px-4 py-3">
                       {/* Approve/Deactivate stay Owner-only server-side (no matrix-grantable
                           permission exists for them) — gate on isOwner, not a permission check. */}
                       {isOwner && partner.approval_status !== "active" && (
-                        <button type="button" onClick={() => run(() => approveReferralPartner(partner.id), "Referral Partner approved.")} className="text-primary hover:underline text-xs mr-3">
-                          Approve
+                        <button type="button" disabled={partner.kyc_status !== "approved"} title={partner.kyc_status !== "approved" ? "Approve complete KYC before activation" : "Activate Partner"} onClick={() => run(() => approveReferralPartner(partner.id), "Partner account activated.")} className="text-primary hover:underline text-xs mr-3 disabled:opacity-50">
+                          Activate
                         </button>
                       )}
+                      {isOwner && <><Link className="ml-3 text-xs text-primary underline" to={`/referral-partners/kyc-review?partner_id=${partner.id}`}>KYC Review</Link><Link className="ml-3 text-xs text-primary underline" to={`/referral-partners/${partner.id}/settings`}>Referral Settings</Link></>}
                       {isOwner && partner.approval_status !== "deactivated" && (
                         <button type="button" onClick={() => setDeactivateTarget(partner)} className="text-danger hover:underline text-xs">
                           Deactivate

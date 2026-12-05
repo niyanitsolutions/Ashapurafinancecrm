@@ -151,6 +151,7 @@ def _is_blank(value: Any) -> bool:
 class CustomerService:
     def __init__(self, db: AsyncIOMotorDatabase[Any], redis: Redis) -> None:
         self._db = db
+        self._redis = redis
         self._customers = CustomerRepository(db)
         self._applications = ApplicationRepository(db)
         self._documents = ApplicationDocumentRepository(db)
@@ -865,8 +866,21 @@ class CustomerService:
         self, *, user_id: str, customer_id: str | None, lead_id: str | None, product_category: str, product_id: str,
         form_definition: ApplicationFormDefinition, actor: User, initial_assigned_to: str | None = None,
         request_key: str | None = None,
+        partner_attribution: dict[str, Any] | None = None,
     ) -> Application:
         from pymongo.errors import DuplicateKeyError
+        from app.features.referral_partner_management.session_db import PartnerSessionDB
+
+        # Resume an existing attributed referral without changing the ordinary
+        # Customer creation path or writing Partner concurrency fences. New
+        # attributed referrals are composed by PartnerPortalService in its session.
+        if actor.role == CUSTOMER and product_category == "loan" and lead_id is None and partner_attribution is None:
+            async for row in self._db.applications.find({"user_id": user_id, "product_id": product_id, "is_deleted": False, "partner_attribution.partner_id": {"$exists": True}}).sort("created_at", -1):
+                closed = await self._db.application_workflows.find_one({"application_id": str(row["_id"]), "is_deleted": False, "current_status": {"$in": ["disbursed", "rejected"]}})
+                if not closed:
+                    return Application.model_validate(row)
+        if partner_attribution is not None and not isinstance(self._db, PartnerSessionDB):
+            raise ValidationError("Partner-attributed creation requires the authorized Partner transaction.")
         if lead_id and initial_assigned_to is None:
             linked = await self._leads.find_by_id(lead_id)
             initial_assigned_to = linked.assigned_to if linked else None
@@ -885,13 +899,14 @@ class CustomerService:
                 return await self._applications.find_by_id(existing[0].require_id()) or existing[0]
         code = await generate_id(self._db, IdPrefix.APPLICATION)
         application = Application(
-            auto_assignment_eligible=not bool(initial_assigned_to),
-            assignment_pending=not bool(initial_assigned_to) and await AutoAssignment(self._db).pending_on_intake(),
+            partner_attribution=partner_attribution,
+            auto_assignment_eligible=not bool(initial_assigned_to) and partner_attribution is None,
+            assignment_pending=partner_attribution is None and not bool(initial_assigned_to) and await AutoAssignment(self._db).pending_on_intake(),
             application_code=code, user_id=user_id, customer_id=customer_id, lead_id=lead_id,
             product_category=product_category, product_id=product_id, form_definition_id=form_definition.require_id(),
             assigned_to=initial_assigned_to, created_by=actor.require_id(),
             creation_key=creation_key,
-            submission_source="staff_assisted" if actor.role in (OWNER, EMPLOYEE) else ("secure_link" if lead_id else "customer_portal"),
+            submission_source=(f"partner_{partner_attribution['origin']}" if partner_attribution else ("staff_assisted" if actor.role in (OWNER, EMPLOYEE) else ("secure_link" if lead_id else "customer_portal"))),
             last_customer_activity_at=utc_now() if actor.role == CUSTOMER else None,
         )
         try:
@@ -906,7 +921,7 @@ class CustomerService:
         await write_audit_log(
             self._db, event_type=AuditEvent.APPLICATION_STARTED, user_id=actor.require_id(), metadata={"application_id": application_id}
         )
-        if not initial_assigned_to:
+        if not initial_assigned_to and partner_attribution is None:
             from app.features.leads.auto_assignment import AutoAssignment
 
             await self._db.applications.update_one({"_id": to_object_id(application_id), "assigned_to": None},
@@ -1476,14 +1491,16 @@ class CustomerService:
     async def list_own_applications(self, actor: User, *, status: str | None) -> list[Application]:
         return await self._applications.find_for_user(actor.require_id(), status=status)
 
-    async def update_application(self, application_id: str, payload: UpdateApplicationRequest, actor: User) -> Application:
-        if actor.role in {OWNER, EMPLOYEE}:
+    async def update_application(self, application_id: str, payload: UpdateApplicationRequest, actor: User, *, _authorized_application: Application | None = None) -> Application:
+        if _authorized_application is None and actor.role in {OWNER, EMPLOYEE}:
             from app.features.customer.application_edit import update_details
 
             return await update_details(self, application_id, payload, actor)
-        if actor.role != CUSTOMER:
+        if _authorized_application is None and actor.role != CUSTOMER:
             raise ForbiddenError("Customer or authorized staff access is required.")
-        application = await self.get_own_application(application_id, actor)
+        application = _authorized_application or await self.get_own_application(application_id, actor)
+        if application.require_id() != application_id:
+            raise NotFoundError("Application not found.")
         if application.status != ApplicationStatus.DRAFT:
             raise ConflictError("Only draft applications can be edited.")
         updates: dict[str, Any] = {}
@@ -1522,13 +1539,15 @@ class CustomerService:
             updates["pending_profile"] = payload.pending_profile
         if not updates:
             return application
-        updates["last_customer_activity_at"] = utc_now()
+        if actor.role == CUSTOMER:
+            updates["last_customer_activity_at"] = utc_now()
         from pymongo import ReturnDocument
 
         updates.update({"updated_at": utc_now(), "updated_by": actor.require_id()})
         row = await self._db.applications.find_one_and_update(
-            {"_id": to_object_id(application_id), "user_id": actor.require_id(),
-             "status": ApplicationStatus.DRAFT, "is_deleted": False},
+            {"_id": to_object_id(application_id), "user_id": application.user_id,
+             "status": ApplicationStatus.DRAFT, "is_deleted": False,
+             **({"version": application.version} if _authorized_application is not None else {})},
             {"$set": updates, "$inc": {"version": 1}}, return_document=ReturnDocument.AFTER,
         )
         if row is None:
@@ -1543,6 +1562,12 @@ class CustomerService:
 
     async def submit_application(self, application_id: str, payload: SubmitApplicationRequest, actor: User) -> Application:
         application = await self.get_own_application(application_id, actor)
+        if application.partner_attribution:
+            from app.features.referral_partner_management.session_db import PartnerSessionDB
+
+            if not isinstance(self._db, PartnerSessionDB):
+                async with await self._db.client.start_session() as session, session.start_transaction():
+                    return await CustomerService(PartnerSessionDB(self._db, session), self._redis).submit_application(application_id, payload, actor)
         if application.status == ApplicationStatus.SUBMITTED:
             await self._ensure_submitted_case(application)
             return await self._applications.find_by_id(application_id) or application
@@ -1600,13 +1625,18 @@ class CustomerService:
         from pymongo import ReturnDocument
 
         submitted_at = utc_now()
+        partner_updates = {}
+        if application.partner_attribution and not application.partner_attribution.get("released_at"):
+            from app.features.referral_partner_management.portal_service import PartnerPortalService
+
+            partner_updates = await PartnerPortalService(self._db).customer_submission_updates(application, actor)
         row = await self._db.applications.find_one_and_update(
             {"_id": to_object_id(application_id), "user_id": actor.require_id(),
              "status": ApplicationStatus.DRAFT, "is_deleted": False},
             {"$set": {"status": ApplicationStatus.SUBMITTED, "submitted_at": submitted_at,
                       "customer_id": customer_id, "pending_profile": None,
                       "last_customer_activity_at": submitted_at, "updated_at": submitted_at,
-                      "updated_by": actor.require_id()}, "$inc": {"version": 1}},
+                      "updated_by": actor.require_id(), **partner_updates}, "$inc": {"version": 1}},
             return_document=ReturnDocument.AFTER,
         )
         if row is None:
@@ -1626,6 +1656,8 @@ class CustomerService:
         return await self._applications.find_by_id(application_id) or updated
 
     async def _ensure_submitted_case(self, application: Application) -> None:
+        if application.partner_attribution and not application.partner_attribution.get("released_at"):
+            return
         # Existing case creation is idempotent. Reconcile on a repeated request too,
         # so a transport failure after committing submission can be safely resumed.
         from pymongo.errors import DuplicateKeyError
@@ -2057,6 +2089,8 @@ class CustomerService:
             employee_id = await self._acting_employee_id(actor)
             if application.assigned_to != employee_id:
                 raise ForbiddenError("This application isn't assigned to you.")
+            if application.partner_attribution and not application.partner_attribution.get("released_at"):
+                raise NotFoundError("Application not found.")
         return application
 
     async def list_applications_for_staff(

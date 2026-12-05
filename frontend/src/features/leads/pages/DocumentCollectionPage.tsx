@@ -29,7 +29,10 @@ const filterKeys = new Set(["search", ...Object.keys(dimensionLabels), ...Object
 const compactHeadings: Record<string,string> = {"Application / Lead Code":"App / Lead code","Customer Name":"Customer","Application Status":"App status","Customer Account Status":"Account status"};
 const columns = ["", "Application / Lead Code", "Customer Name", "Mobile", "Source", "Product", "Assigned To", "Application Status", "Customer Account Status", "Created On", "Actions"];
 function Status({ value }: { value?: string }) { return <span className={`inline-flex rounded-full px-2 py-0.5 text-xs font-medium ${value === "submitted" ? "bg-blue-50 text-blue-700" : value === "active" ? "bg-green-50 text-green-700" : "bg-orange-50 text-orange-800"}`}>{value === "draft" ? "Pending" : value ? value.charAt(0).toUpperCase()+value.slice(1) : "Not recorded"}</span>; }
-function sourceName(app?: Application) { return app?.source_name || (app?.submission_source && app.submission_source !== "unknown" ? app.submission_source.replaceAll("_", " ") : "Not recorded"); }
+function sourceName(app?: Application & { referred_by?: string; partner_reference?: string; submission_mode?: string }) {
+  if (app?.referred_by) return ["Referral Partner", app.referred_by, app.partner_reference, app.submission_mode?.replaceAll("_", " ")].filter(Boolean).join(" · ");
+  return app?.source_name || (app?.submission_source && app.submission_source !== "unknown" ? app.submission_source.replaceAll("_", " ") : "Not recorded");
+}
 const cell = "px-3 py-2.5 align-middle break-words";
 function recordViewUrl(app: Application, search: string, canViewApplication: boolean): string | null {
   if (app.record_kind === "lead") return `/leads/${app.id}`;

@@ -13,11 +13,26 @@ from app.security.pin import hash_pin
 from bson import ObjectId
 from test_customer import _create_lead_doc
 from test_portal_modernisation import portal  # noqa: F401
+from test_partner_account_creation_mongo import partner_replica_db  # noqa: F401
 
 
 @pytest.mark.skipif(os.environ.get("AFS_PORTAL_BROWSER_CHECK") != "1", reason="Opt-in local portal browser")
-async def test_portal_responsive_and_unified_journey(portal, mock_redis):
-    client, db, owner_headers, _, product = portal
+async def test_portal_responsive_and_unified_journey(portal, mock_redis, partner_replica_db):
+    from app.config.database import get_database
+    from app.features.customer.indexes import ensure_customer_indexes
+    from app.features.workflow_engine.indexes import ensure_workflow_engine_indexes
+
+    client, seed_db, owner_headers, _, product = portal
+    # Document Collection uses $unionWith: exercise the actual Mongo pipeline
+    # rather than weakening the existing browser assertions for mongomock.
+    db = partner_replica_db
+    for name in await seed_db.list_collection_names():
+        rows = await seed_db[name].find({}).to_list(None)
+        if rows:
+            await db[name].insert_many(rows)
+    await ensure_customer_indexes(db)
+    await ensure_workflow_engine_indexes(db)
+    client._transport.app.dependency_overrides[get_database] = lambda: db
     user = await db.users.find_one({"mobile": "9000000098"})
     await db.users.update_one({"_id": user["_id"]}, {"$set": {"pin_hash": hash_pin("0472"), "is_mobile_verified": True}})
     lead_id = await _create_lead_doc(db, product, mobile=user["mobile"], full_name="Portal Customer")

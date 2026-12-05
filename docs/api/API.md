@@ -413,3 +413,11 @@ Every capture funnels through one shared pipeline reusing Module 6A's frozen `Le
 - `POST /communication/webhooks/msg91?secret=...` — SMS delivery-report callback. 200 for anything processed (including unknown/duplicate message ids), 403 for a missing/wrong secret, 400 only for a malformed body.
 
 Endpoints for other modules are documented here as each is built.
+
+## Partner Portal additions (2026-12-03)
+
+All paths use the existing `/api/v1` prefix and response/error envelopes. Owner-only families: `/referral-partners/kyc/configuration`, `/kyc/agreements`, `/kyc/review`, `/portal/settings/{partner_id}`, `/portal/profile/{partner_id}`, `/portal/referrals/{application_id}/attribution-correction`, `/portal/financial-rules`, `/portal/ledger`, `/portal/payments`, `/portal/cases/{case_id}/disbursement-tranches`, `/portal/exceptions`, `/portal/metrics`, `/portal/report`, `/portal/referral-groups`. KYC document review and audited sensitive reveal are Owner-only.
+
+Own-Partner families: `/referral-partners/me/kyc` (configuration, draft, submit, documents, terms, paginated history), `/me/referral-products`, `/me/referrals` (canonical draft, documents, review/release action), `/me/customer-links`, `/me/financial-rules`, `/me/ledger` (statement), `/me/metrics`. Private content endpoints authorize every download. `/partner-links/{token}` resolves rate-limited public link metadata; `/partner-links/{token}/claim` requires Customer authentication. Owner link revocation is separate.
+
+Mutations use explicit version/request/event keys where applicable; stale or concurrent requests return conflicts. Old immediate Partner lead creation is rejected; historical lead reads/edits remain. Old commission approval/settlement cannot bypass new ledger controls. See [implementation report](../PARTNER_PORTAL_IMPLEMENTATION_REPORT.md) for security, database, tests and prerequisites.

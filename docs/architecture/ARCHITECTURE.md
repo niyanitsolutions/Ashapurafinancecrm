@@ -69,3 +69,9 @@ No server-rendered pages, no cookie-dependent auth flow — the API is pure JSON
 ## Deployment
 
 `docker/<service>/Dockerfile` per service; `deployment/docker-compose.yml` composes them. No cloud-specific code anywhere in the app — the same containers run on AWS or GCP, differing only in the env file / secrets source supplied at deploy time.
+
+## Partner Portal integration (2026-12-03)
+
+Partner onboarding, private KYC, canonical Customer/Application referrals and event-based commissions extend the existing feature module. Manual referrals remain held until Partner review and final release; only released Applications enter Document Collection and workflow creation. Public link tokens are hashed and single-claim. Owner settings affect future links.
+
+MongoDB sessions bind canonical service calls, workflow transitions, audit and ledger writes; a replica set or mongos is mandatory. Existing unique identity, referral-lead and case-ledger indexes remain. Money is stored in integer paise, confirmed disbursements in Loan Case events, and commission postings/payments in the existing commission ledger. No duplicate Customer, financial or disbursement ledger is introduced. Employee grants and role mappings are unchanged. See [implementation report](../PARTNER_PORTAL_IMPLEMENTATION_REPORT.md) for verification, cutover and limitations.

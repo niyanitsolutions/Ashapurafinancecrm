@@ -86,10 +86,20 @@ import { RequireReferralPartner } from "@/features/referral_partner_management/c
 import { ReferralPartnerPortalLayout } from "@/features/referral_partner_management/components/ReferralPartnerPortalLayout";
 import { ReferralPartnerCommissionHistoryPage } from "@/features/referral_partner_management/pages/ReferralPartnerCommissionHistoryPage";
 import { ReferralPartnerDashboardPage } from "@/features/referral_partner_management/pages/ReferralPartnerDashboardPage";
+import { PartnerKycPage } from "@/features/referral_partner_management/pages/PartnerKycPage";
+import { PartnerKycHistoryPage } from "@/features/referral_partner_management/pages/PartnerKycHistoryPage";
+import { PartnerKycAdminPage } from "@/features/referral_partner_management/pages/PartnerKycAdminPage";
+import { PartnerReferralsPage } from "@/features/referral_partner_management/pages/PartnerReferralsPage";
+import { PartnerLinkPage } from "@/features/referral_partner_management/pages/PartnerLinkPage";
+import { PartnerSettingsPage } from "@/features/referral_partner_management/pages/PartnerSettingsPage";
+import { PartnerSecurityPage } from "@/features/referral_partner_management/pages/PartnerSecurityPage";
 import { ReferralPartnerLeadsPage } from "@/features/referral_partner_management/pages/ReferralPartnerLeadsPage";
 import { ReferralPartnersLayout } from "@/features/referral_partner_management/pages/ReferralPartnersLayout";
 import { ReferralPartnerListPage } from "@/features/referral_partner_management/pages/ReferralPartnerListPage";
 import { CommissionRulesPage } from "@/features/referral_partner_management/pages/CommissionRulesPage";
+import { PartnerFinancialRulesPage } from "@/features/referral_partner_management/pages/PartnerFinancialRulesPage";
+import { PartnerFinancialLedgerPage } from "@/features/referral_partner_management/pages/PartnerFinancialLedgerPage";
+import { PartnerReportsPage } from "@/features/referral_partner_management/pages/PartnerReportsPage";
 import { CommissionLedgerPage } from "@/features/referral_partner_management/pages/CommissionLedgerPage";
 import { ReportsLayout } from "@/features/reporting/pages/ReportsLayout";
 import { ReportCatalogPage } from "@/features/reporting/pages/ReportCatalogPage";
@@ -158,6 +168,7 @@ export const router = createBrowserRouter([
     path: "/apply/:secureCode",
     element: <SecureLinkLandingPage />,
   },
+  { path: "/partner-apply/:token", element: <PartnerLinkPage /> },
   {
     element: <RequireAuth />,
     children: [
@@ -504,8 +515,15 @@ export const router = createBrowserRouter([
               {
                 element: <ReferralPartnersLayout />,
                 children: [
-                  { path: "/commission-rules", element: <CommissionRulesPage /> },
-                  { path: "/commission-ledger", element: <CommissionLedgerPage /> },
+                  { path: "/commission-rules", element: <PartnerFinancialRulesPage owner /> },
+                  { path: "/commission-ledger", element: <PartnerFinancialLedgerPage owner /> },
+                  { path: "/commission-rules/legacy", element: <CommissionRulesPage /> },
+                  { path: "/commission-ledger/legacy", element: <CommissionLedgerPage /> },
+                  { path: "/referral-partners/kyc-review", element: <PartnerKycAdminPage /> },
+                  { path: "/referral-partners/:partnerId/kyc-history", element: <PartnerKycHistoryPage owner /> },
+                  { path: "/referral-partners/reports", element: <PartnerReportsPage /> },
+                  { path: "/referral-partners/kyc-configuration", element: <PartnerKycAdminPage /> },
+                  { path: "/referral-partners/:partnerId/settings", element: <PartnerSettingsPage /> },
                 ],
               },
             ],
@@ -568,8 +586,19 @@ export const router = createBrowserRouter([
             element: <ReferralPartnerPortalLayout />,
             children: [
               { path: "/referral-portal", element: <ReferralPartnerDashboardPage /> },
+              { path: "/referral-portal/kyc", element: <PartnerKycPage /> },
+              { path: "/referral-portal/kyc-history", element: <PartnerKycHistoryPage /> },
+              { path: "/referral-portal/referrals", element: <PartnerReferralsPage /> },
+              { path: "/referral-portal/add-customer", element: <PartnerReferralsPage /> },
+              { path: "/referral-portal/customer-links", element: <PartnerReferralsPage /> },
+              { path: "/referral-portal/security", element: <PartnerSecurityPage /> },
+              { path: "/referral-portal/notifications", element: <NotificationListPage /> },
+              { path: "/referral-portal/security/password", element: <ChangePasswordPage backTo="/referral-portal/security" /> },
               { path: "/referral-portal/leads", element: <ReferralPartnerLeadsPage /> },
-              { path: "/referral-portal/commissions", element: <ReferralPartnerCommissionHistoryPage /> },
+              { path: "/referral-portal/commission-rules", element: <PartnerFinancialRulesPage /> },
+              { path: "/referral-portal/commissions", element: <PartnerFinancialLedgerPage /> },
+              { path: "/referral-portal/payouts", element: <PartnerFinancialLedgerPage payouts /> },
+              { path: "/referral-portal/commissions/legacy", element: <ReferralPartnerCommissionHistoryPage /> },
             ],
           },
         ],

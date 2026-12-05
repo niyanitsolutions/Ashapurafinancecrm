@@ -97,7 +97,7 @@ try {
     await page.getByLabel('New Password', {exact: true}).fill('ChangedPass2!');
     await page.getByLabel('Confirm New Password', {exact: true}).fill('ChangedPass2!');
     await page.getByRole('button', {name: /Set|Change|Save|Update/}).click();
-    await page.waitForURL('**/referral-portal');
+    await page.waitForURL('**/referral-portal/kyc');
     assert.deepEqual(errors, []);
     results.push({width, owner_created: true, employee_denied: true, partner_changed_password: true, horizontal_overflow: false});
     await context.close();

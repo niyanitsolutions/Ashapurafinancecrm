@@ -94,7 +94,8 @@ async def pipeline(
     assigned, _ = await LeadService(db)._scope_query(
         actor, f.assigned_to, LeadStage.DOCUMENT_COLLECTION
     )
-    match: dict[str, Any] = {"is_deleted": False, "status": {"$in": ["draft", "submitted"]}}
+    match: dict[str, Any] = {"is_deleted": False, "status": {"$in": ["draft", "submitted"]},
+                             "$or": [{"partner_attribution": None}, {"partner_attribution.released_at": {"$ne": None}}]}
     if assigned:
         # Use the same actor-derived employee scope as the existing intake list.
         match["assigned_to"] = None if assigned == "__unassigned__" else assigned
@@ -225,6 +226,7 @@ async def pipeline(
     ]
     p += lookup("employees", "assigned_to", "employee")
     p += lookup("loan_products", "product_id", "loan_product")
+    p += lookup("referral_partners", "partner_attribution.partner_id", "referral_partner")
     p += lookup("insurance_products", "product_id", "insurance_product")
     p += [
         {
@@ -534,7 +536,10 @@ async def grouped(
                             "status": "$status",
                             "assigned_to": "$assigned_to",
                             "assigned_to_name": "$employee.display_name",
-                            "source_name": "$source.name",
+                            "source_name": {"$cond": [{"$ne": [{"$ifNull": ["$partner_attribution.partner_id", None]}, None]}, "Referral Partner", "$source.name"]},
+                            "referred_by": "$referral_partner.full_name",
+                            "partner_reference": "$referral_partner.partner_code",
+                            "submission_mode": "$partner_attribution.submission_mode",
                             "submission_source": "$submission_source",
                             "customer_status": "$customer.status",
                             "created_at": "$created_at",

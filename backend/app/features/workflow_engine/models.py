@@ -114,6 +114,9 @@ class LoanCaseDetails(BaseModel):
     disbursed_amount: float | None = None
     disbursed_at: datetime | None = None
     disbursed_reference: str | None = None
+    # Confirmed tranches for new Partner referrals only. Old case snapshots stay
+    # unchanged; no historical event is inferred from a status or old amount.
+    partner_disbursements: list[dict[str, Any]] = Field(default_factory=list)
 
     # Top Up Loan — a disbursed case remains `current_status=DISBURSED` forever (a Top
     # Up decision is never a WorkflowEngine status transition); eligibility is a

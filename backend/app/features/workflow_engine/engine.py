@@ -78,6 +78,21 @@ class WorkflowEngine:
         system. `expected` adds atomic preconditions for the scheduler's captured date;
         Rejected → Re-Eligible also guards manual callers against duplicate transitions.
         """
+        from bson import ObjectId
+
+        from app.features.referral_partner_management.session_db import PartnerSessionDB
+        from app.utils.helpers import to_object_id
+
+        partner_application = await self._db.applications.find_one({"_id": to_object_id(workflow.application_id), "is_deleted": False, "partner_attribution.partner_id": {"$exists": True}}) if ObjectId.is_valid(workflow.application_id) else None
+        if partner_application and not isinstance(self._db, PartnerSessionDB):
+            # Only new attributed cases gain this composition. The transition,
+            # timeline, audit and external status notification commit together.
+            async with await self._db.client.start_session() as session, session.start_transaction():
+                bound = PartnerSessionDB(self._db, session)
+                fresh = await ApplicationWorkflowRepository(bound).find_by_id(workflow.require_id())
+                if fresh is None or fresh.version != workflow.version:
+                    raise ConflictError("Partner application changed. Reload before processing.")
+                return await WorkflowEngine(bound).transition(fresh, to_status, actor, updates=updates, remarks=remarks, force=force, expected={**(expected or {}), "version": workflow.version})
         from_status = workflow.current_status
         if not force:
             await self.assert_transition_allowed(workflow.case_type, from_status, to_status)
@@ -111,6 +126,14 @@ class WorkflowEngine:
                 **({"automatic": True, "actor_type": "system"} if actor is None else {}),
             },
         )
+        if partner_application and to_status in {"documents_pending", "credit_evaluation", "send_for_disbursement", "rejected"}:
+            from app.features.referral_partner_management.kyc import notify
+
+            partner_id = partner_application["partner_attribution"]["partner_id"]
+            partner = await self._db.referral_partners.find_one({"_id": to_object_id(partner_id), "is_deleted": False})
+            if partner:
+                public_status = {"documents_pending": "document collection", "credit_evaluation": "under review", "send_for_disbursement": "approved, awaiting confirmed disbursement", "rejected": "rejected"}[to_status]
+                await notify(self._db, self._db.session, partner["user_id"], "Referral application status updated", f"Application {partner_application['application_code']}: {public_status}.", partner_id)
         await publish(
             STATUS_CHANGED_EVENT,
             {

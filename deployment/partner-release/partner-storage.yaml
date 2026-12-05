@@ -1,0 +1,58 @@
+AWSTemplateFormatVersion: '2010-09-09'
+Description: Private Partner document bucket example. Review only; never applied by release preparation.
+Parameters:
+  PrivateBucketName:
+    Type: String
+    Description: New isolated staging bucket name. Do not replace an existing production bucket.
+  FrontendOrigin:
+    Type: String
+    AllowedPattern: '^https://[^/]+$'
+    Description: Explicit approved HTTPS origin, without a path or trailing slash.
+Resources:
+  PartnerDocuments:
+    Type: AWS::S3::Bucket
+    DeletionPolicy: Retain
+    UpdateReplacePolicy: Retain
+    Properties:
+      BucketName: !Ref PrivateBucketName
+      PublicAccessBlockConfiguration:
+        BlockPublicAcls: true
+        IgnorePublicAcls: true
+        BlockPublicPolicy: true
+        RestrictPublicBuckets: true
+      OwnershipControls:
+        Rules:
+          - ObjectOwnership: BucketOwnerEnforced
+      VersioningConfiguration:
+        Status: Enabled
+      BucketEncryption:
+        ServerSideEncryptionConfiguration:
+          - ServerSideEncryptionByDefault:
+              SSEAlgorithm: AES256
+      CorsConfiguration:
+        CorsRules:
+          - AllowedOrigins: [!Ref FrontendOrigin]
+            AllowedMethods: [GET, PUT, HEAD]
+            AllowedHeaders: [Content-Type, x-amz-server-side-encryption]
+            ExposedHeaders: [ETag]
+            MaxAge: 300
+  TransportPolicy:
+    Type: AWS::S3::BucketPolicy
+    Properties:
+      Bucket: !Ref PartnerDocuments
+      PolicyDocument:
+        Version: '2012-10-17'
+        Statement:
+          - Sid: DenyNonTLS
+            Effect: Deny
+            Principal: '*'
+            Action: 's3:*'
+            Resource:
+              - !GetAtt PartnerDocuments.Arn
+              - !Sub '${PartnerDocuments.Arn}/*'
+            Condition:
+              Bool:
+                aws:SecureTransport: 'false'
+# No automatic bucket expiration: application-approved per-document retention
+# deletes exact versions and retains metadata. Legal holds/backup retention need
+# an approved policy. This template does not verify runtime IAM or real storage.

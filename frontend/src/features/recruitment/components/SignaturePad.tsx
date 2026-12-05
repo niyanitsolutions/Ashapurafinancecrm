@@ -25,12 +25,14 @@ export function SignaturePad({
   value,
   existingPreviewUrl,
   onChange,
+  allowedMethods = ["draw", "type", "upload"],
 }: {
   value: SignatureValue | null;
   existingPreviewUrl?: string | null;
   onChange: (value: SignatureValue | null) => void;
+  allowedMethods?: SignatureMethod[];
 }) {
-  const [method, setMethod] = useState<SignatureMethod>(value?.method ?? "draw");
+  const [method, setMethod] = useState<SignatureMethod>(value?.method && allowedMethods.includes(value.method) ? value.method : allowedMethods[0] ?? "draw");
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const drawingRef = useRef(false);
   const hasStrokeRef = useRef(false);
@@ -109,7 +111,7 @@ export function SignaturePad({
   return (
     <div>
       <div className="mb-2 flex gap-2">
-        {METHODS.map((m) => (
+        {METHODS.filter(m => allowedMethods.includes(m.key)).map((m) => (
           <button
             key={m.key}
             type="button"

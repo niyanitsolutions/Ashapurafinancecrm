@@ -1,4 +1,6 @@
 import { useEffect } from "react";
+import { useAuth } from "@/features/auth/useAuth";
+import { PartnerMetrics } from "@/features/referral_partner_management/components/PartnerMetrics";
 import { OperationsMonitor } from "@/features/dashboard/components/OperationsMonitor";
 import { ErrorBanner } from "@/components/forms/ErrorBanner";
 import { DisbursedTrendCard } from "@/features/dashboard/components/DisbursedTrendCard";
@@ -12,6 +14,7 @@ import { useDashboardFilters } from "@/features/dashboard/DashboardFiltersContex
 import { useDashboardWidgets, widgetData } from "@/features/dashboard/useDashboardWidgets";
 
 export function DashboardPage() {
+  const { role } = useAuth();
   const { data: widgets, isLoading, isFetching, error } = useDashboardWidgets();
   const { setSources } = useDashboardFilters();
   useEffect(() => {
@@ -27,5 +30,6 @@ export function DashboardPage() {
     {isLoading && !widgets ? <div className="rounded-card border border-border bg-card p-8 text-sm text-textSecondary" role="status">Loading dashboard…</div> : null}
     {widgets && <><KpiRow widgets={widgets} /><div className="grid grid-cols-1 gap-6 xl:grid-cols-3"><LeadsOverviewCard widgets={widgets} /><LeadSourcesCard widgets={widgets} /><PipelineOverviewCard widgets={widgets} /></div><div className="grid grid-cols-1 gap-6 xl:grid-cols-3"><DisbursedTrendCard widgets={widgets} /><div className="xl:col-span-2"><RecentActivitiesCard widgets={widgets} /></div></div></>}
     <OperationsMonitor />
+    {role === "owner" && <PartnerMetrics owner />}
   </div>;
 }

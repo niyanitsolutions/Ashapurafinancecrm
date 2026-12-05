@@ -76,3 +76,26 @@ Names and purpose only — schemas are defined when each owning feature module i
 | `counters` | Atomic sequence state for human-readable IDs | (infra, used by `utils/id_generator.py`) | One doc per prefix |
 
 This list will grow; add a row here in the same PR that introduces a new collection.
+
+## Partner Portal additive collections (2026-12-03)
+
+No historical backfill, collection replacement or existing unique-index removal. New indexes are registered during normal startup; run the read-only preflight against a staging snapshot first.
+
+| Collection | Purpose |
+| --- | --- |
+| `partner_kyc_forms` | Immutable form/agreement versions and approved retention configuration |
+| `partner_kyc` | Encrypted current KYC draft/review state |
+| `partner_kyc_documents` | Private encrypted object metadata, review and retention tombstones |
+| `partner_kyc_submissions` | Immutable encrypted submission snapshots with retention |
+| `partner_agreement_views` | Evidence of viewing published terms |
+| `partner_agreement_acceptances` | Immutable consent/version evidence |
+| `partner_customer_links` | Hashed, expiring, revocable single-customer link claims |
+| `partner_referral_claims` | Idempotent referral requests and canonical application references |
+| `partner_financial_fences` | Concurrency/uniqueness serialization metadata |
+| `partner_rule_supersessions` | Immutable effective-rule boundary history |
+| `partner_exceptions` | Auditable duplicate/referral/financial review exceptions |
+| `partner_payment_receipts` | Unique payout reference/request metadata |
+| `partner_disbursement_receipts` | Unique confirmed-event reference metadata |
+| `partner_agreement_notification_jobs` | Durable bounded agreement notification cursors |
+
+Existing `referral_partners` gains KYC/settings/activity metadata; `applications` gains optional attribution and correction history; `application_workflows.loan_details` gains confirmed disbursement events; `commission_rules` holds versioned contracts and `commission_entries` embeds immutable postings, decisions and partial payments. Existing audit/notification collections are reused. Receipt/fence collections are not additional money ledgers. Legacy unique `lead_id`, `case_id` and User identity indexes remain. See [implementation report](../PARTNER_PORTAL_IMPLEMENTATION_REPORT.md) for rollout and rollback.

@@ -132,6 +132,8 @@ class LoanCaseService:
     # ---------------------------------------------------------------- case sync / lookup
 
     async def _create_case_for_application(self, application: Application) -> ApplicationWorkflow:
+        if application.partner_attribution and not application.partner_attribution.get("released_at"):
+            raise NotFoundError("Partner review is required before this application enters AFS.")
         case_code = await generate_id(self._db, IdPrefix.LOAN_CASE)
         # Eligibility gate (decision #130, revised — production fix "DC vs LM"): EVERY
         # new case starts gated (`moved_to_loan_management_at=None`), Lead-originated and
@@ -162,7 +164,8 @@ class LoanCaseService:
         # `ApplicationWorkflowRepository.find_existing_application_ids`).
         existing = await self._workflows.find_existing_application_ids(CaseType.LOAN, include_deleted=True)
         submitted = await self._applications.find_many(
-            {"status": "submitted", "product_category": "loan", "customer_id": {"$ne": None}}, limit=1000
+            {"status": "submitted", "product_category": "loan", "customer_id": {"$ne": None},
+             "$or": [{"partner_attribution": None}, {"partner_attribution.released_at": {"$ne": None}}]}, limit=1000
         )
         for application in submitted:
             if application.require_id() not in existing:
@@ -180,6 +183,8 @@ class LoanCaseService:
         if await self._workflows.find_by_application_id(application_id, include_deleted=True) is not None:
             return None
         application = await self._applications.find_by_id(application_id)
+        if application and application.partner_attribution and not application.partner_attribution.get("released_at"):
+            return None
         if application is None or application.status != "submitted" or application.product_category != "loan" or application.customer_id is None:
             raise NotFoundError("No loan case exists for this application.")
         return await self._create_case_for_application(application)
@@ -860,6 +865,9 @@ class LoanCaseService:
 
     async def disburse(self, case_id: str, payload: DisburseRequest, actor: User) -> ApplicationWorkflow:
         case = await self.get_case(case_id, actor)
+        application = await self._financial_referral_application(await self._applications.find_by_id(case.application_id))
+        if application and application.partner_attribution:
+            return await self._disburse_partner(case, application, payload, actor)
         if case.current_status != LoanStatus.SEND_FOR_DISBURSEMENT:
             raise ConflictError("This case is not ready for disbursement.")
         assert case.loan_details is not None
@@ -867,6 +875,86 @@ class LoanCaseService:
             update={"disbursed_amount": payload.disbursed_amount, "disbursed_reference": payload.disbursed_reference, "disbursed_at": utc_now()}
         )
         return await self._engine.transition(case, LoanStatus.DISBURSED, actor, updates={"loan_details": details.model_dump()})
+
+    async def _financial_referral_application(self, application):
+        """Resolve an existing legacy mapping for finance only, without granting
+        access to historical Customer applications/documents through the Portal.
+        """
+        if application is None or application.partner_attribution or not application.lead_id:
+            return application
+        mapping = await self._db.referral_leads.find_one({"lead_id": application.lead_id, "is_deleted": False})
+        if not mapping:
+            return application
+        return application.model_copy(update={"partner_attribution": {
+            "partner_id": mapping["partner_id"], "referral_id": "legacy:" + str(mapping["_id"]),
+            "origin": "legacy_lead", "submission_mode": "legacy_submitted", "state": "submitted_to_afs",
+            "created_at": mapping.get("created_at"), "released_at": application.submitted_at or mapping.get("created_at"),
+        }})
+
+    async def _disburse_partner(self, case, application, payload, actor, *, additional=False):
+        """Only attributed cases use this atomic extension; ordinary cases retain
+        their existing workflow, permissions and response contract.
+        """
+        import hashlib
+
+        from app.features.referral_partner_management.finance import PartnerFinance, minor
+        from app.features.referral_partner_management.session_db import PartnerSessionDB
+
+        amount = minor(payload.disbursed_amount)
+        reference = payload.disbursed_reference.strip()
+        if amount <= 0 or len(reference) < 3 or len(reference) > 200:
+            raise ValidationError("Confirm a positive actual disbursement and a valid reference.")
+        if not isinstance(self._db, PartnerSessionDB):
+            from pymongo.errors import OperationFailure
+
+            try:
+                async with await self._db.client.start_session() as session, session.start_transaction():
+                    bound = PartnerSessionDB(self._db, session)
+                    service = LoanCaseService(bound)
+                    fresh = await service.get_case(case.require_id(), actor)
+                    fresh_application = await service._financial_referral_application(await service._applications.find_by_id(fresh.application_id))
+                    return await service._disburse_partner(fresh, fresh_application, payload, actor, additional=additional)
+            except OperationFailure as exc:
+                if exc.has_error_label("TransientTransactionError"):
+                    raise ConflictError("A concurrent disbursement changed this case. Reload and retry the same reference.") from exc
+                raise
+        if not application.partner_attribution.get("released_at") and application.partner_attribution.get("origin") != "legacy_lead":
+            raise ValidationError("The referral must be submitted to AFS before disbursement.")
+        assert case.loan_details is not None
+        events = case.loan_details.partner_disbursements
+        event_id = hashlib.sha256(f"{case.require_id()}:{reference.casefold()}".encode()).hexdigest()
+        prior = next((event for event in events if event["event_id"] == event_id), None)
+        if prior:
+            if prior["amount_minor"] != amount:
+                raise ConflictError("This disbursement reference has a different confirmed amount.")
+            return case
+        if additional:
+            PartnerFinance.owner(actor)
+            if case.current_status != LoanStatus.DISBURSED or not events:
+                raise ValidationError("Additional tranches require an already confirmed Partner disbursement. Historical events cannot be inferred.")
+        elif case.current_status != LoanStatus.SEND_FOR_DISBURSEMENT:
+            raise ConflictError("This case is not ready for disbursement.")
+        if len(events) >= 500:
+            raise ValidationError("This case requires Owner financial reconciliation before adding more events.")
+        receipt_id = hashlib.sha256(reference.casefold().encode()).hexdigest()
+        receipt = await self._db.partner_disbursement_receipts.find_one({"_id": receipt_id})
+        if receipt:
+            raise ConflictError("This confirmed disbursement reference has already been recorded.")
+        await self._db.partner_disbursement_receipts.insert_one({"_id": receipt_id, "case_id": case.require_id(), "event_id": event_id, "created_at": utc_now()})
+        now = utc_now()
+        event = {"event_id": event_id, "amount_minor": amount, "reference": reference, "confirmed_at": now, "confirmed_by": actor.require_id(), "partner_id": application.partner_attribution["partner_id"], "referral_id": application.partner_attribution["referral_id"]}
+        details = case.loan_details.model_copy(update={"disbursed_amount": (sum(item["amount_minor"] for item in events) + amount) / 100,
+            "disbursed_reference": case.loan_details.disbursed_reference if additional else reference,
+            "disbursed_at": case.loan_details.disbursed_at if additional else now, "partner_disbursements": [*events, event]})
+        if additional:
+            updated = await self._workflows.update_if_current(case, {"loan_details": details.model_dump()}, expected={"version": case.version}, updated_by=actor.require_id())
+            if not updated:
+                raise ConflictError("The case changed while confirming the tranche.")
+            await write_audit_log(self._db, event_type="partner_disbursement_tranche_confirmed", user_id=actor.require_id(), metadata={"case_id": case.require_id(), "event_id": event_id, "amount_minor": amount})
+        else:
+            updated = await self._engine.transition(case, LoanStatus.DISBURSED, actor, updates={"loan_details": details.model_dump()}, expected={"version": case.version})
+        await PartnerFinance(self._db).post_disbursement(updated, application, event, actor)
+        return updated
 
     # ---------------------------------------------------------------- Top Up Loan
 

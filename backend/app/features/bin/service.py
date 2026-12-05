@@ -86,6 +86,12 @@ class BinService:
     # ---------------------------------------------------------------- delete
 
     async def delete(self, resource_key: str, document_id: str, actor: User) -> BinEntry:
+        if resource_key == "referral_partners":
+            from app.features.referral_partner_management.session_db import PartnerSessionDB
+
+            if not isinstance(self._db, PartnerSessionDB):
+                async with await self._db.client.start_session() as session, session.start_transaction():
+                    return await BinService(PartnerSessionDB(self._db, session)).delete(resource_key, document_id, actor)
         resource = get_resource(resource_key)
         doc = await self._load_target(resource, document_id)
         if resource.guard is not None:
@@ -105,6 +111,12 @@ class BinService:
         return found
 
     async def bulk_delete(self, resource_key: str, document_ids: list[str], actor: User) -> dict[str, Any]:
+        if resource_key == "referral_partners":
+            from app.features.referral_partner_management.session_db import PartnerSessionDB
+
+            if not isinstance(self._db, PartnerSessionDB):
+                async with await self._db.client.start_session() as session, session.start_transaction():
+                    return await BinService(PartnerSessionDB(self._db, session)).bulk_delete(resource_key, document_ids, actor)
         resource = get_resource(resource_key)
         if not document_ids:
             raise ValidationError("No records selected.")

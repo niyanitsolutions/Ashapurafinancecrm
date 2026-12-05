@@ -25,7 +25,9 @@ from app.worker.tasks.daily_operations import check_daily_operations_notificatio
 from app.worker.tasks.employee_hr import retry_employee_hr_notifications
 from app.worker.tasks.lead_capture import retry_capture_failures
 from app.worker.tasks.meta_token_refresh import refresh_meta_tokens
-from app.worker.tasks.referral_partner import check_commission_triggers
+from app.worker.tasks.partner_retention import purge_expired_partner_kyc
+from app.worker.tasks.partner_notifications import deliver_partner_agreement_notifications
+from app.worker.tasks.referral_partner import check_insurance_commission_triggers
 from app.worker.tasks.reminders import (
     auto_transition_re_eligible_cases,
     check_re_eligible_cases,
@@ -60,20 +62,22 @@ class WorkerSettings:
     # parameter) — arq has no tz-aware cron primitive, so this app cannot make these
     # trigger times IST-aware without deeper surgery (e.g. wrapping every job in its own
     # IST-based self-gating). This is a disclosed, low-risk limitation, not an oversight:
-    # `check_re_eligible_cases`/`check_commission_triggers`/`refresh_meta_tokens` are
+    # `check_re_eligible_cases`/`refresh_meta_tokens` are
     # internal daily maintenance batches with no user-facing "must fire at exactly 2am
     # IST" promise, and their own business decisions never do a calendar-day-boundary
     # comparison: `check_re_eligible_cases` compares `now < notify_at` (an absolute
     # instant, duration-based — see `worker/tasks/reminders.py`), and
-    # `check_commission_triggers`/`refresh_meta_tokens` re-scan by *status*, not by date,
-    # each run (see `worker/tasks/referral_partner.py`, `worker/tasks/meta_token_
-    # refresh.py`) — confirmed timezone-safe as-is. The hours below
+    # `refresh_meta_tokens` re-scans by status, not by date, each run (see
+    # `worker/tasks/meta_token_refresh.py`). Partner commissions now commit with
+    # confirmed disbursements; their legacy scanning cron is retired. The hours below
     # assume the deployed worker process's OS clock is UTC (this app's documented
     # default, see docs/TIMEZONE.md) — recorded in docs/KNOWN_LIMITATIONS.md.
     # `check_task_reminders`/`poll_audit_events`/the communication queue jobs poll every
     # 1-15 minutes specifically so their own trigger-hour precision never matters; what
     # they decide is "due" is instant-based for the same reason.
     cron_jobs: ClassVar[list[Any]] = [
+        cron(deliver_partner_agreement_notifications, minute=set(range(60))),
+        cron(purge_expired_partner_kyc, hour={1}, minute={45}),
         cron(retry_employee_hr_notifications, minute=set(range(60)), unique=True),
         cron(check_daily_operations_notifications, minute=set(range(60)), run_at_startup=True),  # type: ignore[arg-type]
         cron(review_voice_callbacks, second={10, 40}, run_at_startup=True),
@@ -91,7 +95,9 @@ class WorkerSettings:
         cron(check_re_eligible_cases, hour={2}, minute={0}),  # type: ignore[arg-type]  # once daily, assumes server clock = UTC
         # Per-case due instants need prompt processing and catch-up after downtime.
         cron(auto_transition_re_eligible_cases, minute=set(range(60)), run_at_startup=True),  # type: ignore[arg-type]
-        cron(check_commission_triggers, hour={3}, minute={0}),  # type: ignore[arg-type]  # once daily, assumes server clock = UTC
+        # Partner loan commissions commit with confirmed disbursements. Do not
+        # scan old loan statuses; retain automatic insurance issuance processing.
+        cron(check_insurance_commission_triggers, hour={3}, minute={0}),
         cron(refresh_meta_tokens, hour={4}, minute={0}),  # type: ignore[arg-type]  # once daily, assumes server clock = UTC
         cron(retry_capture_failures, minute=set(range(0, 60, 15)), run_at_startup=True),  # type: ignore[arg-type]  # every 15 minutes
         cron(poll_business_events, minute=set(range(0, 60, 2)), run_at_startup=True),  # type: ignore[arg-type]  # every 2 minutes

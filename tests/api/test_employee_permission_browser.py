@@ -29,6 +29,8 @@ async def test_employee_permission_browser_matrix(
 ):
     db = real_invoice_db
     root = Path(__file__).resolve().parents[2]
+    frontend = Path(os.environ.get("AFS_FRONTEND_VALIDATION_ROOT", str(root / "frontend"))).resolve()
+    assert frontend.is_relative_to(root.resolve())
     accounts = []
     for index, actions in enumerate(
         (["view"], ["view", "edit"], ["view", "create"], [])
@@ -185,21 +187,21 @@ async def test_employee_permission_browser_matrix(
     assert bundle.is_relative_to(root.resolve())
     sources = [
         p
-        for p in (root / "frontend/src").rglob("*")
+        for p in (frontend / "src").rglob("*")
         if p.suffix in {".ts", ".tsx", ".css"} and ".test." not in p.name
     ]
     index = bundle / "index.html"
     fresh = index.is_file() and index.stat().st_mtime >= max(
-        p.stat().st_mtime for p in sources
+        p.stat().st_mtime for p in [*sources, frontend / "package-lock.json"]
     )
     if not fresh:
         build = await asyncio.create_subprocess_exec(
             node,
-            str(root / "frontend/node_modules/vite/bin/vite.js"),
+            str(frontend / "node_modules/vite/bin/vite.js"),
             "build",
             "--outDir",
             str(bundle),
-            cwd=root / "frontend",
+            cwd=frontend,
             env={**os.environ, "VITE_API_BASE_URL": "/api/v1"},
             stdout=asyncio.subprocess.PIPE,
             stderr=asyncio.subprocess.STDOUT,
@@ -222,7 +224,7 @@ async def test_employee_permission_browser_matrix(
         assert server.started
         vite = await asyncio.create_subprocess_exec(
             node,
-            str(root / "frontend/node_modules/vite/bin/vite.js"),
+            str(frontend / "node_modules/vite/bin/vite.js"),
             "preview",
             "--outDir",
             str(bundle),
@@ -231,7 +233,7 @@ async def test_employee_permission_browser_matrix(
             "--port",
             "5178",
             "--strictPort",
-            cwd=root / "frontend",
+            cwd=frontend,
             stdout=asyncio.subprocess.DEVNULL,
             stderr=asyncio.subprocess.DEVNULL,
         )

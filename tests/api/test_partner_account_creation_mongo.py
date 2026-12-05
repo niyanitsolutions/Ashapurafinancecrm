@@ -207,12 +207,17 @@ async def test_owner_employee_and_partner_browser_journey(
         listener.bind(("127.0.0.1", 0))
         ui_port = listener.getsockname()[1]
     root = Path(__file__).resolve().parents[2]
+    frontend = Path(os.environ.get("AFS_FRONTEND_VALIDATION_ROOT", str(root / "frontend"))).resolve()
+    assert frontend.is_relative_to(root.resolve())
+    vite_command = ["preview"] if os.environ.get("AFS_FRONTEND_VALIDATION_ROOT") else []
+    if vite_command:
+        assert (frontend / "dist/index.html").is_file(), "Build the clean release frontend before browser validation"
     node = root / "frontend/node_modules/.cache/voice-node22/node.exe"
     server = uvicorn.Server(uvicorn.Config(app, host="127.0.0.1", port=api_port, log_level="error", lifespan="off"))
     server_task = asyncio.create_task(server.serve())
     ui = await asyncio.create_subprocess_exec(
-        str(node), "node_modules/vite/bin/vite.js", "--host", "127.0.0.1", "--port", str(ui_port), "--strictPort",
-        cwd=root / "frontend", stdout=asyncio.subprocess.DEVNULL, stderr=asyncio.subprocess.DEVNULL,
+        str(node), "node_modules/vite/bin/vite.js", *vite_command, "--host", "127.0.0.1", "--port", str(ui_port), "--strictPort",
+        cwd=frontend, stdout=asyncio.subprocess.DEVNULL, stderr=asyncio.subprocess.DEVNULL,
     )
     browser = None
     try:

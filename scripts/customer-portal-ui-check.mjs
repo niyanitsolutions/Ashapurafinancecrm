@@ -4,7 +4,7 @@ import {chromium} from '../frontend/node_modules/.cache/voice-ui-audit/node_modu
 
 const origin='http://127.0.0.1:5175';
 const fixture=JSON.parse(process.env.AFS_PORTAL_FIXTURE);
-const output='docs/screenshots/customer-portal-modernisation';
+const output=process.env.AFS_PORTAL_BROWSER_OUTPUT || 'docs/screenshots/customer-portal-modernisation';
 await mkdir(output,{recursive:true});
 const browser=await chromium.launch({executablePath:'C:/Program Files/Google/Chrome/Application/chrome.exe',headless:true});
 const results=[];let stage='start';let applicationId;
@@ -74,9 +74,18 @@ try{
   assert.deepEqual(errors,[]);results.push({width,result:'passed',api:'real local FastAPI; mocked storage; no SMS'});
   await context.unrouteAll({behavior:'ignoreErrors'});await context.close();
  }
- stage='staff-document-collection';const context=await browser.newContext({viewport:{width:1366,height:1000}});await connect(context);const page=await context.newPage();
+ stage='staff-document-collection';const context=await browser.newContext({viewport:{width:1366,height:1000}});await connect(context);const page=await context.newPage();currentPage=page;
  await page.goto(origin+'/login');await page.getByRole('tab',{name:'Employee / Partner',exact:true}).click();await page.locator('#internal-mobile').fill('9000000001');await page.locator('#internal-password').fill('OwnerPass1!');await page.getByRole('button',{name:'Log in',exact:true}).click();await page.waitForURL('**/dashboard');
- await page.goto(origin+'/leads/document-collection');await page.getByText('Customer submitted',{exact:true}).first().waitFor();await capture(page,'existing-document-collection',1366);
+ await page.goto(origin+'/leads/document-collection');
+ // The existing grouped table renders status and source separately. Verify the
+ // actual Customer-created application, rather than the obsolete combined label.
+ const customerGroup=page.getByRole('row').filter({hasText:'Portal Customer'});
+ await customerGroup.getByRole('button',{name:'Expand',exact:true}).click();
+ const submittedRow=page.getByRole('region',{name:'Applications for Portal Customer',exact:true}).getByRole('row').filter({has:page.locator(`a[href*="application=${applicationId}"]`)});
+ await submittedRow.getByText('Submitted',{exact:true}).waitFor();
+ assert.equal(await submittedRow.count(),1);
+ assert.equal(await submittedRow.getByText('customer portal',{exact:true}).count(),1);
+ await capture(page,'existing-document-collection',1366);
  await context.unrouteAll({behavior:'ignoreErrors'});await context.close();
  await writeFile(output+'/results.json',JSON.stringify({viewports:results,journeys:['PIN login','save/resume','private upload','confirmed submission','secure-link same application resume','staff Document Collection'],providers:'mocked; no SMS'},null,2));console.log(JSON.stringify(results));
 }catch(error){console.error(`${stage}: ${error.name}: ${String(error.message).split('\n')[0]}`);console.error(JSON.stringify(apiFailures));if(currentPage)await currentPage.screenshot({path:output+'/failed.png',fullPage:true,animations:'disabled'}).catch(()=>{});process.exitCode=1;}

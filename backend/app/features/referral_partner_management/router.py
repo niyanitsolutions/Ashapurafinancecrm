@@ -14,6 +14,8 @@ from app.features.referral_partner_management.dependencies import (
     require_owner,
     require_referral_partner,
 )
+from app.features.referral_partner_management.finance_router import router as finance_router
+from app.features.referral_partner_management.portal_router import router as portal_router
 from app.features.referral_partner_management.schemas import (
     AddReferralLeadRequest,
     CommissionEntryResponse,
@@ -31,6 +33,10 @@ from app.features.referral_partner_management.service import ReferralPartnerMana
 from app.features.system_settings.schemas import NamedMasterDataResponse
 
 router = APIRouter(tags=["referral_partner_management"])
+
+# Register static Partner KYC paths before the legacy /{partner_id} matcher.
+router.include_router(portal_router)
+router.include_router(finance_router)
 
 ServiceDep = Annotated[ReferralPartnerManagementService, Depends(get_referral_partner_management_service)]
 PageParamsDep = Annotated[PageParams, Depends(page_params)]

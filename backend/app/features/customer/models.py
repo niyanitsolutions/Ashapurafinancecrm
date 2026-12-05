@@ -323,6 +323,9 @@ class FormTemplateMaster(BaseDocument):
 
 
 class Application(BaseDocument):
+    # Only Partner-originated records set this. Normal Customer/Employee records
+    # retain their existing status, visibility and assignment behavior.
+    partner_attribution: dict[str, Any] | None = None
     auto_assignment_eligible: bool = False
     assignment_pending: bool = False
     application_code: str  # AFS-APP-000001

@@ -67,6 +67,7 @@ class CommissionRuleRepository(BaseRepository[CommissionRule]):
         most specific match; this just narrows the candidate set."""
         query = {
             "status": "active",
+            "portal_rule": {"$ne": True},
             "is_deleted": False,
             "partner_id": {"$in": [partner_id, None]},
             "product_category": {"$in": [product_category, None]},

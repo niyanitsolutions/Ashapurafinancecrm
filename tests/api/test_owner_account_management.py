@@ -91,7 +91,7 @@ async def test_secondary_owner_can_create_employee_and_referral_partner(client, 
 
     r = await client.post(
         "/api/v1/referral-partners",
-        json={"full_name": "Partner One", "mobile": "9444444444", "email": "partner@example.com"},
+        json={"full_name": "Partner One", "mobile": "9444444444", "email": "partner@example.com", "initial_password": "PartnerPass1!", "confirm_password": "PartnerPass1!"},
         headers=secondary_headers,
     )
     assert r.status_code == 200, r.text

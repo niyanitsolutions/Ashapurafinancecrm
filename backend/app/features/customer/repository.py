@@ -165,7 +165,7 @@ class ApplicationRepository(BaseRepository[Application]):
         sort: list[tuple[str, int]] | None,
         lead_id_is_none: bool = False,
     ) -> tuple[list[Application], int]:
-        query: dict[str, Any] = {"is_deleted": False}
+        query: dict[str, Any] = {"is_deleted": False, "$and": [{"$or": [{"partner_attribution": None}, {"partner_attribution.released_at": {"$ne": None}}]}]}
         if customer_id:
             query["customer_id"] = customer_id
         if unassigned_only:

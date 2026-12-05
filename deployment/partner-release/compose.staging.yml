@@ -1,0 +1,63 @@
+# Isolated staging runtime PREPARATION ONLY. No command in this task starts it.
+# An operator must provide private isolated replica/cache/storage and HTTPS
+# ingress. Never use production credentials or production data here.
+name: afs-loan-partner-staging
+services:
+  backend:
+    build:
+      context: ../..
+      dockerfile: docker/backend/Dockerfile
+    command: ["uvicorn", "app.main:app", "--host", "0.0.0.0", "--port", "8000", "--no-access-log"]
+    env_file:
+      - ${AFS_STAGING_ENV_FILE:?Supply an approved isolated staging env file}
+    expose: ["8000"]
+    restart: unless-stopped
+    init: true
+    stop_grace_period: 45s
+    volumes:
+      - staging_logs:/app/logs
+    logging:
+      driver: json-file
+      options: {max-size: "10m", max-file: "5"}
+    healthcheck:
+      test: ["CMD", "python", "-c", "import json,urllib.request; assert json.load(urllib.request.urlopen('http://127.0.0.1:8000/api/v1/health', timeout=8))['data']['status']=='ok'"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 45s
+  worker:
+    build:
+      context: ../..
+      dockerfile: docker/backend/Dockerfile
+    command: ["arq", "app.worker.worker_settings.WorkerSettings"]
+    env_file:
+      - ${AFS_STAGING_ENV_FILE:?Supply an approved isolated staging env file}
+    restart: unless-stopped
+    init: true
+    stop_grace_period: 60s
+    volumes:
+      - staging_logs:/app/logs
+    logging:
+      driver: json-file
+      options: {max-size: "10m", max-file: "5"}
+    healthcheck:
+      test: ["CMD", "arq", "--check", "app.worker.worker_settings.WorkerSettings"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 45s
+  web:
+    build:
+      context: ../..
+      dockerfile: deployment/partner-release/Dockerfile.web
+    ports: ["127.0.0.1:18080:80"]
+    restart: unless-stopped
+    init: true
+    depends_on:
+      backend:
+        condition: service_healthy
+    logging:
+      driver: json-file
+      options: {max-size: "10m", max-file: "5"}
+volumes:
+  staging_logs:

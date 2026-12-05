@@ -77,6 +77,12 @@ async def _guard_application(doc: dict[str, Any], db: AsyncIOMotorDatabase[Any])
         raise ValidationError("This application has an open case. Complete its dependency workflow before deleting it.")
 
 
+async def _guard_partner_history(doc: dict[str, Any], db: AsyncIOMotorDatabase[Any]) -> None:
+    partner_id = str(doc["_id"])
+    if await db.referral_leads.find_one({"partner_id": partner_id}) or await db.commission_entries.find_one({"partner_id": partner_id}) or await db.applications.find_one({"$or": [{"partner_attribution.partner_id": partner_id}, {"partner_attribution_history.previous.partner_id": partner_id}]}):
+        raise ValidationError("Partners with referral or financial history cannot be deleted. Suspend the Partner to preserve their records.")
+
+
 async def _guard_employee(doc: dict[str, Any], db: AsyncIOMotorDatabase[Any]) -> None:
     employee_id = str(doc["_id"])
     for collection in ("leads", "application_workflows"):
@@ -161,6 +167,7 @@ _RESOURCES: tuple[DeletableResource, ...] = (
     ),
     DeletableResource(
         key="referral_partners", collection="referral_partners", module_label="Referral Partners",
+        guard=_guard_partner_history, purge_guard=_guard_partner_history,
         stage_field="status", code_field="partner_code", summary_fields=("full_name", "mobile"),
     ),
     DeletableResource(

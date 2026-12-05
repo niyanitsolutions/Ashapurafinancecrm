@@ -35,6 +35,7 @@ class ReferralPartnerResponse(BaseModel):
     email: str | None
     business_name: str | None
     approval_status: str
+    kyc_status: str = "pending"
     approved_at: datetime | None
     created_at: datetime
     updated_at: datetime

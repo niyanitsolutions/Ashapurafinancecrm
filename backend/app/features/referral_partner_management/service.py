@@ -1,16 +1,15 @@
 """Module 7 — Referral Partner Portal business logic.
 
 Owner account creation reuses the shared User identity and password policy.
-Lead submission reuses Leads' `LeadService.create_lead`/
-`update_lead` (Module 6A, frozen — a Referral Partner's "Add Lead"/edit-own-lead actions
-are the exact same service calls Owner/Employee use, just invoked with the Referral
-Partner's own `User` as actor). `Lead`'s own schema is never modified — `ReferralLead` is
-a separate mapping collection, and external status is computed on read, never stored.
+Legacy lead creation is retired. Historical lead editing still uses the existing
+LeadService without changing its Employee workflow. New referrals use canonical
+Customer/Application services through PartnerPortalService.
 """
 
 from typing import Any
 
 from motor.motor_asyncio import AsyncIOMotorDatabase
+from pymongo import ReturnDocument
 from pymongo.errors import DuplicateKeyError, PyMongoError
 from redis.asyncio import Redis
 
@@ -22,10 +21,9 @@ from app.features.auth.repository import UserRepository
 from app.features.customer.repository import ApplicationRepository
 from app.features.leads.models import Lead
 from app.features.leads.repository import LeadRepository
-from app.features.leads.schemas import CreateLeadRequest, UpdateLeadRequest
+from app.features.leads.schemas import UpdateLeadRequest
 from app.features.leads.service import LeadService
 from app.features.referral_partner_management.constants import (
-    REFERRAL_LEAD_SOURCE_NAME,
     ApprovalStatus,
     AuditEvent,
     CalculationType,
@@ -66,6 +64,7 @@ from app.features.workflow_engine.repository import ApplicationWorkflowRepositor
 from app.security.password import hash_password
 from app.shared.audit_log import AuditLog, write_audit_log
 from app.utils.datetime import utc_now
+from app.utils.helpers import to_object_id
 from app.utils.id_generator import IdPrefix, generate_id
 
 
@@ -124,11 +123,16 @@ class ReferralPartnerManagementService:
                     await self._db["audit_logs"].insert_one(
                         audit.model_dump(by_alias=True, exclude={"id"}), session=session,
                     )
+                    from app.features.referral_partner_management.kyc import notify
+
+                    await notify(self._db, session, partner.user_id, "Partner account created", "Log in using the credentials supplied privately by your Owner. Complete KYC before referral activity. Temporary credentials require a password change.", partner.require_id())
             except DuplicateKeyError as exc:
                 raise ConflictError("This mobile belongs to an existing identity. Owner review is required.") from exc
             except PyMongoError as exc:
-                if attempt == 2 or not exc.has_error_label("TransientTransactionError"):
+                if not exc.has_error_label("TransientTransactionError"):
                     raise
+                if attempt == 2:
+                    raise ConflictError("Partner account creation conflicted with another request. Reload before retrying; no duplicate identity was created.") from exc
                 continue
             break
         return partner
@@ -137,19 +141,44 @@ class ReferralPartnerManagementService:
         partner = await self.get_partner(partner_id)
         if partner.approval_status == ApprovalStatus.ACTIVE:
             raise ValidationError("This Referral Partner is already active.")
-        updated = await self._partners.update(
-            partner_id, {"approval_status": ApprovalStatus.ACTIVE, "approved_at": utc_now(), "approved_by": actor.require_id()}, updated_by=actor.require_id()
-        )
-        assert updated is not None
-        await write_audit_log(self._db, event_type=AuditEvent.PARTNER_APPROVED, user_id=actor.require_id(), metadata={"partner_id": partner_id})
-        return updated
+        async with await self._db.client.start_session() as session, session.start_transaction():
+            state = await self._db.partner_kyc.find_one({"partner_id": partner_id, "status": "approved"}, session=session)
+            if partner.kyc_status != "approved" or not state:
+                raise ValidationError("Complete KYC approval before activating this Partner.")
+            from app.utils.datetime import ensure_utc
+
+            if state.get("retention_until") and ensure_utc(state["retention_until"]) <= utc_now():
+                raise ValidationError("Expired KYC must be renewed before activation.")
+            updated = await self._db.referral_partners.find_one_and_update(
+                {"_id": to_object_id(partner_id), "version": partner.version, "is_deleted": False, "kyc_status": "approved"},
+                {"$set": {"approval_status": ApprovalStatus.ACTIVE, "approved_at": utc_now(), "approved_by": actor.require_id(), "updated_at": utc_now(), "updated_by": actor.require_id()}, "$inc": {"version": 1}},
+                return_document=ReturnDocument.AFTER, session=session,
+            )
+            if updated is None:
+                raise ConflictError("Partner state changed. Reload before activation.")
+            audit = AuditLog(event_type=AuditEvent.PARTNER_APPROVED, user_id=actor.require_id(), metadata={"partner_id": partner_id})
+            await self._db.audit_logs.insert_one(audit.model_dump(by_alias=True, exclude={"id"}), session=session)
+            from app.features.referral_partner_management.kyc import notify
+
+            await notify(self._db, session, partner.user_id, "Partner account activated", "Your KYC-approved account is active. Current agreements and product eligibility still apply.", partner_id)
+        return ReferralPartner.model_validate(updated)
 
     async def deactivate_partner(self, partner_id: str, actor: User) -> ReferralPartner:
-        await self.get_partner(partner_id)
-        updated = await self._partners.update(partner_id, {"approval_status": ApprovalStatus.DEACTIVATED}, updated_by=actor.require_id())
-        assert updated is not None
-        await write_audit_log(self._db, event_type=AuditEvent.PARTNER_DEACTIVATED, user_id=actor.require_id(), metadata={"partner_id": partner_id})
-        return updated
+        partner = await self.get_partner(partner_id)
+        async with await self._db.client.start_session() as session, session.start_transaction():
+            updated = await self._db.referral_partners.find_one_and_update(
+                {"_id": to_object_id(partner_id), "version": partner.version, "is_deleted": False},
+                {"$set": {"approval_status": ApprovalStatus.DEACTIVATED, "updated_at": utc_now(), "updated_by": actor.require_id()}, "$inc": {"version": 1}},
+                return_document=ReturnDocument.AFTER, session=session,
+            )
+            if updated is None:
+                raise ConflictError("Partner state changed. Reload before suspension.")
+            audit = AuditLog(event_type=AuditEvent.PARTNER_DEACTIVATED, user_id=actor.require_id(), metadata={"partner_id": partner_id})
+            await self._db.audit_logs.insert_one(audit.model_dump(by_alias=True, exclude={"id"}), session=session)
+            from app.features.referral_partner_management.kyc import notify
+
+            await notify(self._db, session, partner.user_id, "Partner account suspended", "New referrals, links and submissions are unavailable. Historical records are preserved; contact your Owner for review.", partner_id)
+        return ReferralPartner.model_validate(updated)
 
     async def list_partners(
         self, *, search: str | None, approval_status: str | None, skip: int, limit: int, sort: list[tuple[str, int]] | None
@@ -174,6 +203,18 @@ class ReferralPartnerManagementService:
         partner = await self.get_own_partner(actor)
         if partner.approval_status != ApprovalStatus.ACTIVE:
             raise ForbiddenError("Your Referral Partner account is not yet approved by the Owner.")
+        state = await self._db.partner_kyc.find_one({"partner_id": partner.require_id(), "status": "approved"})
+        if partner.kyc_status != "approved" or not state:
+            raise ForbiddenError("Approved KYC is required before referral activity.")
+        from app.utils.datetime import ensure_utc
+
+        if state.get("retention_until") and ensure_utc(state["retention_until"]) <= utc_now():
+            raise ForbiddenError("KYC retention has expired. Submit new KYC before referral activity.")
+        from app.features.referral_partner_management.kyc import PartnerKycService
+
+        terms = await PartnerKycService(self._db).terms(actor)
+        if set(terms["agreement_ids"]) != set(terms["accepted_agreement_ids"]):
+            raise ForbiddenError("Accept the current Partner agreements before referral activity.")
         return partner
 
     async def list_products(self, category: str) -> list[LoanProduct] | list[InsuranceProduct]:
@@ -188,26 +229,8 @@ class ReferralPartnerManagementService:
         return await repo.find_many({}, limit=200)
 
     async def add_lead(self, payload: AddReferralLeadRequest, actor: User) -> tuple[Lead, ReferralLead]:
-        partner = await self._require_active_partner(actor)
-        source = await self._lead_sources.find_by_name(REFERRAL_LEAD_SOURCE_NAME)
-        if source is None:
-            raise ValidationError("The 'Referral' lead source is not configured.")
-
-        lead = await self._lead_service.create_lead(
-            CreateLeadRequest(
-                full_name=payload.full_name, mobile=payload.mobile, email=payload.email, source_id=source.require_id(),
-                product_category=payload.product_category, product_id=payload.product_id, remarks=payload.remarks,
-                product_form_data=payload.product_form_data,
-            ),
-            actor,
-        )
-        referral_lead = ReferralLead(partner_id=partner.require_id(), lead_id=lead.require_id(), created_by=actor.require_id())
-        await self._referral_leads.insert(referral_lead)
-        await write_audit_log(
-            self._db, event_type=AuditEvent.REFERRAL_LEAD_ADDED, user_id=actor.require_id(),
-            metadata={"partner_id": partner.require_id(), "lead_id": lead.require_id()},
-        )
-        return lead, referral_lead
+        await self._require_active_partner(actor)
+        raise ForbiddenError("Immediate Partner lead creation has been retired. Use Add Customer and the explicit Partner review workflow.")
 
     async def update_own_lead(self, lead_id: str, payload: UpdateReferralLeadRequest, actor: User) -> Lead:
         partner = await self._require_active_partner(actor)
@@ -320,6 +343,8 @@ class ReferralPartnerManagementService:
         return rule
 
     async def update_commission_rule(self, rule_id: str, payload: UpdateCommissionRuleRequest, actor: User) -> CommissionRule:
+        if (await self.get_commission_rule(rule_id)).portal_rule or await self._db.commission_entries.find_one({"portal_ledger": True, "postings.rule_id": rule_id}):
+            raise ValidationError("Published event-based rule versions are immutable. Publish a prospective replacement.")
         updates = payload.model_dump(exclude_unset=True)
         updated = await self._rules.update(rule_id, updates, updated_by=actor.require_id()) if updates else await self._rules.find_by_id(rule_id)
         if updated is None:
@@ -328,6 +353,8 @@ class ReferralPartnerManagementService:
         return updated
 
     async def set_commission_rule_active(self, rule_id: str, *, active: bool, actor: User) -> CommissionRule:
+        if (await self.get_commission_rule(rule_id)).portal_rule or await self._db.commission_entries.find_one({"portal_ledger": True, "postings.rule_id": rule_id}):
+            raise ValidationError("Published event-based rule versions are immutable. Publish a prospective replacement.")
         updated = await self._rules.update(rule_id, {"status": "active" if active else "inactive"}, updated_by=actor.require_id())
         if updated is None:
             raise NotFoundError("Commission rule not found.")
@@ -349,6 +376,8 @@ class ReferralPartnerManagementService:
 
     async def approve_commission_entry(self, entry_id: str, actor: User) -> CommissionEntry:
         entry = await self._get_entry(entry_id)
+        if entry.portal_ledger:
+            raise ValidationError("Use the event-based ledger approval workflow for this commission.")
         if entry.status != CommissionEntryStatus.PENDING:
             raise ValidationError("Only a pending commission entry can be approved.")
         updated = await self._entries.update(
@@ -360,6 +389,8 @@ class ReferralPartnerManagementService:
 
     async def settle_commission_entry(self, entry_id: str, payload: SettleCommissionEntryRequest, actor: User) -> CommissionEntry:
         entry = await self._get_entry(entry_id)
+        if entry.portal_ledger:
+            raise ValidationError("Use confirmed partial payments in the event-based ledger for this commission.")
         if entry.status != CommissionEntryStatus.APPROVED:
             raise ValidationError("Only an approved commission entry can be settled/paid.")
         updated = await self._entries.update(

@@ -1,0 +1,487 @@
+"""Versioned Partner KYC with private encrypted storage and Owner-only review.
+
+Application documents cannot be reused as KYC records: they require an Application
+and expose staff review paths. These records belong solely to a Partner or agreement.
+"""
+
+import asyncio
+import io
+import json
+import re
+import secrets
+from datetime import date, timedelta
+from decimal import Decimal, InvalidOperation
+from typing import Any
+
+import fitz
+from PIL import Image
+from pymongo import ReturnDocument
+
+from app.config.storage import get_storage_config
+from app.core.exceptions import ConflictError, ForbiddenError, NotFoundError, ValidationError
+from app.features.auth.models import User
+from app.features.customer.field_validation import (
+    is_field_visible,
+    normalize_field_value,
+    validate_field_value,
+)
+from app.features.customer.models import FormFieldDefinition
+from app.features.referral_partner_management.kyc_schemas import (
+    KycConfiguration,
+    KycField,
+    KycReview,
+    KycSubmit,
+)
+from app.security.encryption import decrypt, decrypt_bytes, encrypt, encrypt_bytes
+from app.services.storage.client import get_s3_client
+from app.shared.audit_log import AuditLog
+from app.utils.datetime import ensure_utc, utc_now
+from app.utils.helpers import to_object_id
+
+FILE_TYPES = {"file", "image", "pdf", "signature"}
+
+
+async def audit(db, session, actor, event, **metadata):
+    entry = AuditLog(event_type=event, user_id=actor.require_id(), metadata=metadata)
+    await db.audit_logs.insert_one(entry.model_dump(by_alias=True, exclude={"id"}), session=session)
+
+
+async def notify(db, session, user_id, title, message, entity_id):
+    # Use the existing notifications collection and recipient/read-state contract.
+    await db.notifications.insert_one({
+        "recipient_user_id": user_id, "notification_type": "partner_event", "category": "system",
+        "title": title, "message": message, "entity_type": "partner", "entity_id": entity_id,
+        "status": "unread", "read_at": None, "created_at": utc_now(), "updated_at": utc_now(),
+        "is_deleted": False, "version": 1,
+    }, session=session)
+
+
+def public_row(row, exclude=()):
+    if row is None:
+        return None
+    return {("id" if key == "_id" else key): (str(value) if key == "_id" else value)
+            for key, value in row.items() if key not in {"answers_encrypted", "s3_key", "s3_version_id", *exclude}}
+
+
+def field_definition(field: KycField) -> FormFieldDefinition:
+    kind = {"email": "text", "mobile": "text", "dropdown": "select", "radio": "select", "address": "textarea"}.get(field.field_type, field.field_type)
+    validation = field.validation
+    if field.field_type in {"email", "mobile"} and validation is None:
+        from app.features.customer.models import FieldValidation
+
+        validation = FieldValidation(format=field.field_type)
+    return FormFieldDefinition(
+        key=field.key, label=field.label, field_type=kind, required=field.required,
+        options=field.options or None, visible_when=field.visible_when, validation=validation,
+    )
+
+
+def visible(field: KycField, answers):
+    if field.hidden:
+        return False
+    # Visibility evaluation is shared with product forms; file fields have no scalar type.
+    probe = FormFieldDefinition(key=field.key, label=field.label, field_type="text", visible_when=field.visible_when)
+    return is_field_visible(probe, answers)
+
+
+def validate_file(data: bytes, claimed_type: str, password: str | None):
+    """Decode rather than trusting extension/MIME; strip image metadata/PDF passwords."""
+    if data.startswith(b"%PDF-"):
+        if claimed_type != "application/pdf":
+            raise ValidationError("File MIME does not match its content.")
+        if re.search(rb"/(?:JavaScript|JS|Launch|OpenAction|AA|EmbeddedFile)\b", data):
+            raise ValidationError("Active or embedded PDF content is not accepted.")
+        try:
+            with fitz.open(stream=data, filetype="pdf") as document:
+                if document.needs_pass and (not password or not document.authenticate(password)):
+                    raise ValidationError("A valid PDF password is required.")
+                if not 1 <= document.page_count <= 30:
+                    raise ValidationError("Upload a PDF with between 1 and 30 pages.")
+                # Inspect decompressed object dictionaries too; raw-byte scanning
+                # alone misses actions hidden in compressed object streams.
+                for xref in range(1, document.xref_length()):
+                    if re.search(r"/(?:JavaScript|JS|Launch|OpenAction|AA|EmbeddedFile)\b", document.xref_object(xref)):
+                        raise ValidationError("Active or embedded PDF content is not accepted.")
+                for page in document:
+                    if page.get_links():
+                        raise ValidationError("PDF links and actions are not accepted for KYC.")
+                return document.tobytes(encryption=fitz.PDF_ENCRYPT_NONE, garbage=4, deflate=True), "application/pdf"
+        except (fitz.FileDataError, RuntimeError, ValueError) as exc:
+            raise ValidationError("Invalid PDF document.") from exc
+    try:
+        with Image.open(io.BytesIO(data)) as picture:
+            detected = {"JPEG": "image/jpeg", "PNG": "image/png"}.get(picture.format)
+            if not detected or detected != claimed_type or picture.width * picture.height > 20_000_000:
+                raise ValidationError("Upload a valid JPEG or PNG image under 20 megapixels.")
+            picture.load()
+            output = io.BytesIO()
+            rgba = picture.convert("RGBA")
+            flattened = Image.new("RGB", picture.size, "white")
+            flattened.paste(rgba, mask=rgba.getchannel("A"))
+            flattened.save(output, format="JPEG" if detected == "image/jpeg" else "PNG")
+            return output.getvalue(), detected
+    except (OSError, ValueError, Image.DecompressionBombError) as exc:
+        raise ValidationError("Invalid image file.") from exc
+
+
+class PartnerKycService:
+    def __init__(self, db):
+        self.db = db
+
+    async def partner(self, actor: User, partner_id: str | None = None, *, session=None):
+        if actor.role not in {"owner", "referral_partner"}:
+            raise ForbiddenError("Partner KYC is restricted to the Partner and Owner.")
+        query: dict[str, Any] = {"is_deleted": False}
+        if actor.role == "owner":
+            if not partner_id:
+                raise ValidationError("Select a Partner.")
+            query["_id"] = to_object_id(partner_id)
+        else:
+            query["user_id"] = actor.require_id()
+            if partner_id:
+                query["_id"] = to_object_id(partner_id)
+        row = await self.db.referral_partners.find_one(query, session=session)
+        if not row:
+            raise NotFoundError("Partner not found.")
+        return row
+
+    async def configuration(self, version_id=None, *, session=None):
+        query = {"_id": to_object_id(version_id)} if version_id else {"published": True}
+        row = await self.db.partner_kyc_forms.find_one(query, sort=[("created_at", -1)], session=session)
+        if not row:
+            raise ConflictError("The Owner must publish a Partner KYC form and agreements first.")
+        return row
+
+    async def publish(self, config: KycConfiguration, actor):
+        if actor.role != "owner":
+            raise ForbiddenError("Only Owners can publish Partner KYC configuration.")
+        if not config.retention_policy_approved or not config.agreement_ids:
+            raise ValidationError("Approve the retention policy and attach at least one agreement before publishing.")
+        async with await self.db.client.start_session() as session, session.start_transaction():
+            for document_id in config.agreement_ids:
+                if not await self.db.partner_kyc_documents.find_one({"_id": to_object_id(document_id), "kind": "agreement", "is_deleted": False}, session=session):
+                    raise ValidationError("An agreement document is unavailable.")
+            sequence = await self.db.counters.find_one_and_update({"_id": "partner_kyc_form"}, {"$inc": {"seq": 1}}, upsert=True, return_document=ReturnDocument.AFTER, session=session)
+            row = {**config.model_dump(), "published": True, "form_version": sequence["seq"], "created_at": utc_now(), "created_by": actor.require_id()}
+            result = await self.db.partner_kyc_forms.insert_one(row, session=session)
+            await self.db.partner_agreement_notification_jobs.insert_one({"_id": str(result.inserted_id), "form_version_id": str(result.inserted_id), "last_partner_id": None, "status": "pending", "created_at": utc_now()}, session=session)
+            await audit(self.db, session, actor, "partner_kyc_form_published", form_id=str(result.inserted_id), form_version=sequence["seq"])
+        return public_row(row)
+
+    async def get(self, actor, partner_id=None):
+        partner = await self.partner(actor, partner_id)
+        row = await self.db.partner_kyc.find_one({"partner_id": str(partner["_id"])})
+        result = public_row(row) if row else {"version": 1, "status": "pending", "document_ids": {}, "accepted_agreement_ids": []}
+        expired = row and row.get("retention_until") and ensure_utc(row["retention_until"]) <= utc_now()
+        result["answers"] = json.loads(decrypt(row["answers_encrypted"])) if row and row.get("answers_encrypted") and not expired else {}
+        if expired:
+            result.update(status="pending", document_ids={}, required_document_ids=[])
+        if result["answers"].get("account_number"):
+            result["answers"]["account_number"] = "****" + result["answers"]["account_number"][-4:]
+            result["answers"]["confirm_account_number"] = result["answers"]["account_number"]
+        if result["answers"].get("pan_number"):
+            result["answers"]["pan_number"] = "*****" + result["answers"]["pan_number"][-5:]
+        result["identity"] = {key: partner.get(key) for key in ("full_name", "mobile", "email")}
+        result["account_status"] = partner["approval_status"]
+        result["partner_id"] = str(partner["_id"])
+        documents = await self.db.partner_kyc_documents.find({"partner_id": str(partner["_id"]), "is_deleted": False}).sort("created_at", -1).limit(200).to_list(200)
+        current_ids = list((row or {}).get("document_ids", {}).values())
+        if current_ids:
+            current_documents = await self.db.partner_kyc_documents.find({"partner_id": str(partner["_id"]), "_id": {"$in": [to_object_id(value) for value in current_ids]}, "is_deleted": False}).to_list(100)
+            present = {str(document["_id"]) for document in documents}
+            documents.extend(document for document in current_documents if str(document["_id"]) not in present)
+        result["documents"] = [public_row(document) for document in documents]
+        history = await self.db.audit_logs.find({"metadata.partner_id": str(partner["_id"]), "event_type": {"$regex": "^partner_kyc"}}).sort("created_at", -1).limit(100).to_list(100)
+        result["history"] = [public_row(event) for event in history]
+        if row:
+            form = await self.configuration(row["form_version_id"])
+            answers = json.loads(decrypt(row["answers_encrypted"])) if row.get("answers_encrypted") and not expired else {}
+            required = [KycField.model_validate(item) for item in form["fields"] if item["required"]]
+            required = [field for field in required if visible(field, answers)]
+            filled = sum(bool(result.get("document_ids", {}).get(field.key)) if field.field_type in FILE_TYPES else answers.get(field.key) is not None and answers.get(field.key) != "" and answers.get(field.key) is not False for field in required)
+            result["completion_percentage"] = round(100 * filled / len(required)) if required else 100
+        else:
+            result["completion_percentage"] = 0
+        return result
+
+    async def sensitive_review_values(self, partner_id, actor):
+        if actor.role != "owner":
+            raise ForbiddenError("Only Owners can reveal KYC review values.")
+        async with await self.db.client.start_session() as session, session.start_transaction():
+            await self.partner(actor, partner_id, session=session)
+            row = await self.db.partner_kyc.find_one({"partner_id": partner_id}, session=session)
+            if not row or not row.get("answers_encrypted") or row.get("retention_until") and ensure_utc(row["retention_until"]) <= utc_now():
+                raise NotFoundError("KYC has not been submitted.")
+            answers = json.loads(decrypt(row["answers_encrypted"]))
+            await audit(self.db, session, actor, "partner_kyc_sensitive_review_accessed", partner_id=partner_id)
+        return {key: answers.get(key) for key in ("account_number", "pan_number")}
+
+    async def save(self, payload: KycSubmit, actor, *, submit: bool):
+        async with await self.db.client.start_session() as session, session.start_transaction():
+            partner = await self.partner(actor, session=session)
+            pid = str(partner["_id"])
+            if partner["approval_status"] == "deactivated":
+                raise ForbiddenError("This Partner account is suspended.")
+            old = await self.db.partner_kyc.find_one({"partner_id": pid}, session=session)
+            expired = old and old.get("retention_until") and ensure_utc(old["retention_until"]) <= utc_now()
+            if old and (old["version"] != payload.version or not expired and old["status"] not in {"pending", "reupload_required", "rejected"}):
+                raise ConflictError("KYC changed or is locked for review. Reload before editing.")
+            if not old and payload.version != 1:
+                raise ConflictError("Reload the KYC form.")
+            form = await self.configuration(payload.form_version_id, session=session)
+            answers = dict(payload.answers)
+            prior = json.loads(decrypt(old["answers_encrypted"])) if old and old.get("answers_encrypted") and not expired else {}
+            for key in ("account_number", "pan_number"):
+                if str(answers.get(key, "")).startswith("*"):
+                    answers[key] = prior.get(key)
+                    if key == "account_number":
+                        answers["confirm_account_number"] = prior.get(key)
+            for key in ("full_name", "mobile"):
+                if answers.get(key, partner[key]) != partner[key]:
+                    raise ValidationError("Account name and mobile cannot be changed through KYC.")
+                answers[key] = partner[key]
+            if partner.get("email"):
+                if answers.get("email", partner["email"]) != partner["email"]:
+                    raise ValidationError("Existing account email cannot be overwritten through KYC.")
+                answers["email"] = partner["email"]
+            if answers.get("same_address"):
+                answers["permanent_address"] = answers.get("current_address")
+            if len(json.dumps(answers)) > 50_000:
+                raise ValidationError("KYC answers are too large.")
+            fields = [KycField.model_validate(field) for field in form["fields"]]
+            allowed = {field.key for field in fields}
+            if set(answers) - allowed or set(payload.document_ids) - allowed:
+                raise ValidationError("KYC contains unknown fields.")
+            required_documents = []
+            for field in fields:
+                if not visible(field, answers):
+                    continue
+                if field.field_type in FILE_TYPES:
+                    document_id = payload.document_ids.get(field.key)
+                    document = await self.db.partner_kyc_documents.find_one({"_id": to_object_id(document_id), "partner_id": pid, "field_key": field.key, "form_version_id": payload.form_version_id, "is_deleted": False}, session=session) if document_id else None
+                    if document_id and (not document or document.get("purged_at") or document.get("retention_until") and ensure_utc(document["retention_until"]) <= utc_now()):
+                        raise ValidationError(f"Invalid document reference: {field.label}")
+                    if submit and field.required and (not document or document["review_status"] in {"rejected", "reupload_required"}):
+                        raise ValidationError(f"Upload {field.label} before submitting.")
+                    if field.required and document:
+                        required_documents.append(document_id)
+                elif submit or answers.get(field.key) not in (None, ""):
+                    value = answers.get(field.key)
+                    if field.field_type == "checkbox" and value is not None and type(value) is not bool:
+                        raise ValidationError(f"{field.label} must be an explicit checkbox choice.")
+                    if value is not None and not isinstance(value, (str, int, float, bool)):
+                        raise ValidationError(f"Invalid value for {field.label}.")
+                    if value not in (None, "") and field.field_type == "number":
+                        try:
+                            if not Decimal(str(value)).is_finite():
+                                raise InvalidOperation
+                        except InvalidOperation as exc:
+                            raise ValidationError(f"{field.label} must be a finite number.") from exc
+                    if value not in (None, "") and field.field_type == "date":
+                        try:
+                            date.fromisoformat(str(value))
+                        except ValueError as exc:
+                            raise ValidationError(f"{field.label} must be a valid date.") from exc
+                    definition = field_definition(field)
+                    answers[field.key] = normalize_field_value(definition, answers.get(field.key))
+                    error = validate_field_value(definition, answers.get(field.key))
+                    if error:
+                        raise ValidationError(error)
+            if submit:
+                if not re.fullmatch(r"\d{9,18}", str(answers.get("account_number", ""))) or answers.get("account_number") != answers.get("confirm_account_number"):
+                    raise ValidationError("Bank account numbers must match and contain 9 to 18 digits.")
+                if form["aadhaar_format"] != "either" and answers.get("aadhaar_type") != form["aadhaar_format"]:
+                    raise ValidationError("Use the Owner-configured Aadhaar document format.")
+                if answers.get("consent") is not True:
+                    raise ValidationError("Informed consent is required.")
+                if set(payload.accepted_agreement_ids) != set(form["agreement_ids"]):
+                    raise ValidationError("Accept every agreement for this form version.")
+                for document_id in form["agreement_ids"]:
+                    if not await self.db.partner_agreement_views.find_one({"partner_id": pid, "document_id": document_id}, session=session):
+                        raise ValidationError("Open each agreement before accepting it.")
+            status = "submitted" if submit else "pending"
+            now = utc_now()
+            data = {
+                "partner_id": pid, "status": status, "version": payload.version + 1,
+                "form_version_id": payload.form_version_id, "form_version": form["form_version"],
+                "answers_encrypted": encrypt(json.dumps(answers)), "document_ids": payload.document_ids,
+                "required_document_ids": required_documents, "accepted_agreement_ids": payload.accepted_agreement_ids,
+                "updated_at": now, "submitted_at": now if submit else None,
+                "retention_until": now + timedelta(days=form["retention_days"]),
+                "retention_purged_at": None,
+            }
+            if old:
+                result = await self.db.partner_kyc.update_one({"_id": old["_id"], "version": payload.version}, {"$set": data}, session=session)
+                if result.modified_count != 1:
+                    raise ConflictError("KYC changed concurrently.")
+            else:
+                await self.db.partner_kyc.insert_one({**data, "created_at": now, "is_deleted": False}, session=session)
+            await self.db.referral_partners.update_one({"_id": partner["_id"]}, {"$set": {"kyc_status": status, "updated_at": now}, "$inc": {"version": 1}}, session=session)
+            if submit:
+                snapshot = {**data, "submitted_by": actor.require_id(), "accepted_at": now, "retention_until": now + timedelta(days=form["retention_days"])}
+                await self.db.partner_kyc_submissions.insert_one(snapshot, session=session)
+                await self.db.partner_agreement_acceptances.insert_one({"partner_id": pid, "form_version_id": payload.form_version_id, "agreement_ids": payload.accepted_agreement_ids, "accepted_by": actor.require_id(), "accepted_at": now, "consent": True}, session=session)
+                owners = await self.db.users.find({"role": "owner", "status": "active", "is_deleted": False}, session=session).limit(100).to_list(100)
+                for owner in owners:
+                    await notify(self.db, session, str(owner["_id"]), "Partner KYC submitted", "A Partner KYC submission is ready for review.", pid)
+            await audit(self.db, session, actor, "partner_kyc_submitted" if submit else "partner_kyc_saved", partner_id=pid, form_version_id=payload.form_version_id, revision=data["version"])
+        return await self.get(actor)
+
+    async def upload(self, actor, upload, field_key, form_version_id=None, password=None, *, agreement=False, consent=False):
+        if agreement:
+            if actor.role != "owner":
+                raise ForbiddenError("Only Owners can upload agreements.")
+            partner = None
+            field = KycField(key="agreement", label="Agreement", field_type="pdf", allowed_types=["application/pdf"])
+        else:
+            if consent is not True:
+                raise ValidationError("Informed consent is required before uploading personal KYC documents.")
+            partner = await self.partner(actor)
+            state = await self.db.partner_kyc.find_one({"partner_id": str(partner["_id"])})
+            expired = state and state.get("retention_until") and ensure_utc(state["retention_until"]) <= utc_now()
+            if partner["approval_status"] == "deactivated" or (state and not expired and state["status"] not in {"pending", "reupload_required", "rejected"}):
+                raise ConflictError("KYC is locked or the account is suspended.")
+            form = await self.configuration(form_version_id)
+            field = next((KycField.model_validate(item) for item in form["fields"] if item["key"] == field_key), None)
+            if not field or field.hidden or field.field_type not in FILE_TYPES:
+                raise ValidationError("This field does not accept uploads.")
+        original = await upload.read(field.max_size_mb * 1024 * 1024 + 1)
+        if not original or len(original) > field.max_size_mb * 1024 * 1024:
+            raise ValidationError(f"Upload a file up to {field.max_size_mb} MB.")
+        if upload.content_type not in field.allowed_types:
+            raise ValidationError("This file type is not allowed.")
+        if field.field_type in {"image", "signature"} and upload.content_type not in {"image/png", "image/jpeg"}:
+            raise ValidationError("This field requires an image.")
+        if field.field_type == "pdf" and upload.content_type != "application/pdf":
+            raise ValidationError("This field requires a PDF.")
+        content, mime = await asyncio.to_thread(validate_file, original, upload.content_type, password)
+        if len(content) > 10 * 1024 * 1024:
+            raise ValidationError("Processed document exceeds the file limit.")
+        key = f"partner-private/{str(partner['_id']) if partner else 'agreements'}/{secrets.token_hex(24)}.enc"
+        client = get_s3_client()
+        bucket = get_storage_config().bucket_name
+        stored = await asyncio.to_thread(client.put_object, Bucket=bucket, Key=key, Body=encrypt_bytes(content), ContentType="application/octet-stream", ServerSideEncryption="AES256")
+        row = {"partner_id": str(partner["_id"]) if partner else None, "kind": "agreement" if agreement else "kyc", "field_key": field_key,
+               "form_version_id": form_version_id, "s3_key": key, "content_type": mime, "file_size_bytes": len(content),
+               "review_status": "pending", "version": 1, "is_deleted": False, "created_at": utc_now(), "created_by": actor.require_id()}
+        if stored and stored.get("VersionId"):
+            row["s3_version_id"] = stored["VersionId"]
+        if not agreement:
+            row["retention_until"] = utc_now() + timedelta(days=form["retention_days"])
+        if not agreement and state:
+            row["replaces_document_id"] = (state.get("document_ids") or {}).get(field_key)
+        try:
+            async with await self.db.client.start_session() as session, session.start_transaction():
+                result = await self.db.partner_kyc_documents.insert_one(row, session=session)
+                await audit(self.db, session, actor, "partner_kyc_document_uploaded", partner_id=row["partner_id"], document_id=str(result.inserted_id), field_key=field_key)
+        except Exception:
+            deletion = {"Bucket": bucket, "Key": key}
+            if row.get("s3_version_id"):
+                deletion["VersionId"] = row["s3_version_id"]
+            await asyncio.to_thread(client.delete_object, **deletion)
+            raise
+        return public_row(row)
+
+    async def terms(self, actor):
+        partner = await self.partner(actor)
+        form = await self.configuration()
+        records = await self.db.partner_agreement_acceptances.find({"partner_id": str(partner["_id"])}).sort("accepted_at", -1).limit(100).to_list(100)
+        accepted = {document_id for record in records for document_id in record["agreement_ids"]}
+        return {"form_version_id": str(form["_id"]), "agreement_ids": form["agreement_ids"], "accepted_agreement_ids": sorted(accepted.intersection(form["agreement_ids"])), "retention_policy": form["retention_policy"]}
+
+    async def accept_terms(self, payload, actor):
+        async with await self.db.client.start_session() as session, session.start_transaction():
+            partner = await self.partner(actor, session=session)
+            form = await self.configuration(session=session)
+            if str(form["_id"]) != payload.form_version_id or set(payload.agreement_ids) != set(form["agreement_ids"]):
+                raise ConflictError("The agreements changed. Reload before accepting.")
+            for document_id in form["agreement_ids"]:
+                if not await self.db.partner_agreement_views.find_one({"partner_id": str(partner["_id"]), "document_id": document_id}, session=session):
+                    raise ValidationError("Open every agreement before accepting.")
+            await self.db.partner_agreement_acceptances.insert_one({"partner_id": str(partner["_id"]), "form_version_id": payload.form_version_id, "agreement_ids": payload.agreement_ids, "accepted_at": utc_now(), "accepted_by": actor.require_id(), "consent": True}, session=session)
+            await audit(self.db, session, actor, "partner_kyc_agreements_accepted", partner_id=str(partner["_id"]), form_version_id=payload.form_version_id, agreement_ids=payload.agreement_ids)
+        return await self.terms(actor)
+
+    async def download(self, document_id, actor):
+        row = await self.db.partner_kyc_documents.find_one({"_id": to_object_id(document_id), "is_deleted": False})
+        if not row:
+            raise NotFoundError("Document not found.")
+        if row.get("purged_at") or row.get("retention_until") and ensure_utc(row["retention_until"]) <= utc_now():
+            raise NotFoundError("Document retention has expired. A new KYC submission is required.")
+        partner = None
+        if actor.role != "owner":
+            partner = await self.partner(actor, row["partner_id"] if row["kind"] != "agreement" else None)
+            if row["kind"] == "agreement":
+                own = await self.db.partner_kyc.find_one({"partner_id": str(partner["_id"])})
+                active = await self.configuration()
+                permitted = set(active["agreement_ids"])
+                if own:
+                    pinned = await self.configuration(own["form_version_id"])
+                    permitted.update(pinned["agreement_ids"])
+                if document_id not in permitted:
+                    raise NotFoundError("Agreement is not applicable to this Partner.")
+        storage_request = {"Bucket": get_storage_config().bucket_name, "Key": row["s3_key"]}
+        if row.get("s3_version_id"):
+            storage_request["VersionId"] = row["s3_version_id"]
+        response = await asyncio.to_thread(get_s3_client().get_object, **storage_request)
+        encrypted = await asyncio.to_thread(response["Body"].read, 15 * 1024 * 1024)
+        content = decrypt_bytes(encrypted)
+        async with await self.db.client.start_session() as session, session.start_transaction():
+            await audit(self.db, session, actor, "partner_kyc_document_accessed", partner_id=row["partner_id"], document_id=document_id)
+            if partner and row["kind"] == "agreement":
+                await self.db.partner_agreement_views.update_one({"partner_id": str(partner["_id"]), "document_id": document_id}, {"$set": {"viewed_at": utc_now(), "user_id": actor.require_id()}}, upsert=True, session=session)
+        return content, row["content_type"]
+
+    async def review_document(self, document_id, request, actor):
+        if actor.role != "owner":
+            raise ForbiddenError("Only Owners can review KYC documents.")
+        if request.action != "approve" and not request.reason.strip():
+            raise ValidationError("A rejection or re-upload reason is required.")
+        async with await self.db.client.start_session() as session, session.start_transaction():
+            row = await self.db.partner_kyc_documents.find_one({"_id": to_object_id(document_id), "kind": "kyc", "is_deleted": False, "version": request.version}, session=session)
+            if not row:
+                raise ConflictError("Document changed or is unavailable.")
+            state = await self.db.partner_kyc.find_one({"partner_id": row["partner_id"], "status": {"$in": ["submitted", "under_review", "reupload_required"]}}, session=session)
+            if not state or document_id not in state["document_ids"].values():
+                raise ConflictError("Only documents in the current submitted KYC may be reviewed.")
+            status = {"approve": "approved", "reject": "rejected", "reupload_required": "reupload_required"}[request.action]
+            await self.db.partner_kyc_documents.update_one({"_id": row["_id"], "version": request.version}, {"$set": {"review_status": status, "review_reason": request.reason, "reviewed_by": actor.require_id(), "reviewed_at": utc_now()}, "$inc": {"version": 1}}, session=session)
+            if request.action != "approve":
+                await self.db.partner_kyc.update_one({"_id": state["_id"]}, {"$set": {"status": "reupload_required"}, "$inc": {"version": 1}}, session=session)
+                await self.db.referral_partners.update_one({"_id": to_object_id(row["partner_id"])}, {"$set": {"kyc_status": "reupload_required"}, "$inc": {"version": 1}}, session=session)
+                partner = await self.partner(actor, row["partner_id"], session=session)
+                await notify(self.db, session, partner["user_id"], "KYC document needs attention", request.reason, row["partner_id"])
+            await audit(self.db, session, actor, "partner_kyc_document_reviewed", partner_id=row["partner_id"], document_id=document_id, action=request.action, reason=request.reason)
+        return {"document_id": document_id, "review_status": status}
+
+    async def review(self, partner_id, request: KycReview, actor):
+        if actor.role != "owner":
+            raise ForbiddenError("Only Owners can review KYC.")
+        if request.action in {"reject", "reupload_required"} and not request.reason.strip():
+            raise ValidationError("A rejection or re-upload reason is required.")
+        async with await self.db.client.start_session() as session, session.start_transaction():
+            partner = await self.partner(actor, partner_id, session=session)
+            row = await self.db.partner_kyc.find_one({"partner_id": partner_id, "version": request.version, "status": {"$in": ["submitted", "under_review", "reupload_required"]}}, session=session)
+            if not row:
+                raise ConflictError("KYC changed or is not submitted for review.")
+            if row.get("retention_until") and ensure_utc(row["retention_until"]) <= utc_now():
+                raise ValidationError("Expired KYC requires a new submission.")
+            if request.action == "approve":
+                form = await self.configuration(row["form_version_id"], session=session)
+                answers = json.loads(decrypt(row["answers_encrypted"]))
+                required = {item["key"] for item in form["fields"] if item["required"] and item["field_type"] not in FILE_TYPES and visible(KycField.model_validate(item), answers)}
+                if not required.issubset(request.verified_fields):
+                    raise ValidationError("Verify every required KYC field before approving.")
+                for document_id in row["required_document_ids"]:
+                    if not await self.db.partner_kyc_documents.find_one({"_id": to_object_id(document_id), "partner_id": partner_id, "review_status": "approved"}, session=session):
+                        raise ValidationError("Every required document must be approved first.")
+                if set(row["accepted_agreement_ids"]) != set(form["agreement_ids"]):
+                    raise ValidationError("Agreement acceptance is incomplete.")
+            status = {"approve": "approved", "reject": "rejected"}.get(request.action, request.action)
+            result = await self.db.partner_kyc.update_one({"_id": row["_id"], "version": request.version}, {"$set": {"status": status, "review_reason": request.reason, "reviewed_at": utc_now(), "reviewed_by": actor.require_id(), "verified_fields": request.verified_fields}, "$inc": {"version": 1}}, session=session)
+            if result.modified_count != 1:
+                raise ConflictError("KYC changed concurrently.")
+            await self.db.referral_partners.update_one({"_id": partner["_id"]}, {"$set": {"kyc_status": status, "updated_at": utc_now()}, "$inc": {"version": 1}}, session=session)
+            await audit(self.db, session, actor, "partner_kyc_reviewed", partner_id=partner_id, status=status, reason=request.reason, form_version_id=row["form_version_id"])
+            await notify(self.db, session, partner["user_id"], "Partner KYC updated", f"KYC status: {status}. {request.reason}", partner_id)
+        return await self.get(actor, partner_id)

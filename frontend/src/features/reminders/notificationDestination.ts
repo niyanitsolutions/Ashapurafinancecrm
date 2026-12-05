@@ -2,6 +2,7 @@ import type { AppNotification } from "./api";
 
 /** References select existing routes; destination APIs remain the authorization boundary. */
 export function notificationDestination(n: Pick<AppNotification, "entity_type" | "entity_id">, role: string | null = "employee"): string {
+  if (role === "referral_partner") return "/referral-portal/notifications";
   const staff = role === "owner" || role === "employee";
   const fallback = staff ? "/notifications" : "/portal/alerts";
   if (!n.entity_id || !n.entity_type) return fallback;

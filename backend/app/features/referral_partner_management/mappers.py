@@ -15,7 +15,7 @@ from app.features.referral_partner_management.schemas import (
 def partner_to_response(partner: ReferralPartner) -> ReferralPartnerResponse:
     return ReferralPartnerResponse(
         id=partner.require_id(), partner_code=partner.partner_code, full_name=partner.full_name, mobile=partner.mobile,
-        email=partner.email, business_name=partner.business_name, approval_status=partner.approval_status,
+        email=partner.email, business_name=partner.business_name, approval_status=partner.approval_status, kyc_status=partner.kyc_status,
         approved_at=partner.approved_at, created_at=partner.created_at, updated_at=partner.updated_at,
     )
 

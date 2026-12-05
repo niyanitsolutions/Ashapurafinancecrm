@@ -67,6 +67,7 @@ from app.features.referral_partner_management.indexes import (
 from app.features.referral_partner_management.router import (
     router as referral_partner_management_router,
 )
+from app.features.referral_partner_management.upload_limits import PartnerUploadLimitsMiddleware
 from app.features.reminders.indexes import ensure_reminders_indexes
 from app.features.reminders.router import router as reminders_router
 from app.features.reporting.indexes import ensure_reporting_indexes
@@ -139,6 +140,7 @@ def create_app() -> FastAPI:
     app.add_middleware(SecurityHeadersMiddleware)
     app.add_middleware(VoiceUploadLimitsMiddleware, api_prefix=settings.api_v1_prefix)
     app.add_middleware(DailyUploadLimitsMiddleware, api_prefix=settings.api_v1_prefix)
+    app.add_middleware(PartnerUploadLimitsMiddleware, api_prefix=settings.api_v1_prefix)
     # Rewrites request.client from X-Forwarded-For — but ONLY when the immediate TCP
     # peer is in trusted_hosts (Nginx on this same box by default). Without this, every
     # request behind a reverse proxy shows the same proxy IP to rate_limit.py and to

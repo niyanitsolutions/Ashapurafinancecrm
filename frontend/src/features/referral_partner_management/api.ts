@@ -8,6 +8,7 @@ export interface ReferralPartner {
   email: string | null;
   business_name: string | null;
   approval_status: string;
+  kyc_status: string;
   approved_at: string | null;
   created_at: string;
   updated_at: string;

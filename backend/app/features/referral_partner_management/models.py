@@ -9,6 +9,7 @@ later edit to `CommissionRule` can never silently change historical payouts.
 """
 
 from datetime import datetime
+from typing import Literal
 
 from pydantic import Field
 
@@ -31,6 +32,8 @@ class ReferralPartner(BaseDocument):
     business_name: str | None = None
 
     approval_status: str = Field(default=ApprovalStatus.PENDING_APPROVAL, pattern=f"^({'|'.join(ApprovalStatus.ALL)})$")
+    # Missing historical KYC must remain pending review, never inferred from activation.
+    kyc_status: Literal["pending", "submitted", "under_review", "reupload_required", "approved", "rejected", "suspended"] = "pending"
     approved_at: datetime | None = None
     approved_by: str | None = None
 
@@ -55,6 +58,7 @@ class CommissionRule(BaseDocument):
     `CommissionEntry` rows already created from it (they keep their own snapshot)."""
 
     label: str
+    portal_rule: bool = False
     product_category: str | None = None  # None = applies to all product categories
     partner_id: str | None = None  # None = default rule; set = partner-specific override
     calculation_type: str = Field(pattern=f"^({'|'.join(CalculationType.ALL)})$")
@@ -63,6 +67,7 @@ class CommissionRule(BaseDocument):
 
 
 class CommissionEntry(BaseDocument):
+    portal_ledger: bool = False
     partner_id: str
     lead_id: str
     case_type: str  # "loan" | "insurance" (workflow_engine.constants.CaseType)

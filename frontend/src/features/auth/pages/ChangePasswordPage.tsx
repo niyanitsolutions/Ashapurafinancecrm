@@ -9,7 +9,7 @@ import { getErrorMessage } from "@/features/dashboard/errors";
 
 // Uses Auth's existing POST /auth/change-password (Module 1, frozen) — the endpoint
 // always existed, it just had no frontend page until this UI-navigation pass.
-export function ChangePasswordPage() {
+export function ChangePasswordPage({ backTo = "/profile" }: { backTo?: string } = {}) {
   const [currentPassword, setCurrentPassword] = useState("");
   const [newPassword, setNewPassword] = useState("");
   const [confirmPassword, setConfirmPassword] = useState("");
@@ -44,7 +44,7 @@ export function ChangePasswordPage() {
   };
 
   return (
-    <SimplePageLayout title="Change Password" backTo="/profile">
+    <SimplePageLayout title="Change Password" backTo={backTo}>
       <div className="max-w-sm bg-card border border-border rounded-card shadow-card p-6">
         <form onSubmit={onSubmit} className="space-y-4">
           <ErrorBanner message={error} />
