@@ -1,3 +1,4 @@
+import { ApplicationDisbursementDetails } from "@/features/daily_operations/ApplicationDisbursementDetails";
 import { usePermissions } from "@/features/access_control/usePermissions";
 import { SubmittedApplicationDetails } from "../components/SubmittedApplicationDetails";
 import { DocumentPassword } from "@/features/customer/components/DocumentPassword";
@@ -206,7 +207,8 @@ export function StaffApplicationDetailsPage({applicationIdOverride,onClose,onApp
 
   return (
     <SimplePageLayout title={application.application_code} backTo={embedded ? undefined : backTo} backLabel={backLabel}>
-      <div className="mb-4"><OpenLinkedFollowUp entity="application" recordId={applicationId} mode={fromDocumentCollection ? "modal" : "navigate"} onSaved={onFollowupSaved || onClose || (fromDocumentCollection ? ()=>navigate("/leads/document-collection",{replace:true}) : undefined)} /></div>
+      <div className="mb-4"><OpenLinkedFollowUp entity="application" recordId={applicationId} label={fromDocumentCollection ? "Move to Daily Update" : undefined} requireSubmitted={fromDocumentCollection} mode={fromDocumentCollection ? "move" : "navigate"} onSaved={onFollowupSaved || onClose || (fromDocumentCollection ? ()=>navigate("/leads/document-collection",{replace:true}) : undefined)} /></div>
+      <ApplicationDisbursementDetails applicationId={applicationId} />
       {message && <p className="mb-4 text-sm text-success">{message}</p>}
       <ErrorBanner message={error || (schemaError ? getErrorMessage(schemaError) : null)} />
 
@@ -259,6 +261,7 @@ export function StaffApplicationDetailsPage({applicationIdOverride,onClose,onApp
         </div>
       </div>
 
+      {fromDocumentCollection && <div className="my-4"><OpenLinkedFollowUp entity="application" recordId={applicationId} label="Move to Daily Update" requireSubmitted mode="move" onSaved={onFollowupSaved || onClose} /></div>}
       {rejectingDoc && (
         <RejectDocumentModal
           fileName={rejectingDoc.file_name ?? rejectingDoc.document_type_name}

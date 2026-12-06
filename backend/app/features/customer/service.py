@@ -869,6 +869,7 @@ class CustomerService:
         partner_attribution: dict[str, Any] | None = None,
     ) -> Application:
         from pymongo.errors import DuplicateKeyError
+
         from app.features.referral_partner_management.session_db import PartnerSessionDB
 
         # Resume an existing attributed referral without changing the ordinary
@@ -2398,6 +2399,12 @@ class CustomerService:
             sections_seen: list[str | None] = []
             grouped: dict[str | None, list[DocumentPreviewItem]] = {}
             for rd in form_def.required_documents:
+                current = [d for d in uploaded if d.document_type_id == rd.document_type_id]
+                verification = (
+                    "rejected" if any(d.verification_status == "rejected" for d in current)
+                    else "verified" if current and all(d.verification_status == "verified" for d in current)
+                    else "pending" if current else None
+                )
                 if rd.section not in grouped:
                     grouped[rd.section] = []
                     sections_seen.append(rd.section)
@@ -2407,6 +2414,8 @@ class CustomerService:
                         document_type_name=name_map.get(rd.document_type_id, ""),
                         note=rd.note,
                         uploaded=rd.document_type_id in uploaded_type_ids,
+                        verification_status=verification,
+                        document_status=next((d.document_status for d in uploaded if d.document_type_id == rd.document_type_id), None),
                     )
                 )
             document_groups = [DocumentGroupPreview(section=s, documents=grouped[s]) for s in sections_seen]

@@ -195,6 +195,13 @@ function RelationshipManagerCard({ dashboard }: { dashboard: PortalDashboard }) 
   );
 }
 
+export function DocumentActionAlerts({ dashboard }: { dashboard: PortalDashboard }) {
+  const documents = [...new Map(dashboard.document_groups.flatMap(group => group.documents).map(doc => [doc.document_type_id, doc])).values()];
+  const rejected = documents.filter(doc => doc.verification_status === "rejected").length;
+  const pending = documents.filter(doc => !doc.uploaded && doc.verification_status !== "rejected" && doc.verification_status !== "verified" && doc.document_status !== "not_available").length;
+  return <div className="mb-6 space-y-3" aria-live="polite">{[{count: pending, kind: "pending", action: "Upload Pending Documents"}, {count: rejected, kind: "rejected", action: "Re-upload Rejected Documents"}].filter(item => item.count > 0).map(item => <div key={item.kind} role="status" className={`rounded-card border-2 p-4 flex flex-wrap items-center justify-between gap-3 ${item.kind === "rejected" ? "border-danger bg-danger/10" : "border-warning bg-warning/10"}`}><p className="font-semibold">{item.count} document{item.count === 1 ? "" : "s"} {item.kind} — Please {item.kind === "rejected" ? "re-upload" : "upload"}</p><Link className="rounded-lg bg-primary px-4 py-2 text-white text-sm font-semibold" to={`/portal/documents?application=${dashboard.application_id}&status=${item.kind}`}>{item.action}</Link></div>)}</div>;
+}
+
 function PendingDocumentsCard({ dashboard }: { dashboard: PortalDashboard }) {
   const flatGroups = dashboard.document_groups;
   return (
@@ -210,7 +217,7 @@ function PendingDocumentsCard({ dashboard }: { dashboard: PortalDashboard }) {
           <ul className="space-y-1">
             {group.documents.map((doc: DocumentPreviewItem) => (
               <li key={doc.document_type_id} className="text-sm flex items-center gap-1.5">
-                <Icon name={doc.uploaded ? "check-circle" : "clock"} className={`h-4 w-4 ${doc.uploaded ? "text-success" : "text-text/30"}`} />
+                <Icon name={doc.verification_status === "rejected" ? "x-circle" : doc.verification_status === "verified" ? "check-circle" : "clock"} className={`h-4 w-4 ${doc.verification_status === "rejected" ? "text-danger" : doc.verification_status === "verified" ? "text-success" : "text-text/30"}`} />
                 <span className={doc.uploaded ? "text-text" : "text-text/70"}>{doc.document_type_name}</span>
               </li>
             ))}
@@ -311,6 +318,10 @@ export function PortalHomePage() {
   useEffect(() => {
     if (!customer) return;
     loadDashboard();
+    const refresh = () => loadDashboard();
+    window.addEventListener("focus", refresh);
+    const timer = window.setInterval(refresh, 30000);
+    return () => { window.removeEventListener("focus", refresh); window.clearInterval(timer); };
   }, [customer]);
 
   if (customer === undefined) {
@@ -336,6 +347,7 @@ export function PortalHomePage() {
       )}
 
       <Hero customer={customer} dashboard={dashboard} />
+      {dashboard?.has_application && <DocumentActionAlerts dashboard={dashboard} />}
       {dashboard?.has_application && <ActionRequiredBanner dashboard={dashboard} />}
       <PortalOverview counts={dashboard?.application_counts} pendingDocuments={dashboard?.pending_documents_count ?? null} />
 

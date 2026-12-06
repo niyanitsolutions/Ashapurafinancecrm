@@ -576,6 +576,8 @@ class RelationshipManagerResponse(BaseModel):
 
 
 class DocumentPreviewItem(BaseModel):
+    verification_status: str | None = None
+    document_status: str | None = None
     document_type_id: str
     document_type_name: str
     note: str | None = None

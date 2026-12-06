@@ -18,6 +18,7 @@ from app.utils.datetime import ist_date_to_utc_midnight, to_ist, utc_now
 
 class OpenLinkedRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
+    require_submitted: bool = False
     entity: Literal["lead", "application"]
     record_id: str = Field(pattern=r"^[a-fA-F0-9]{24}$")
 
@@ -47,6 +48,8 @@ async def open_linked(
         )
         if application.lead_id:
             lead = await LeadService(db).get_lead_scoped(application.lead_id, actor)
+    if payload.require_submitted and (not application or application.status != "submitted"):
+        raise ConflictError("The customer must submit the application before moving to Daily Update.")
     if application and application.customer_id:
         identity = await db.customers.find_one(
             {

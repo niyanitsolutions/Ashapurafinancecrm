@@ -645,6 +645,8 @@ export interface RelationshipManager {
 }
 
 export interface DocumentPreviewItem {
+  verification_status?: "pending" | "verified" | "rejected" | null;
+  document_status?: string | null;
   document_type_id: string;
   document_type_name: string;
   note: string | null;

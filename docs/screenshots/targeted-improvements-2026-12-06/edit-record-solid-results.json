@@ -1,0 +1,42 @@
+[
+  {
+    "width": 1366,
+    "reducedMotion": "no-preference",
+    "frames": 35,
+    "opaqueFromFirstFrame": true,
+    "background": "rgb(255, 255, 255)",
+    "backdrop": "rgba(0, 0, 0, 0.6)",
+    "typingAndEscape": "passed",
+    "pageOverflow": false
+  },
+  {
+    "width": 1366,
+    "reducedMotion": "reduce",
+    "frames": 35,
+    "opaqueFromFirstFrame": true,
+    "background": "rgb(255, 255, 255)",
+    "backdrop": "rgba(0, 0, 0, 0.6)",
+    "typingAndEscape": "passed",
+    "pageOverflow": false
+  },
+  {
+    "width": 390,
+    "reducedMotion": "no-preference",
+    "frames": 35,
+    "opaqueFromFirstFrame": true,
+    "background": "rgb(255, 255, 255)",
+    "backdrop": "rgba(0, 0, 0, 0.6)",
+    "typingAndEscape": "passed",
+    "pageOverflow": false
+  },
+  {
+    "width": 390,
+    "reducedMotion": "reduce",
+    "frames": 35,
+    "opaqueFromFirstFrame": true,
+    "background": "rgb(255, 255, 255)",
+    "backdrop": "rgba(0, 0, 0, 0.6)",
+    "typingAndEscape": "passed",
+    "pageOverflow": false
+  }
+]

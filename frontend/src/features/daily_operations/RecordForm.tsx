@@ -1,3 +1,4 @@
+import { eligibilityPreview } from "./topupDates";
 import {useStatusOptions} from "./statusOptions";
 import {LoanTypeField} from "./LoanTypeField";
 import { useRef, useState, type FormEvent } from "react";
@@ -35,7 +36,7 @@ export function RecordForm({ area, record, onSaved, onCancel, onSavingChange, in
     for (const [key, value] of Object.entries(record ?? {})) {
       if (value != null && typeof value !== "object") defaults[key] = String(value);
     }
-    for (const key of ["date", "remarks_date", "due_date", "reeligible_date", "login_date", "disbursed_at"]) {
+    for (const key of ["date", "remarks_date", "due_date", "reeligible_date", "login_date", "disbursed_at", "topup_eligibility_date"]) {
       if (record && key in record) defaults[key] = dateValue(record[key]);
     }
     if (area === "sessions") {
@@ -100,6 +101,23 @@ export function RecordForm({ area, record, onSaved, onCancel, onSavingChange, in
             next_action: values.next_action || values.remarks || "Follow up with customer",
             due_date: showFollowUpDate ? values.due_date || values.date : null,
             rejection_reason: values.status === "REJECTED WITH REASON" ? values.rejection_reason : "" };
+          if (values.status === "DISBURSE" && (values.approved_amount || values.disbursed_amount || values.approved_bank_name)) {
+            const approved = Number(values.approved_amount);
+            const disbursed = Number(values.disbursed_amount);
+            if (!Number.isFinite(approved) || !Number.isFinite(disbursed) || approved <= 0 || disbursed <= 0) throw new Error("Approved and disbursed amounts must be positive monetary values.");
+            if (disbursed > approved) throw new Error("Disbursed Amount cannot exceed Approved Amount.");
+            if (values.topup_enabled === "true" && values.topup_period === "custom" && values.topup_eligibility_date < values.disbursed_at) throw new Error("Next Eligibility Date cannot be before the Disbursement Date.");
+            Object.assign(payload, {
+              approved_bank_name: values.approved_bank_name || null,
+              approved_amount: values.approved_amount ? Number(values.approved_amount) : null,
+              disbursed_amount: values.disbursed_amount ? Number(values.disbursed_amount) : null,
+              disbursed_at: values.disbursed_at || null,
+              topup_enabled: values.topup_enabled === "true",
+              topup_period: values.topup_period || "no",
+              topup_eligibility_date: values.topup_period === "custom" ? values.topup_eligibility_date || null : null,
+              topup_remarks: values.topup_remarks || "",
+            });
+          }
         } else {
           payload = { ...payload, case_id: values.case_id || null,
             customer_name: values.customer_name ?? "", customer_number: values.customer_number ?? "",
@@ -165,6 +183,21 @@ export function RecordForm({ area, record, onSaved, onCancel, onSavingChange, in
             {reeligible && field("reeligible_date", "Re-Eligible Date", true, "date")}
             {showFollowUpDate && field("due_date", "Next follow-up date", openFollowUp, "date")}
           </div>
+          {values.status === "DISBURSE" && <fieldset className="mb-4 rounded-lg border border-border p-4"><legend className="font-semibold">Disbursement details</legend>
+            {!record?.application_id && !record?.case_id && <p className="mb-3 text-sm text-warning">Open the original application's Daily Follow-up to record linked disbursement details.</p>}
+            <div className="grid sm:grid-cols-2 gap-x-4">
+              <SelectField label="Approved Bank Name" required={Boolean(record?.application_id)} value={values.approved_bank_name ?? ""} placeholder="Choose approved bank" options={banks.map(bank => ({value: bank.name, label: bank.name}))} onChange={event => change("approved_bank_name", event.target.value)} />
+              {field("approved_amount", "Approved Amount", Boolean(record?.application_id), "number")}{field("disbursed_amount", "Disbursed Amount", Boolean(record?.application_id), "number")}{field("disbursed_at", "Disbursement Date", Boolean(record?.application_id), "date")}
+            </div>
+            <h3 className="my-3 font-semibold">Top-up Eligibility</h3>
+            <SelectField label="Enable Top-up" value={values.topup_enabled ?? "false"} options={[{value:"false",label:"No"},{value:"true",label:"Yes"}]} onChange={event => change("topup_enabled", event.target.value)} />
+            {values.topup_enabled === "true" && <>
+              <p className="mb-3 text-sm">Customer Name: {values.customer_name} · Loan Type: {values.loan_type}</p>
+              <SelectField label="Next Eligibility" value={values.topup_period ?? "no"} options={[...["3","4","6","12"].map(value => ({value,label:`${value} Months`})),{value:"no",label:"No Top-up"},{value:"custom",label:"Custom"}]} onChange={event => change("topup_period", event.target.value)} />
+              {values.topup_period === "custom" ? field("topup_eligibility_date", "Next Eligibility Date", true, "date") : <p className="mb-3 text-sm">Next Eligibility Date: {eligibilityPreview(values.disbursed_at, values.topup_period)}</p>}
+              {field("topup_remarks", "Top-up Remarks")}
+            </>}
+          </fieldset>}
           {values.status === "REJECTED WITH REASON" && field("rejection_reason", "Rejection reason", true)}
         </> : <>
           {field("status", "Today's case stage", true)}

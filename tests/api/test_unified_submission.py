@@ -60,7 +60,9 @@ async def test_submitted_name_assignment_and_document_collection_keep_same_ids(p
     assert row["full_name"] == "Ramesh Test" and row["stage"] == "document_collection"
     assert await db.leads.count_documents({}) == 0
     assert await db.applications.count_documents({}) == 1
-    assert (await AutoAssignment(db).settings())["sequence"] == 1
+    assignment = await AutoAssignment(db).settings()
+    assert assignment["sequence"] == 0
+    assert assignment["document_collection_sequence"] == 1
     from app.features.daily_operations.catalog import install_catalog
 
     await install_catalog(db)

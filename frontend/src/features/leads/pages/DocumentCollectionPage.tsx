@@ -51,7 +51,7 @@ function RecordCells({ app, group, canViewApplication }: { app?: Application; gr
 </>; }
 
 
-function ApplicationActions({ app, owner, onDelete, onChanged }: {app: Application; group: Group; owner: boolean; onDelete: (id: string) => void; onChanged: () => void}) {
+function ApplicationActions({ app, owner, onDelete, onChanged }: {app: Application; group: Group; owner: boolean; onDelete: (id: string) => void; onChanged: (notice?: string) => void}) {
   const { can } = usePermissions();
   const location=useLocation();
   const viewUrl=recordViewUrl(app,location.search,can("customer:customers","view"));
@@ -65,8 +65,8 @@ function ApplicationActions({ app, owner, onDelete, onChanged }: {app: Applicati
       {owner && app.record_kind !== "lead" && <Button className="!min-h-8 !px-2 !py-1 !text-xs" size="sm" variant="danger" aria-label="Delete application" onClick={() => onDelete(app.id)}>Delete</Button>}
       </div>
     {link?.lead_id && <GenerateLinkModal leadId={link.lead_id} leadCode={link.lead_code || link.application_code} onClose={() => setLink(null)} />}
-    {updating && <UpdateStageModal lead={updating} onClose={() => setUpdating(null)} onChanged={() => { setUpdating(null); onChanged(); }} />}
-    {move && <MoveApplicationToLoanManagementModal lead={{ application_id: move.id, lead_code: move.application_code }} onClose={() => setMove(null)} onChanged={() => { setMove(null); onChanged(); }} />}
+    {updating && <UpdateStageModal lead={updating} onClose={() => setUpdating(null)} onChanged={notice => { setUpdating(null); onChanged(notice); }} />}
+    {move && <MoveApplicationToLoanManagementModal lead={{ application_id: move.id, lead_code: move.application_code }} onClose={() => setMove(null)} onChanged={notice => { setMove(null); onChanged(notice); }} />}
   </>;
 }
 const widths = [36, 158, 160, 116, 104, 134, 116, 110, 120, 105, 244];
@@ -74,7 +74,7 @@ function ColumnWidths() { return <colgroup>{widths.map((width,i) => <col key={i}
 
 const control = "w-full rounded-lg border border-border bg-card px-3 py-2 text-sm";
 
-function Applications({ group, query, selected, toggle, onDelete, owner, onChanged, canViewApplication }: { group: Group; query: string; selected: Set<string>; toggle: (id: string) => void; onDelete: (id: string) => void; owner: boolean; onChanged: () => void; canViewApplication: boolean }) {
+function Applications({ group, query, selected, toggle, onDelete, owner, onChanged, canViewApplication }: { group: Group; query: string; selected: Set<string>; toggle: (id: string) => void; onDelete: (id: string) => void; owner: boolean; onChanged: (notice?: string) => void; canViewApplication: boolean }) {
   const [page, setPage] = useState(1);
   const [data, setData] = useState<Page<Application> | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -185,14 +185,14 @@ export function DocumentCollectionPage() {
         <tr data-customer-group={group.id} className="border-t border-border hover:bg-background/50">
           <td className={cell}>{isOwner && <input aria-label={`Select ${group.name}`} type="checkbox" disabled={group.application_count !== 1 || !group.primary?.id || group.primary.record_kind === "lead"} title={group.application_count !== 1 ? "Expand to select individual applications" : undefined} checked={Boolean(group.primary?.id && selected.has(group.primary.id))} onChange={() => { if(group.primary?.id) toggle(group.primary.id); }} />}</td>
           <RecordCells app={group.application_count > 1 ? undefined : group.primary} group={group} canViewApplication={can("customer:customers","view")} />
-          <td className={cell}>{group.application_count > 1 ? <><Button className="!min-h-8 !px-2 !py-1 !text-xs" variant="secondary" size="sm" aria-expanded={open.has(group.id)} aria-controls={`applications-${group.id}`} onClick={() => { setVisited(old => new Set([...old, group.id])); setOpen(old => { const next = new Set(old); if(next.has(group.id)) next.delete(group.id); else next.add(group.id); return next; }); }}>{open.has(group.id) ? "Collapse" : "Expand"}</Button><span className="mt-1 block text-xs text-textSecondary">{group.application_count} Applications</span></> : group.primary && <ApplicationActions app={group.primary} group={group} owner={isOwner} onDelete={setDeleting} onChanged={() => setRevision(v => v+1)} />}{group.latest_submission && <small className="mt-1 block text-textSecondary">Latest submitted {formatISTDate(group.latest_submission)}</small>}</td>
+          <td className={cell}>{group.application_count > 1 ? <><Button className="!min-h-8 !px-2 !py-1 !text-xs" variant="secondary" size="sm" aria-expanded={open.has(group.id)} aria-controls={`applications-${group.id}`} onClick={() => { setVisited(old => new Set([...old, group.id])); setOpen(old => { const next = new Set(old); if(next.has(group.id)) next.delete(group.id); else next.add(group.id); return next; }); }}>{open.has(group.id) ? "Collapse" : "Expand"}</Button><span className="mt-1 block text-xs text-textSecondary">{group.application_count} Applications</span></> : group.primary && <ApplicationActions app={group.primary} group={group} owner={isOwner} onDelete={setDeleting} onChanged={notice => {setRevision(v => v+1);if(notice)setFollowupNotice(notice);}} />}{group.latest_submission && <small className="mt-1 block text-textSecondary">Latest submitted {formatISTDate(group.latest_submission)}</small>}</td>
         </tr>
-        {group.application_count > 1 && visited.has(group.id) && <tr hidden={!open.has(group.id)} id={`applications-${group.id}`}><td colSpan={11} className="p-0"><Applications canViewApplication={can("customer:customers","view")} group={group} query={query} selected={selected} toggle={toggle} owner={isOwner} onDelete={setDeleting} onChanged={() => setRevision(v => v+1)} /></td></tr>}
+        {group.application_count > 1 && visited.has(group.id) && <tr hidden={!open.has(group.id)} id={`applications-${group.id}`}><td colSpan={11} className="p-0"><Applications canViewApplication={can("customer:customers","view")} group={group} query={query} selected={selected} toggle={toggle} owner={isOwner} onDelete={setDeleting} onChanged={notice => {setRevision(v => v+1);if(notice)setFollowupNotice(notice);}} /></td></tr>}
       </Fragment>)}
       </tbody></table></div></div>
     {data && data.total === 0 && <p>No matching customers or applications.</p>}
     {data && <Pagination page={page} totalPages={Math.max(1,Math.ceil(data.total / pageSize))} totalItems={data.total} pageSize={pageSize} onPageChange={p => navigate({ page: String(p) })} onPageSizeChange={size => navigate({ page: "1", page_size: String(size) })} pageSizeOptions={[10,25,50,100,200]} itemLabel="customers" />}
-    {selectedApplication && <Modal open size="lg" title="Application details" onClose={closeApplication}><StaffApplicationDetailsPage applicationIdOverride={selectedApplication} onClose={closeApplication} onFollowupSaved={()=>{setFollowupNotice("Daily follow-up saved.");setRevision(v=>v+1);closeApplication();}} onApplicationSaved={()=>setRevision(v=>v+1)} /></Modal>}
+    {selectedApplication && <Modal open size="lg" title="Application details" onClose={closeApplication}><StaffApplicationDetailsPage applicationIdOverride={selectedApplication} onClose={closeApplication} onFollowupSaved={()=>{setFollowupNotice("Application linked to Daily Update.");setRevision(v=>v+1);closeApplication();}} onApplicationSaved={()=>setRevision(v=>v+1)} /></Modal>}
     {assign && <BulkAssignmentModal collection="applications" ids={[...selected]} onClose={() => setAssign(false)} onDone={r => { setResult(r); setAssign(false); setSelected(new Set(r.results.filter(row => row.status !== "assigned").map(row => row.id))); setRevision(v => v + 1); }} />}
     {deleting && <Modal open title="Delete application?" onClose={() => { if (!busy) setDeleting(null); }}><p className="mb-4 text-sm">Move this application to Bin. Its Customer and other applications remain intact. Recovery follows the existing retention policy.</p><div className="flex gap-3"><Button variant="danger" loading={busy} onClick={async () => { setBusy(true); try { await deleteRecord("applications",deleting); setDeleting(null); setRevision(v => v+1); } catch(err) { setError(err instanceof Error ? err.message : "Deletion failed."); } finally { setBusy(false); } }}>Confirm Delete</Button><Button variant="secondary" disabled={busy} onClick={() => setDeleting(null)}>Cancel</Button></div></Modal>}
   </section>;

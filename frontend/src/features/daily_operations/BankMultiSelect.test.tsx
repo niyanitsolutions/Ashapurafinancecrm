@@ -78,3 +78,24 @@ it("uses the selected workflow for list queries and export, and resets paginatio
  fireEvent.click(screen.getByRole("button",{name:/^Daily Follow-up Data$/}));
  await waitFor(()=>expect(mocks.list.mock.calls.at(-1)?.[1]).toContain("workflow=normal"));
 });
+it("saves linked disbursement and top-up settings with amounts and actual date",async()=>{
+ const record={id:"record",version:1,working_key:"application:app",application_id:"app",status:"DISBURSE",customer_name:"Eligible",customer_number:"9000000000",loan_type:"Personal Loan",date:"2026-12-10",remarks_date:"2026-12-10",banks:[{option_id:bank.id,name:bank.name}]};
+ wrap(<RecordForm area="follow-ups" record={record} onSaved={vi.fn()} onCancel={vi.fn()}/>);
+ await screen.findByLabelText("Approved Bank Name");
+ fireEvent.change(screen.getByLabelText("Approved Bank Name"),{target:{value:bank.name}});
+ fireEvent.change(screen.getByLabelText("Approved Amount"),{target:{value:"500000"}});
+ fireEvent.change(screen.getByLabelText("Disbursed Amount"),{target:{value:"450000"}});
+ fireEvent.change(screen.getByLabelText("Disbursement Date"),{target:{value:"10/12/2026"}});
+ fireEvent.change(screen.getByLabelText("Enable Top-up"),{target:{value:"true"}});
+ fireEvent.change(screen.getByLabelText("Next Eligibility"),{target:{value:"6"}});
+ expect(screen.getByText(/Next Eligibility Date: 2027-06-10/)).toBeVisible();
+ fireEvent.click(screen.getByRole("button",{name:"Save changes"}));
+ await waitFor(()=>expect(mocks.save).toHaveBeenCalledWith("follow-ups",expect.objectContaining({approved_bank_name:bank.name,approved_amount:500000,disbursed_amount:450000,disbursed_at:"2026-12-10",topup_enabled:true,topup_period:"6"}),"record"));
+});
+it.each([["Disburse","disburse"],["Top-up","topup"]])("requests server-filtered %s records and retains export",async(label,workflow)=>{
+ wrap(<DailyOperationsPage area="follow-ups"/>);
+ fireEvent.click(await screen.findByRole("button",{name:label}));
+ await waitFor(()=>expect(mocks.list.mock.calls.at(-1)?.[1]).toContain(`workflow=${workflow}`));
+ fireEvent.click(screen.getByText("Export",{exact:true}));fireEvent.click(screen.getByRole("button",{name:"CSV"}));
+ expect(mocks.download.mock.calls.at(-1)?.[0]).toContain(`workflow=${workflow}`);
+});

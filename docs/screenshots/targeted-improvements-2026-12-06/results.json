@@ -1,0 +1,38 @@
+[
+  {
+    "width": 1366,
+    "result": "passed",
+    "checks": [
+      "linked disbursement save/readback",
+      "six-month eligibility",
+      "Disburse list",
+      "eligible Top-up list",
+      "no page overflow",
+      "no browser errors"
+    ]
+  },
+  {
+    "width": 768,
+    "result": "passed",
+    "checks": [
+      "linked disbursement save/readback",
+      "six-month eligibility",
+      "Disburse list",
+      "eligible Top-up list",
+      "no page overflow",
+      "no browser errors"
+    ]
+  },
+  {
+    "width": 390,
+    "result": "passed",
+    "checks": [
+      "linked disbursement save/readback",
+      "six-month eligibility",
+      "Disburse list",
+      "eligible Top-up list",
+      "no page overflow",
+      "no browser errors"
+    ]
+  }
+]

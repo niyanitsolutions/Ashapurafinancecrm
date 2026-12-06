@@ -49,6 +49,15 @@ class FollowUpInput(BaseModel):
     due_date: CalendarDate | None = None
     reeligible_date: CalendarDate | None = None
     rejection_reason: str = Field(default="", max_length=2000)
+    approved_bank_name: str | None = Field(default=None, max_length=200)
+    approved_amount: float | None = Field(default=None, gt=0, multiple_of=0.01, allow_inf_nan=False)
+    disbursed_amount: float | None = Field(default=None, gt=0, multiple_of=0.01, allow_inf_nan=False)
+    disbursed_at: CalendarDate | None = None
+    topup_enabled: bool = False
+    topup_period: Literal["3", "4", "6", "12", "no", "custom"] = "no"
+    topup_eligibility_date: CalendarDate | None = None
+    topup_remarks: str = Field(default="", max_length=2000)
+
     _phone = field_validator("customer_number")(phone_number)
 
     @model_validator(mode="after")

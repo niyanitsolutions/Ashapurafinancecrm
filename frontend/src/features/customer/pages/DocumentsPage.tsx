@@ -1,3 +1,6 @@
+import { Link, useSearchParams } from "react-router-dom";
+import { DocumentActionAlerts } from "./PortalHomePage";
+import { getOwnDashboard, type PortalDashboard } from "@/features/customer/api";
 import { uploadCustomerDocument } from "@/features/customer/customerUpload";
 import { useEffect, useState } from "react";
 import { ErrorBanner } from "@/components/forms/ErrorBanner";
@@ -26,6 +29,8 @@ interface ApplicationDocs {
 // exact same upload flow) the Application form itself uses, so there's only one place
 // this logic is implemented.
 export function DocumentsPage() {
+  const [params] = useSearchParams();
+  const [dashboard, setDashboard] = useState<PortalDashboard | null>(null);
   const [groups, setGroups] = useState<ApplicationDocs[] | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [uploadProgress, setUploadProgress] = useState<number | null>(null);
@@ -44,6 +49,7 @@ export function DocumentsPage() {
         }),
       );
       setGroups(withDocs);
+      setDashboard(await getOwnDashboard());
     } catch (err) {
       setError(getErrorMessage(err));
     }
@@ -80,6 +86,8 @@ export function DocumentsPage() {
   return (
     <SimplePageLayout title="Document Center" backTo="/portal">
       <ErrorBanner message={error} />
+      {dashboard?.has_application && <DocumentActionAlerts dashboard={dashboard} />}
+      {params.has("status") && <Link className="mb-4 inline-block text-primary underline" to="/portal/documents">View all documents</Link>}
       {error && (
         <button type="button" onClick={load} className="mb-4 text-sm font-medium text-primary hover:underline">
           Try Again
@@ -104,14 +112,20 @@ export function DocumentsPage() {
         </div>
       )}
 
-      {groups?.map(({ application, formDef, documents }) => (
+      {groups?.slice().sort((a,b) => Number(b.application.id === params.get("application")) - Number(a.application.id === params.get("application"))).map(({ application, formDef, documents }) => (
         <div key={application.id} className="bg-card border border-border rounded-card shadow-card p-6 mb-6 max-w-2xl">
           <div className="flex items-center justify-between mb-4">
             <h2 className="text-sm font-semibold text-text">{application.product_name}</h2>
             <span className="text-xs text-text/50">{application.application_code}</span>
           </div>
           <DocumentChecklist applicationId={application.id} progress={uploadProgress}
-            requiredDocuments={formDef.required_documents}
+            requiredDocuments={formDef.required_documents.filter(required => {
+              if (application.id !== params.get("application")) return true;
+              const current = documents.filter(doc => doc.document_type_id === required.document_type_id && doc.is_current);
+              if (params.get("status") === "rejected") return current.some(doc => doc.verification_status === "rejected");
+              if (params.get("status") === "pending") return !current.some(doc => doc.document_status === "uploaded" || doc.document_status === "not_available");
+              return true;
+            })}
             uploadedDocuments={documents}
             onUpload={(documentTypeId, file, password, side) => onUpload(application.id, documentTypeId, file, password, side)}
             onMarkNotAvailable={(documentTypeId) => onMarkNotAvailable(application.id, documentTypeId)}

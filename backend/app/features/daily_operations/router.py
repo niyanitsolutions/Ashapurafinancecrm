@@ -53,7 +53,7 @@ class Filters(BaseModel):
     date_from: date | None = None
     date_to: date | None = None
     overdue: bool = False
-    workflow: Literal["normal", "reeligible"] = "normal"
+    workflow: Literal["normal", "reeligible", "disburse", "topup", "topup_upcoming"] = "normal"
     sort: str = "-date"
     old_days: int = 0
     month: str | None = None
@@ -71,7 +71,7 @@ def filters(
     date_from: date | None = None,
     date_to: date | None = None,
     overdue: bool = False,
-    workflow: Literal["normal", "reeligible"] = "normal",
+    workflow: Literal["normal", "reeligible", "disburse", "topup", "topup_upcoming"] = "normal",
     sort: Annotated[str, Query(max_length=30)] = "-date",
     old_days: Annotated[int, Query(ge=0, le=36500)] = 0,
     month: Annotated[str | None, Query(pattern=r"^[0-9]{4}-(0[1-9]|1[0-2])$")] = None,
@@ -137,6 +137,27 @@ async def follow_up_identities(
 @router.post("/linked-follow-up")
 async def linked_follow_up(payload: OpenLinkedRequest, actor: Actor, db: Db) -> ApiResponse[dict[str, Any]]:
     return ApiResponse[dict[str, Any]].ok(await open_linked(DailyOperationsService(db), payload, actor))
+
+
+@router.get("/application-summary/{application_id}")
+async def application_summary(application_id: str, actor: Actor, db: Db) -> ApiResponse[Any]:
+    service = DailyOperationsService(db)
+    await service.authorize(actor, "follow-ups")
+    row = await db.daily_follow_ups.find_one(
+        {"working_key": f"application:{application_id}", "is_deleted": False}, {"_id": 1}
+    )
+    return ApiResponse.ok(
+        public(await service.get("follow-ups", str(row["_id"]), actor)) if row else None
+    )
+
+
+@router.post("/move-to-daily-update")
+async def move_to_daily_update(payload: OpenLinkedRequest, actor: Actor, db: Db) -> ApiResponse[Any]:
+    if payload.entity != "application":
+        raise ValidationError("Choose the original application to move to Daily Update.")
+    return ApiResponse.ok(await open_linked(
+        DailyOperationsService(db), payload.model_copy(update={"require_submitted": True}), actor
+    ))
 
 
 @router.post("/progress")

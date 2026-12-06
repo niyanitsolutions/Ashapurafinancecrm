@@ -1,3 +1,4 @@
+import { OpenLinkedFollowUp } from "@/features/daily_operations/OpenLinkedFollowUp";
 import { useEffect, useState } from "react";
 import { Link, useLocation } from "react-router-dom";
 import { Button } from "@/components/buttons/Button";
@@ -5,19 +6,13 @@ import { StatusBadge } from "@/components/badges/Badge";
 import { Modal } from "@/components/overlays/Modal";
 import {
   getLeadLessApplicationSummary,
-  moveLeadLessApplicationToLoanManagement,
   type ApplicationDocumentSummary,
   type LeadListItem,
 } from "@/features/leads/api";
 import { getErrorMessage } from "@/features/leads/errors";
 
-// Production fix "DC vs LM" — the Lead-less counterpart of `UpdateStageModal`'s own
-// "Application & Documents" + "Move to Loan Management" section, for a Document
-// Collection row with no Lead at all (`lead.is_lead_less`). Deliberately does not reuse
-// `UpdateStageModal` itself — that component assumes a real Lead (financial assessment,
-// Create Customer Account, `getLead`), none of which apply here. Same underlying gate
-// and effect as the Lead-based flow (see backend `LeadService.
-// move_lead_less_application_to_loan_management`), just a smaller, Lead-less UI.
+// Keep the existing export for callers. Document Collection now links the submitted
+// original application to Daily Update, preserving documents and application status.
 export function MoveApplicationToLoanManagementModal({
   lead,
   onClose,
@@ -25,12 +20,11 @@ export function MoveApplicationToLoanManagementModal({
 }: {
   lead: Pick<LeadListItem, "application_id" | "lead_code">;
   onClose: () => void;
-  onChanged: () => void;
+  onChanged: (notice?: string) => void;
 }) {
   const location=useLocation();
   const [summary, setSummary] = useState<ApplicationDocumentSummary | null>(null);
   const [isLoading, setIsLoading] = useState(true);
-  const [isSubmitting, setIsSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
@@ -44,23 +38,8 @@ export function MoveApplicationToLoanManagementModal({
       .finally(() => setIsLoading(false));
   }, [lead.application_id]);
 
-  const onMove = async () => {
-    if (!lead.application_id) return;
-    setError(null);
-    setIsSubmitting(true);
-    try {
-      await moveLeadLessApplicationToLoanManagement(lead.application_id);
-      onChanged();
-      onClose();
-    } catch (err) {
-      setError(getErrorMessage(err));
-    } finally {
-      setIsSubmitting(false);
-    }
-  };
-
   return (
-    <Modal open onClose={onClose} title="Move to Loan Management" description={lead.lead_code}>
+    <Modal open onClose={onClose} title="Move to Daily Update" description={lead.lead_code}>
       {error && <p className="mb-3 text-sm text-danger">{error}</p>}
 
       {isLoading ? (
@@ -91,18 +70,7 @@ export function MoveApplicationToLoanManagementModal({
           </Link>
 
           <div className="border-t border-border pt-4 space-y-2">
-            <Button className="w-full" loading={isSubmitting} disabled={!summary?.all_documents_verified} onClick={onMove}>
-              Move to Loan Management
-            </Button>
-            {!summary?.all_documents_verified && (
-              <p className="text-xs text-textSecondary">
-                {summary?.application_status !== "submitted"
-                  ? "The customer must submit their application before it can move to Loan Management."
-                  : `${summary?.documents_verified ?? 0} of ${summary?.documents_required ?? 0} required documents verified${
-                      summary?.documents_not_available ? ` (${summary.documents_not_available} not available)` : ""
-                    } — all must be verified or marked unavailable first.`}
-              </p>
-            )}
+            {summary?.application_status === "submitted" ? <OpenLinkedFollowUp entity="application" recordId={lead.application_id} requireSubmitted mode="move" label="Move to Daily Update" onSaved={() => { onChanged("Application linked to Daily Update."); onClose(); }} /> : <p className="text-sm text-textSecondary">The customer must submit their application before moving to Daily Update.</p>}
             <Button variant="secondary" className="w-full" onClick={onClose}>
               Close
             </Button>

@@ -283,7 +283,7 @@ async def test_bulk_applications_preserves_identity_documents_and_stage(
     assert await db.applications.count_documents({}) == 1
 
 
-async def test_draft_document_collection_and_fresh_share_rotation_across_restarts(
+async def test_draft_document_collection_and_fresh_keep_independent_rotations_across_restarts(
     portal,
 ):
     from test_leads import _lead_master_data
@@ -300,10 +300,12 @@ async def test_draft_document_collection_and_fresh_share_rotation_across_restart
     second = await start(portal)
     fresh = await make_lead(team)
     assert first["status"] == "draft" and first["assigned_to"] == pool[0]
-    assert second["assigned_to"] == pool[1] and fresh.assigned_to == pool[2]
-    assert (await AutoAssignment(db).settings())["sequence"] == 3
+    assert second["assigned_to"] == pool[1] and fresh.assigned_to == pool[0]
+    assert (await AutoAssignment(db).settings())["sequence"] == 1
+    assert (await AutoAssignment(db).settings())["document_collection_sequence"] == 2
     await AutoAssignment(db).assign("applications", first["id"], owner, source="retry")
-    assert (await AutoAssignment(db).settings())["sequence"] == 3
+    assert (await AutoAssignment(db).settings())["sequence"] == 1
+    assert (await AutoAssignment(db).settings())["document_collection_sequence"] == 2
 
 
 async def test_effective_denial_skips_employee_for_auto_and_bulk(

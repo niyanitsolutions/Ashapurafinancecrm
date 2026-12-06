@@ -44,7 +44,8 @@ export function DailyOperationsPage({ area }: { area: Area }) {
   useEffect(() => { pendingParams.current = searchParams; }, [searchParams]);
   const filters: Record<string, string> = { sort: "-date", ...Object.fromEntries(FILTER_KEYS.filter(key => area === "sessions" || key !== "month").filter(key => searchParams.has(key)).map(key => [key, searchParams.get(key)!])) };
   const reeligibleView = area === "follow-ups" && searchParams.get("workflow") === "reeligible";
-  if (area === "follow-ups") filters.workflow = reeligibleView ? "reeligible" : "normal";
+  const financialView = area === "follow-ups" && ["disburse", "topup"].includes(searchParams.get("workflow") ?? "") ? searchParams.get("workflow")! : "";
+  if (area === "follow-ups") filters.workflow = financialView || (reeligibleView ? "reeligible" : "normal");
   const requestedPage = Number(searchParams.get("page") ?? "1");
   const page = Number.isInteger(requestedPage) && requestedPage > 0 && requestedPage <= 100000 ? requestedPage : 1;
   const requestedSize = Number(searchParams.get("page_size") ?? (area === "follow-ups" ? "200" : "20"));
@@ -78,7 +79,7 @@ export function DailyOperationsPage({ area }: { area: Area }) {
     next.delete("page"); pendingParams.current = next; setSearchParams(next, { replace: true });
   }
   const filterField = (key: string, label: string, type = "text") => <FormField label={label} type={type} value={filters[key] ?? ""} onChange={event => filter(key, event.target.value)} />;
-  const refresh = () => { void client.invalidateQueries({ queryKey: ["daily-operations"] }); };
+  const refresh = () => { void client.invalidateQueries({ queryKey: ["daily-operations"] }); void client.invalidateQueries({ queryKey: ["daily-disbursement-summary"] }); void client.invalidateQueries({ queryKey: ["application-disbursement"] }); };
   async function inspect(row: Row, edit: boolean) {
     setError(null);
     try {
@@ -91,22 +92,24 @@ export function DailyOperationsPage({ area }: { area: Area }) {
     try { await download(`${base}/${area}/export?${params}&format=${format}`, `${area}.${format}`); }
     catch (err) { setError(err instanceof Error ? err.message : "Export failed."); }
   }
-  const visibleColumns = [...(reeligibleView ? columns["follow-ups"].filter(([key]) => !["remarks_date", "status", "due_date", "reeligible_date", "employee_name"].includes(key)).concat([["reeligible_date", "RE-ELIGIBLE DATE"], ["employee_name", "EMPLOYEE NAME"]]) : columns[area]), ...(area === "progress" && extraColumns ? [["login_date", "DATE OF LOGIN"], ["age_days", "AGE (DAYS)"], ["disbursed_at", "DATE OF DISBURSE"], ["disbursed_amount", "DISBURSED AMOUNT"], ["updated_at", "UPDATE DATE"]] : [])];
+  const financialColumns = [["customer_name", "Customer Name"], ["customer_number", "Customer Number"], ["application_id", "Application ID"], ["loan_type", "Loan Type"], ["approved_bank_name", "Approved Bank Name"], ["approved_amount", "Approved Amount"], ["disbursed_amount", "Disbursed Amount"], ["disbursed_at", "Disbursement Date"], ...(financialView === "topup" ? [["topup_eligibility_date", "Next Eligibility Date"]] : []), ["employee_name", "Assigned Employee"], ["remarks", "Remarks"], ["topup_remarks", "Top-up Remarks"]];
+  const visibleColumns = [...(financialView ? financialColumns : reeligibleView ? columns["follow-ups"].filter(([key]) => !["remarks_date", "status", "due_date", "reeligible_date", "employee_name"].includes(key)).concat([["reeligible_date", "RE-ELIGIBLE DATE"], ["employee_name", "EMPLOYEE NAME"]]) : columns[area]), ...(area === "progress" && extraColumns ? [["login_date", "DATE OF LOGIN"], ["age_days", "AGE (DAYS)"], ["disbursed_at", "DATE OF DISBURSE"], ["disbursed_amount", "DISBURSED AMOUNT"], ["updated_at", "UPDATE DATE"]] : [])];
   function cell(key: string, value: unknown) {
     if (key === "banks") return Array.isArray(value)?value.map(bank=>String((bank as {name:string}).name)).join(", "):text(value);
     if (key === "bank" && Array.isArray(value)) return value.map(bank=>String((bank as {name:string}).name)).join(", ");
     if (key === "approved_amount" || key === "disbursed_amount") return money(value);
     if (key === "recorded_seconds") return value == null ? "Open session" : `${Math.floor(Number(value) / 3600)}h ${Math.floor(Number(value) % 3600 / 60)}m`;
     if (["login_at", "logout_at", "updated_at"].includes(key)) return businessTime(value);
-    if (["date", "remarks_date", "due_date", "reeligible_date", "login_date", "disbursed_at"].includes(key)) return value ? formatISTDate(String(value)) : "—";
+    if (["date", "remarks_date", "due_date", "reeligible_date", "login_date", "disbursed_at", "topup_eligibility_date"].includes(key)) return value ? formatISTDate(String(value)) : "—";
     if (key === "status" && area === "follow-ups") return text(value);
     if (key === "status" || key === "priority") return pretty(value);
     return text(value);
   }
-  return <SimplePageLayout title={reeligibleView ? "Re-Eligible" : areas[area]} subtitle={area === "sessions" ? "Login and logout are recorded automatically. Request a correction if something is missing." : "Add a row, update it as work progresses, and keep your daily notes together."} actions={<>
+  return <SimplePageLayout title={financialView ? financialView === "disburse" ? "Disburse" : "Top-up" : reeligibleView ? "Re-Eligible" : areas[area]} subtitle={area === "sessions" ? "Login and logout are recorded automatically. Request a correction if something is missing." : "Add a row, update it as work progresses, and keep your daily notes together."} actions={<>
     {can(`daily_operations:${area}`, "export") && <details ref={exportMenu} className="relative"><summary className="cursor-pointer rounded-lg border border-border bg-card px-4 py-2.5 text-sm">Export</summary><div className="absolute right-0 z-10 mt-1 grid rounded-lg border border-border bg-card shadow-card p-1"><Button variant="ghost" onClick={() => void exportFile("xlsx")}>Excel</Button><Button variant="ghost" onClick={() => void exportFile("csv")}>CSV</Button></div></details>}
     {area === "follow-ups" && allowed && <Button variant={reeligibleView ? "primary" : "secondary"} aria-pressed={reeligibleView} onClick={() => filter("workflow", "reeligible")}>Re-Eligible</Button>}
-    {reeligibleView && <Button variant="secondary" onClick={() => filter("workflow", "")}>Daily Follow-up Data</Button>}
+    {area === "follow-ups" && allowed && <>{["disburse", "topup"].map(view => <Button key={view} variant={financialView === view ? "primary" : "secondary"} aria-pressed={financialView === view} onClick={() => filter("workflow", view)}>{view === "disburse" ? "Disburse" : "Top-up"}</Button>)}</>}
+    {(reeligibleView || financialView) && <Button variant="secondary" onClick={() => filter("workflow", "")}>Daily Follow-up Data</Button>}
     {area !== "sessions" && can(`daily_operations:${area}`, "create") && <Button onClick={() => { setNotice(""); setStandaloneIdentity(undefined); if(area === "follow-ups")setIdentitySearch(true);else setEditing(null); }}>+ Add record</Button>}
   </>}>
     {!loading && !allowed ? <p role="alert">You do not have permission to view this work area.</p> : <>
@@ -146,7 +149,7 @@ export function DailyOperationsPage({ area }: { area: Area }) {
       {query.data?.metrics && <details className="mt-4 text-sm"><summary className="cursor-pointer text-textSecondary">Official loan totals</summary><p className="mt-2">Approved offers: {money(query.data.metrics.approved_amount)} · Verified disbursed: {money(query.data.metrics.disbursed_amount)}. Manual daily entries do not change these totals.</p></details>}
     </>}
     {identitySearch && <FollowUpIdentitySearch onClose={()=>setIdentitySearch(false)} onSelected={row=>{setIdentitySearch(false);setEditing(row);}} onStandalone={identity=>{setIdentitySearch(false);setStandaloneIdentity(identity);setEditing(null);}}/>}
-    <Modal open={editing !== undefined} title={editing ? "Edit record" : "Add record"} onClose={() => setEditing(undefined)} size="lg">
+    <Modal solid open={editing !== undefined} title={editing ? "Edit record" : "Add record"} onClose={() => setEditing(undefined)} size="lg">
       {editing && Boolean(editing.working_key) && <p className="mb-4 flex flex-wrap gap-3 text-sm">
         {editing.lead_id ? <Link className="text-primary underline" to={`/leads/${String(editing.lead_id)}`}>Original lead</Link> : null}
         {editing.application_id ? <Link className="text-primary underline" to={`/applications/${String(editing.application_id)}`}>Original application</Link> : null}

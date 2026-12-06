@@ -31,6 +31,7 @@ export function Modal({
   size = "md",
   children,
   footer,
+  solid = false,
 }: {
   open: boolean;
   onClose: () => void;
@@ -39,6 +40,7 @@ export function Modal({
   size?: ModalSize;
   children: ReactNode;
   footer?: ReactNode;
+  solid?: boolean;
 }) {
   const titleId = useId();
   const depth=useContext(ModalDepth);
@@ -100,7 +102,7 @@ export function Modal({
   return createPortal(
     <ModalDepth.Provider value={depth+1}><div
       style={{zIndex:50+depth*10}}
-      className="fixed inset-0 z-50 flex items-end justify-center bg-black/40 animate-fade-in sm:items-center sm:px-4"
+      className={`fixed inset-0 z-50 flex items-end justify-center sm:items-center sm:px-4 ${solid ? "bg-black/60" : "bg-black/40 animate-fade-in"}`}
       onClick={onClose}
     >
       <div
@@ -111,7 +113,7 @@ export function Modal({
         aria-describedby={description ? `${titleId}-description` : undefined}
         tabIndex={-1}
         onClick={(e) => e.stopPropagation()}
-        className={`flex max-h-[92vh] w-full flex-col overflow-hidden rounded-t-2xl border border-border bg-card shadow-dropdown outline-none animate-slide-up sm:max-h-[85vh] sm:rounded-2xl sm:animate-scale-in ${SIZE_CLASSES[size]}`}
+        className={`flex max-h-[92vh] w-full flex-col overflow-hidden rounded-t-2xl border border-border shadow-dropdown outline-none sm:max-h-[85vh] sm:rounded-2xl ${solid ? "bg-white" : "bg-card animate-slide-up sm:animate-scale-in"} ${SIZE_CLASSES[size]}`}
       >
         <div className="flex shrink-0 items-start justify-between gap-4 border-b border-border px-6 py-4">
           <div className="min-w-0">

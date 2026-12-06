@@ -1,3 +1,4 @@
+import { OpenLinkedFollowUp } from "@/features/daily_operations/OpenLinkedFollowUp";
 import { useEffect, useState } from "react";
 import { Link, useLocation } from "react-router-dom";
 import { StatusBadge } from "@/components/badges/Badge";
@@ -63,7 +64,7 @@ function ToggleGroup<T extends string>({
 // Document Collection, spec section 16) and Reject (spec section 17) as a stub. Phase 2
 // (decision 126) fills in the financial/customer assessment form (spec section 13) and
 // Create Customer Account (spec section 14). Phase 3 (decision 127) adds the
-// Application & Documents section and "Move to Loan Management" — both reuse the
+// Application & Documents section, now linked to Daily Update — both reuse the
 // existing Application/ApplicationDocument entities read-only; the actual document
 // Accept/Reject/Re-upload workflow lives entirely on the existing, unmodified
 // `/applications/:id` page this section links out to.
@@ -74,7 +75,7 @@ export function UpdateStageModal({
 }: {
   lead: LeadListItem;
   onClose: () => void;
-  onChanged: () => void;
+  onChanged: (notice?: string) => void;
 }) {
   const location=useLocation();
   const { can } = usePermissions();
@@ -219,7 +220,7 @@ export function UpdateStageModal({
   }
 
   return (
-    <Modal open onClose={onClose} size="lg" title="Update Lead" description={`Lead ${lead.lead_code}`}>
+    <Modal open onClose={onClose} size="lg" title={stage === "document_collection" ? "Move to Daily Update" : "Update Lead"} description={`Lead ${lead.lead_code}`}>
       {error && <p className="mb-3 text-sm text-danger">{error}</p>}
 
       {isLoadingDetail ? (
@@ -434,23 +435,7 @@ export function UpdateStageModal({
               )}
               {canEdit && stage === "document_collection" && (
                 <>
-                  <Button
-                    className="w-full"
-                    loading={isSubmitting}
-                    disabled={!detail?.all_documents_verified}
-                    onClick={() => moveStage("loan_management")}
-                  >
-                    Move to Loan Management
-                  </Button>
-                  {!detail?.all_documents_verified && (
-                    <p className="text-xs text-textSecondary">
-                      {detail?.application_status !== "submitted"
-                        ? "The customer must submit their application before this lead can move to Loan Management."
-                        : `${detail?.documents_verified ?? 0} of ${detail?.documents_required ?? 0} required documents verified${
-                            detail?.documents_not_available ? ` (${detail.documents_not_available} not available)` : ""
-                          } — all must be verified or marked unavailable first.`}
-                    </p>
-                  )}
+                  {detail?.application_id && detail.application_status === "submitted" ? <OpenLinkedFollowUp entity="application" recordId={detail.application_id} requireSubmitted mode="move" label="Move to Daily Update" onSaved={() => onChanged("Application linked to Daily Update.")} /> : <p className="text-sm text-textSecondary">The customer must submit their application before moving to Daily Update.</p>}
                 </>
               )}
               {canReject && (

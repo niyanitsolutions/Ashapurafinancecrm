@@ -44,6 +44,7 @@ class AutoAssignment:
                 ("employee_ids", []),
                 ("version", 0),
                 ("sequence", 0),
+                ("document_collection_sequence", 0),
             )
         }
 
@@ -237,9 +238,13 @@ class AutoAssignment:
                 or not selected
                 or not await self.active(selected)
             ):
+                document_collection = row.get("product_category") == "loan" and (
+                    collection == "applications" or row.get("stage") == "document_collection"
+                )
+                cursor = "document_collection_sequence" if document_collection else "sequence"
                 reservation = await self.db.auto_assignment_settings.find_one_and_update(
                     {"_id": "default", "enabled": True, "version": settings["version"]},
-                    {"$inc": {"sequence": 1}},
+                    {"$inc": {cursor: 1}},
                     return_document=ReturnDocument.AFTER,
                 )
                 if not reservation:
@@ -249,8 +254,13 @@ class AutoAssignment:
                 )
                 if not pool:
                     raise ValidationError("No eligible employee is available.")
-                sequence = reservation["sequence"]
+                sequence = reservation[cursor]
                 selected = pool[(sequence - 1) % len(pool)]
+                # Existing unique numeric reservation indexes remain valid without
+                # dropping/rebuilding production indexes. Each rotation owns a
+                # disjoint range; both counters still advance independently.
+                if cursor == "document_collection_sequence":
+                    sequence = -sequence
                 await records.update_one(
                     {"_id": row["_id"], "assignment_token": token, "assigned_to": None},
                     {

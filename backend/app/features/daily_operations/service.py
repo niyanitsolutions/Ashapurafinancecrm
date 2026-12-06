@@ -27,7 +27,7 @@ OPEN_STATUSES = ["FOLLOW UP PENDING", "NEXT FOLLOW UP"]
 def calendar_values(values: dict[str, Any]) -> dict[str, Any]:
     return {
         key: to_ist(value).date().isoformat()
-        if key in {"date", "remarks_date", "due_date", "reeligible_date"}
+        if key in {"date", "remarks_date", "due_date", "reeligible_date", "disbursed_at", "topup_eligibility_date"}
         and isinstance(value, datetime)
         else value
         for key, value in values.items()
@@ -355,6 +355,19 @@ class DailyOperationsService:
             from app.features.daily_operations.status_options import StatusOptions
 
             data.update(await StatusOptions(self).record_value(payload.status, old))
+            from app.features.daily_operations.disbursement import prepare as prepare_disbursement
+
+            prepare_disbursement(payload, data, old)
+            if old and data["status"] == "DISBURSE" and data.get("approved_amount"):
+                application = await self.db.applications.find_one(
+                    {"_id": ObjectId(old["application_id"]), "is_deleted": False},
+                    {"product_category": 1},
+                )
+                if not application or application.get("product_category") != "loan":
+                    raise ValidationError("Disbursement details require a linked loan application.")
+            if old and old.get("working_key"):
+                data["loan_type"] = old.get("loan_type", "")
+
             from app.features.daily_operations.reeligible import is_reeligible
 
             eligible = is_reeligible(data["status"], data.get("status_label"))
@@ -596,7 +609,12 @@ class DailyOperationsService:
         if kind == "follow-ups":
             from app.features.daily_operations.reeligible import priority_stage
 
-            query["reeligible_state"] = "ready" if workflow == "reeligible" else {"$ne": "ready"}
+            if workflow in {"disburse", "topup", "topup_upcoming"}:
+                from app.features.daily_operations.disbursement import workflow_filter
+
+                query.setdefault("$and", []).append(workflow_filter(workflow, now))
+            else:
+                query["reeligible_state"] = "ready" if workflow == "reeligible" else {"$ne": "ready"}
             from app.features.daily_operations.follow_status import status_stage
 
             pipeline.append(status_stage(now))
@@ -788,6 +806,9 @@ class DailyOperationsService:
                                 }
                             },
                         ],
+                        "disbursement_totals": [{"$group": {"_id": None,
+                            "approved_amount": {"$sum": "$approved_amount"},
+                            "disbursed_amount": {"$sum": "$disbursed_amount"}}}],
                         "total": [{"$count": "value"}],
                         "statuses": [{"$group": {"_id": "$status", "count": {"$sum": 1}}}],
                         "by_employee": [
@@ -857,6 +878,7 @@ class DailyOperationsService:
                 else "Unassigned",
             )
         return {
+            "disbursement_totals": next(iter(result.get("disbursement_totals", [])), {}),
             "items": [public(item, now) for item in result["items"]],
             "total": result["total"][0]["value"] if result["total"] else 0,
             "statuses": {item["_id"]: item["count"] for item in result["statuses"]},

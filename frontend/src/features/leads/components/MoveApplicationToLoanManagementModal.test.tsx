@@ -5,6 +5,9 @@ import { describe, expect, it, vi } from "vitest";
 import { MoveApplicationToLoanManagementModal } from "./MoveApplicationToLoanManagementModal";
 import type { LeadListItem } from "@/features/leads/api";
 
+vi.mock("@/features/access_control/usePermissions", () => ({ usePermissions: () => ({ can: () => true }) }));
+const request = vi.hoisted(() => vi.fn().mockResolvedValue({id: "daily-1"}));
+vi.mock("@/shared/api/client", () => ({ apiRequest: request }));
 const getLeadLessApplicationSummary = vi.fn();
 const moveLeadLessApplicationToLoanManagement = vi.fn((_id: string) => Promise.resolve(null));
 
@@ -28,7 +31,7 @@ const lead: LeadListItem = {
 };
 
 describe("MoveApplicationToLoanManagementModal", () => {
-  it("disables Move to Loan Management while required documents are unverified, and shows the count", async () => {
+  it("allows Move to Daily Update while required documents are unverified, and shows the count", async () => {
     getLeadLessApplicationSummary.mockResolvedValueOnce({
       application_id: "app-1", application_status: "submitted", documents_required: 2, documents_verified: 1, all_documents_verified: false,
     });
@@ -41,7 +44,7 @@ describe("MoveApplicationToLoanManagementModal", () => {
     await waitFor(() =>
       expect(screen.getAllByText((_, el) => /1 of 2 required documents verified/.test(el?.textContent ?? "")).length).toBeGreaterThan(0),
     );
-    expect(screen.getByRole("button", { name: /move to loan management/i })).toBeDisabled();
+    expect(screen.getByRole("button", { name: /move to daily update/i })).toBeEnabled();
     expect(moveLeadLessApplicationToLoanManagement).not.toHaveBeenCalled();
   });
 
@@ -58,12 +61,12 @@ describe("MoveApplicationToLoanManagementModal", () => {
       </MemoryRouter>,
     );
 
-    const button = await screen.findByRole("button", { name: /move to loan management/i });
+    const button = await screen.findByRole("button", { name: /move to daily update/i });
     expect(button).toBeEnabled();
 
     await user.click(button);
 
-    await waitFor(() => expect(moveLeadLessApplicationToLoanManagement).toHaveBeenCalledWith("app-1"));
+    await waitFor(() => expect(request).toHaveBeenCalledWith("/daily-operations/move-to-daily-update", expect.objectContaining({method: "POST", body: JSON.stringify({entity:"application", record_id:"app-1"})})));
     expect(onChanged).toHaveBeenCalled();
     expect(onClose).toHaveBeenCalled();
   });
@@ -79,6 +82,6 @@ describe("MoveApplicationToLoanManagementModal", () => {
     );
 
     await screen.findByText(/must submit their application/i);
-    expect(screen.getByRole("button", { name: /move to loan management/i })).toBeDisabled();
+    expect(screen.queryByRole("button", { name: /move to daily update/i })).not.toBeInTheDocument();
   });
 });
