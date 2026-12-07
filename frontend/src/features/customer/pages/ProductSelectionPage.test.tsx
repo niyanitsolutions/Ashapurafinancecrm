@@ -72,3 +72,16 @@ describe("ProductSelectionPage", () => {
     expect(screen.queryByText("Choose an insurance category")).not.toBeInTheDocument();
   });
 });
+
+it("orders the ten existing loans and highlights the credit card subtitle", async () => {
+  const names = ["Personal Loan", "Business Loan", "Property Loan", "Home Loan", "Used Bike Loan", "Used Car Loan", "New Car Loan", "Machinery Loan", "FD Based Credit Card", "Education Loan"];
+  listPortalProducts.mockResolvedValue([...names].reverse().map((name) => cat(name, name)));
+  listOwnApplications.mockResolvedValue([]);
+  renderAt("/portal/applications/new?category=loan");
+  await screen.findByText("Education Loan");
+  const buttons = screen.getAllByRole("button");
+  expect(buttons).toHaveLength(10);
+  names.forEach((name, index) => expect(buttons[index]).toHaveTextContent(name));
+  expect(screen.getByText("For CIBIL Score Improvement")).toBeVisible();
+  expect(screen.getByText("Personal Loan")).toHaveClass("font-bold");
+});

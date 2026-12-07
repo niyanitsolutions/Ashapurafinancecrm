@@ -12,6 +12,7 @@ import secrets
 from datetime import date, timedelta
 from decimal import Decimal, InvalidOperation
 from typing import Any
+from urllib.parse import urlsplit
 
 import fitz
 from PIL import Image
@@ -84,7 +85,7 @@ def visible(field: KycField, answers):
     return is_field_visible(probe, answers)
 
 
-def validate_file(data: bytes, claimed_type: str, password: str | None):
+def validate_file(data: bytes, claimed_type: str, password: str | None, *, agreement=False):
     """Decode rather than trusting extension/MIME; strip image metadata/PDF passwords."""
     if data.startswith(b"%PDF-"):
         if claimed_type != "application/pdf":
@@ -93,6 +94,8 @@ def validate_file(data: bytes, claimed_type: str, password: str | None):
             raise ValidationError("Active or embedded PDF content is not accepted.")
         try:
             with fitz.open(stream=data, filetype="pdf") as document:
+                if document.is_repaired:
+                    raise ValidationError("Malformed PDF document. Export a fresh PDF and retry.")
                 if document.needs_pass and (not password or not document.authenticate(password)):
                     raise ValidationError("A valid PDF password is required.")
                 if not 1 <= document.page_count <= 30:
@@ -103,8 +106,12 @@ def validate_file(data: bytes, claimed_type: str, password: str | None):
                     if re.search(r"/(?:JavaScript|JS|Launch|OpenAction|AA|EmbeddedFile)\b", document.xref_object(xref)):
                         raise ValidationError("Active or embedded PDF content is not accepted.")
                 for page in document:
-                    if page.get_links():
-                        raise ValidationError("PDF links and actions are not accepted for KYC.")
+                    for link in page.get_links():
+                        if not agreement or link.get("kind") != fitz.LINK_URI or urlsplit(link.get("uri", "")).scheme.lower() not in {"https", "http"}:
+                            raise ValidationError("Unsafe PDF links and actions are not accepted.")
+                        # Agreements often contain editor-generated web annotations.
+                        # Keep their printed text, but store no clickable actions.
+                        page.delete_link(link)
                 return document.tobytes(encryption=fitz.PDF_ENCRYPT_NONE, garbage=4, deflate=True), "application/pdf"
         except (fitz.FileDataError, RuntimeError, ValueError) as exc:
             raise ValidationError("Invalid PDF document.") from exc
@@ -155,16 +162,24 @@ class PartnerKycService:
     async def publish(self, config: KycConfiguration, actor):
         if actor.role != "owner":
             raise ForbiddenError("Only Owners can publish Partner KYC configuration.")
-        if not config.retention_policy_approved or not config.agreement_ids:
-            raise ValidationError("Approve the retention policy and attach at least one agreement before publishing.")
+        if not config.retention_policy_approved:
+            raise ValidationError("Approve the retention policy before publishing.")
+        if config.agreement_required and not config.agreement_ids:
+            raise ValidationError("Upload a valid agreement PDF before publishing when agreement is required.")
+        if not config.agreement_required:
+            config = config.model_copy(update={"agreement_ids": []})
         async with await self.db.client.start_session() as session, session.start_transaction():
+            agreement_filenames = {}
             for document_id in config.agreement_ids:
-                if not await self.db.partner_kyc_documents.find_one({"_id": to_object_id(document_id), "kind": "agreement", "is_deleted": False}, session=session):
+                document = await self.db.partner_kyc_documents.find_one({"_id": to_object_id(document_id), "kind": "agreement", "content_type": "application/pdf", "is_deleted": False}, session=session)
+                if not document or document.get("purged_at"):
                     raise ValidationError("An agreement document is unavailable.")
+                agreement_filenames[document_id] = document.get("filename", "Agreement PDF")
             sequence = await self.db.counters.find_one_and_update({"_id": "partner_kyc_form"}, {"$inc": {"seq": 1}}, upsert=True, return_document=ReturnDocument.AFTER, session=session)
-            row = {**config.model_dump(), "published": True, "form_version": sequence["seq"], "created_at": utc_now(), "created_by": actor.require_id()}
+            row = {**config.model_dump(), "agreement_filenames": agreement_filenames, "published": True, "form_version": sequence["seq"], "created_at": utc_now(), "created_by": actor.require_id()}
             result = await self.db.partner_kyc_forms.insert_one(row, session=session)
-            await self.db.partner_agreement_notification_jobs.insert_one({"_id": str(result.inserted_id), "form_version_id": str(result.inserted_id), "last_partner_id": None, "status": "pending", "created_at": utc_now()}, session=session)
+            if config.agreement_ids:
+                await self.db.partner_agreement_notification_jobs.insert_one({"_id": str(result.inserted_id), "form_version_id": str(result.inserted_id), "last_partner_id": None, "status": "pending", "created_at": utc_now()}, session=session)
             await audit(self.db, session, actor, "partner_kyc_form_published", form_id=str(result.inserted_id), form_version=sequence["seq"])
         return public_row(row)
 
@@ -354,7 +369,9 @@ class PartnerKycService:
             raise ValidationError("This field requires an image.")
         if field.field_type == "pdf" and upload.content_type != "application/pdf":
             raise ValidationError("This field requires a PDF.")
-        content, mime = await asyncio.to_thread(validate_file, original, upload.content_type, password)
+        if upload.content_type == "application/pdf" and not (upload.filename or "").lower().endswith(".pdf"):
+            raise ValidationError("PDF uploads must use the .pdf extension.")
+        content, mime = await asyncio.to_thread(validate_file, original, upload.content_type, password, agreement=agreement)
         if len(content) > 10 * 1024 * 1024:
             raise ValidationError("Processed document exceeds the file limit.")
         key = f"partner-private/{str(partner['_id']) if partner else 'agreements'}/{secrets.token_hex(24)}.enc"
@@ -362,6 +379,7 @@ class PartnerKycService:
         bucket = get_storage_config().bucket_name
         stored = await asyncio.to_thread(client.put_object, Bucket=bucket, Key=key, Body=encrypt_bytes(content), ContentType="application/octet-stream", ServerSideEncryption="AES256")
         row = {"partner_id": str(partner["_id"]) if partner else None, "kind": "agreement" if agreement else "kyc", "field_key": field_key,
+               "filename": (upload.filename or "document").replace("\\", "/").split("/")[-1][:255],
                "form_version_id": form_version_id, "s3_key": key, "content_type": mime, "file_size_bytes": len(content),
                "review_status": "pending", "version": 1, "is_deleted": False, "created_at": utc_now(), "created_by": actor.require_id()}
         if stored and stored.get("VersionId"):

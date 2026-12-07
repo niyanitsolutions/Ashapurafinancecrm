@@ -60,6 +60,7 @@ def default_fields() -> list[KycField]:
 
 class KycConfiguration(BaseModel):
     fields: list[KycField] = Field(default_factory=default_fields, min_length=1, max_length=100)
+    agreement_required: bool = True
     agreement_ids: list[str] = Field(default_factory=list, max_length=20)
     aadhaar_format: Literal["either", "pdf", "images"] = "either"
     retention_days: int = Field(ge=1, le=3650)
@@ -85,6 +86,8 @@ class KycConfiguration(BaseModel):
             if protected.field_type in {"file", "image", "pdf", "signature"} and (not current.allowed_types or not set(current.allowed_types).issubset(protected.allowed_types)):
                 raise ValueError(f"Protected document formats cannot be widened: {protected.key}")
         for field in self.fields:
+            if field.required and field.hidden:
+                raise ValueError(f"Required fields cannot be hidden: {field.key}")
             if field.visible_when and field.visible_when.field_key not in by_key:
                 raise ValueError("Conditional field references an unknown field.")
             if field.validation and field.validation.pattern:

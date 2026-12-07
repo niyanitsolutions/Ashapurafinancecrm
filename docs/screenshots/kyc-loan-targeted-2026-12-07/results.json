@@ -1,0 +1,30 @@
+[
+  {
+    "width": 390,
+    "height": 844,
+    "status": "passed",
+    "api": "intercepted synthetic responses",
+    "productCount": 10
+  },
+  {
+    "width": 844,
+    "height": 390,
+    "status": "passed",
+    "api": "intercepted synthetic responses",
+    "productCount": 10
+  },
+  {
+    "width": 768,
+    "height": 1024,
+    "status": "passed",
+    "api": "intercepted synthetic responses",
+    "productCount": 10
+  },
+  {
+    "width": 1366,
+    "height": 900,
+    "status": "passed",
+    "api": "intercepted synthetic responses",
+    "productCount": 10
+  }
+]

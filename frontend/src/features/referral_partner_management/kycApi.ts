@@ -15,11 +15,11 @@ export function kycFieldVisible(field: KycField, answers: Record<string, unknown
   return answers[condition.field_key] === condition.value;
 }
 export interface KycForm {
-  id: string; form_version: number; fields: KycField[]; agreement_ids: string[];
+  id: string; form_version: number; agreement_required?: boolean; agreement_filenames?: Record<string, string>; fields: KycField[]; agreement_ids: string[];
   aadhaar_format: string; retention_days: number; retention_policy: string; retention_policy_approved: boolean;
 }
 export interface KycDocument {
-  id: string; field_key: string; review_status: string; review_reason?: string;
+  id: string; filename?: string; field_key: string; review_status: string; review_reason?: string;
   content_type: string; version: number;
 }
 export interface KycRecord {

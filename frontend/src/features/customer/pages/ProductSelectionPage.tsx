@@ -20,6 +20,8 @@ import type { NamedMasterData } from "@/features/system_settings/api";
 //
 // Insurance Policy Leads redesign — Apply for Insurance is a two-step flow: pick an
 // InsuranceCategory first, then a product within it. Loan stays one step.
+const loanOrder = ["Personal Loan", "Business Loan", "Property Loan", "Home Loan", "Used Bike Loan", "Used Car Loan", "New Car Loan", "Machinery Loan", "FD Based Credit Card", "Education Loan"];
+
 export function ProductSelectionPage() {
   const [searchParams] = useSearchParams();
   const category = searchParams.get("category") === "insurance" ? "insurance" : "loan";
@@ -73,10 +75,14 @@ export function ProductSelectionPage() {
     }
   };
 
+  const orderedProducts = category === "loan" ? [...products].sort((a, b) => {
+    const rank = (name: string) => { const index = loanOrder.findIndex(value => value.toLowerCase() === name.trim().toLowerCase()); return index < 0 ? loanOrder.length : index; };
+    return rank(a.name) - rank(b.name);
+  }) : products;
   const productList = (
-    <div className="bg-card border border-border rounded-card shadow-card divide-y divide-border">
+    <div className={category === "loan" ? "space-y-4" : "bg-card border border-border rounded-card shadow-card divide-y divide-border"}>
       {products.length === 0 && <p className="px-4 py-6 text-center text-sm text-text/50">No products available yet.</p>}
-      {products.map((product) => {
+      {orderedProducts.map((product) => {
         const draft = ownApplications.find(
           (app) => app.product_category === category && app.product_id === product.id && app.status === "draft",
         );
@@ -86,13 +92,15 @@ export function ProductSelectionPage() {
             type="button"
             disabled={!!isStarting || !applicationsLoaded}
             onClick={() => (draft ? navigate(`/portal/applications/${draft.id}`) : onSelect(product.id))}
-            className="w-full text-left px-4 py-3 hover:bg-background disabled:opacity-50 flex items-center justify-between gap-3"
+            aria-busy={isStarting === product.id}
+            className={category === "loan" ? `w-full min-w-0 rounded-xl border p-5 text-left flex flex-col items-start gap-4 sm:flex-row sm:items-center sm:justify-between bg-primary/5 hover:bg-primary/10 focus-visible:outline focus-visible:outline-2 focus-visible:outline-primary disabled:opacity-50 ${isStarting === product.id ? "border-primary ring-2 ring-primary/30" : "border-border"}` : "w-full text-left px-4 py-3 hover:bg-background disabled:opacity-50 flex items-center justify-between gap-3"}
           >
             <div>
-              <div className="text-sm text-text">{product.name}</div>
+              <div className={category === "loan" ? "text-base font-bold text-text break-words" : "text-sm text-text"}>{product.name}</div>
+              {category === "loan" && product.name.trim().toLowerCase() === "fd based credit card" && <p className="mt-2 inline-block rounded-md bg-primary/10 px-2 py-1 text-sm font-medium text-primary-dark">For CIBIL Score Improvement</p>}
               {product.description && <div className="text-xs text-text/50">{product.description}</div>}
             </div>
-            <span className={`shrink-0 text-xs font-medium ${draft ? "text-primary" : "text-text/40"}`}>
+            <span className={category === "loan" ? "min-h-11 inline-flex items-center justify-center rounded-lg bg-primary px-4 py-3 text-sm font-semibold text-text" : `shrink-0 text-xs font-medium ${draft ? "text-primary" : "text-text/40"}`}>
               {isStarting === product.id ? "Starting…" : draft ? "Continue Application →" : "Apply Now →"}
             </span>
           </button>

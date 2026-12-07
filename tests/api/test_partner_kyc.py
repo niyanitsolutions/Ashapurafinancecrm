@@ -50,7 +50,7 @@ def private_store(monkeypatch):
     return store
 
 
-async def configured_kyc(client, owner_headers, mobile="9700030001", existing_partner=None, password="PartnerPass1!"):
+async def configured_kyc(client, owner_headers, mobile="9700030001", existing_partner=None, password="PartnerPass1!", agreement_required=True):
     if existing_partner:
         partner = existing_partner
     else:
@@ -63,20 +63,23 @@ async def configured_kyc(client, owner_headers, mobile="9700030001", existing_pa
     login = await client.post("/api/v1/auth/login", json={"mobile": mobile, "password": password})
     assert login.status_code == 200, login.text
     headers = {"Authorization": "Bearer " + login.json()["data"]["access_token"]}
-    agreement = await client.post("/api/v1/referral-partners/kyc/agreements", headers=owner_headers, files={"file": ("agreement.pdf", pdf_bytes(), "application/pdf")})
-    assert agreement.status_code == 200, agreement.text
-    agreement_id = agreement.json()["data"]["id"]
+    agreement_id = None
+    if agreement_required:
+        agreement = await client.post("/api/v1/referral-partners/kyc/agreements", headers=owner_headers, files={"file": ("agreement.pdf", pdf_bytes(), "application/pdf")})
+        assert agreement.status_code == 200, agreement.text
+        agreement_id = agreement.json()["data"]["id"]
     config = {
-        "fields": [field.model_dump() for field in default_fields()], "agreement_ids": [agreement_id],
+        "fields": [field.model_dump() for field in default_fields()], "agreement_ids": [agreement_id] if agreement_id else [], "agreement_required": agreement_required,
         "retention_days": 365, "retention_policy": "Synthetic test retention policy. Owner review required before live use.",
         "retention_policy_approved": True,
     }
     published = await client.post("/api/v1/referral-partners/kyc/configuration", headers=owner_headers, json=config)
     assert published.status_code == 200, published.text
     form = published.json()["data"]
-    read = await client.get(f"/api/v1/referral-partners/me/kyc/documents/{agreement_id}/content", headers=headers)
-    assert read.status_code == 200, read.text
-    assert read.content.startswith(b"%PDF-")
+    if agreement_id:
+        read = await client.get(f"/api/v1/referral-partners/me/kyc/documents/{agreement_id}/content", headers=headers)
+        assert read.status_code == 200, read.text
+        assert read.content.startswith(b"%PDF-")
     answers = {
         "full_name": partner["full_name"], "mobile": mobile, "date_of_birth": "1990-01-01",
         "pan_number": "ABCDE1234F", "account_holder": partner["full_name"], "bank_name": "Synthetic Bank",
@@ -92,7 +95,7 @@ async def configured_kyc(client, owner_headers, mobile="9700030001", existing_pa
                                    files={"file": ("test.pdf" if is_pdf else "test.png", pdf_bytes() if is_pdf else image_bytes(), "application/pdf" if is_pdf else "image/png")})
         assert upload.status_code == 200, upload.text
         documents[key] = upload.json()["data"]["id"]
-    return partner, headers, form, {"form_version_id": form["id"], "answers": answers, "document_ids": documents, "accepted_agreement_ids": [agreement_id], "version": 1}
+    return partner, headers, form, {"form_version_id": form["id"], "answers": answers, "document_ids": documents, "accepted_agreement_ids": [agreement_id] if agreement_id else [], "version": 1}
 
 
 async def approve_existing_partner_kyc(client, owner_headers, partner, password="PartnerPass1!"):
@@ -324,3 +327,58 @@ async def test_agreement_notifications_are_durable_and_scoped(client, mock_db, o
     assert len(history.json()["data"]) == 2
     assert history.json()["meta"]["pagination"]["total"] == 6
     assert "s3_key" not in history.text and "answers_encrypted" not in history.text
+
+
+async def test_optional_agreement_publication_and_later_version(client, mock_db, owner_headers, private_store):
+    path = "/api/v1/referral-partners/kyc/configuration"
+    config = {"agreement_required": False, "retention_days": 365,
+              "retention_policy": "Synthetic private retention policy", "retention_policy_approved": True}
+    first = await client.post(path, headers=owner_headers, json=config)
+    assert first.status_code == 200, first.text
+    form = first.json()["data"]
+    original = await mock_db.partner_kyc_forms.find_one({"_id": ObjectId(form["id"])})
+    assert form["agreement_ids"] == [] and form["agreement_required"] is False
+    read = await client.get(path, headers=owner_headers)
+    assert read.json()["data"]["agreement_required"] is False
+    blocked = await client.post(path, headers=owner_headers, json={**config, "agreement_required": True})
+    assert blocked.status_code == 422, blocked.text
+    invalid = await client.post("/api/v1/referral-partners/kyc/agreements", headers=owner_headers,
+                               files={"file": ("bad.pdf", b"not a PDF", "application/pdf")})
+    assert invalid.status_code == 422
+    assert (await client.get(path, headers=owner_headers)).json()["data"]["id"] == form["id"]
+    upload = await client.post("/api/v1/referral-partners/kyc/agreements", headers=owner_headers,
+                              files={"file": ("later.pdf", pdf_bytes(), "application/pdf")})
+    assert upload.status_code == 200, upload.text
+    document = upload.json()["data"]
+    second = await client.post(path, headers=owner_headers,
+                               json={**config, "agreement_required": True, "agreement_ids": [document["id"]]})
+    assert second.status_code == 200, second.text
+    assert second.json()["data"]["form_version"] == form["form_version"] + 1
+    assert second.json()["data"]["agreement_filenames"][document["id"]] == "later.pdf"
+    assert await mock_db.partner_kyc_forms.find_one({"_id": original["_id"]}) == original
+
+
+async def test_optional_submission_history_and_failed_replacement(client, mock_db, owner_headers, private_store, monkeypatch):
+    partner, headers, form, payload = await configured_kyc(client, owner_headers, agreement_required=False)
+    response = await client.post("/api/v1/referral-partners/me/kyc/submit", headers=headers, json=payload)
+    assert response.status_code == 200, response.text
+    original = await mock_db.partner_kyc_submissions.find_one({"partner_id": partner["id"]})
+    acceptance = await mock_db.partner_agreement_acceptances.find_one({"partner_id": partner["id"]})
+    assert original["accepted_agreement_ids"] == []
+    agreement = await client.post("/api/v1/referral-partners/kyc/agreements", headers=owner_headers,
+                                 files={"file": ("later.pdf", pdf_bytes(), "application/pdf")})
+    published = await client.post("/api/v1/referral-partners/kyc/configuration", headers=owner_headers,
+                                 json={**form, "agreement_required": True, "agreement_ids": [agreement.json()["data"]["id"]]})
+    assert published.status_code == 200, published.text
+    assert await mock_db.partner_kyc_submissions.find_one({"_id": original["_id"]}) == original
+    assert await mock_db.partner_agreement_acceptances.find_one({"_id": acceptance["_id"]}) == acceptance
+    current = await client.get("/api/v1/referral-partners/me/kyc", headers=headers)
+    assert current.json()["data"]["form_version_id"] == form["id"]
+    def fail_upload(**kwargs):
+        raise RuntimeError("synthetic storage outage")
+    monkeypatch.setattr(private_store, "put_object", fail_upload)
+    with pytest.raises(RuntimeError, match="synthetic storage outage"):
+        await client.post("/api/v1/referral-partners/kyc/agreements", headers=owner_headers,
+                          files={"file": ("replacement.pdf", pdf_bytes(), "application/pdf")})
+    latest = await client.get("/api/v1/referral-partners/kyc/configuration", headers=owner_headers)
+    assert latest.json()["data"]["id"] == published.json()["data"]["id"]

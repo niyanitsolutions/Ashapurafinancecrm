@@ -1,164 +1,110 @@
-# AFS targeted improvements implementation report
+# AFS targeted KYC and Customer Portal improvements
 
-Date: 6 December 2026 (Asia/Kolkata).
+Date: 7 December 2026 (Asia/Kolkata). Local implementation for review only.
 
-## Scope and implementation plan
+## Executive summary
 
-Inspected the existing Customer Portal dashboard/document models, current document-version repository, Leads intake/eligibility/assignment services and indexes, Document Collection modals, linked Daily Follow-up workspace, follow-up save/history/identity pipelines, existing bank/status options, Dashboard widgets, RBAC checks and test fixtures. The existing architecture already provides one canonical application workspace, optimistic version checks, unique working/import keys and transactional audit/history writes. These are reused rather than introducing a second loan, customer or disbursement collection.
+Extended the existing versioned Partner KYC configuration and loan product selection page. No new registration or loan application workflow was introduced. Existing private encrypted storage, transaction boundaries, consent, review, acceptance snapshots and product identifiers are reused.
 
-Plan implemented: (1) expose current document action statuses; (2) separate the two assignment counters without rebuilding existing indexes; (3) link submitted applications to the existing Daily Update workspace; (4) extend that workspace with validated disbursement and eligibility data; (5) reuse the existing scoped list/export pipeline for financial views and dashboard figures; (6) run unit/API, real MongoDB, browser and existing regression checks; (7) inspect the final diff and retain this report for review.
+## KYC configuration
 
-## Feature status
+- Added persisted `agreement_required`, defaulting to **Yes** when absent. Existing published forms are not rewritten.
+- **No:** publication succeeds without a PDF. The new published version contains an empty agreement list, so the existing partner renderer and submission validator impose no agreement acceptance. Other KYC and retention-policy validations remain mandatory.
+- **Yes:** publication returns a clear validation error until a stored, available agreement PDF is referenced. The existing open-before-accept checks and acceptance evidence remain in effect.
+- Uploading later and publishing creates a new counter-based immutable form version. Every upload receives a fresh random encrypted object key; earlier documents are not overwritten. Existing submissions remain pinned to their form ID and retain their original acceptance snapshots and timestamps.
+- Publication without applicable agreements does not enqueue an agreement-review notification job.
+- Existing predefined required identity, banking and consent controls remain protected. The UI now explains their locked Required/Hidden controls. Existing optional predefined controls remain editable.
+- Custom fields retain their existing unchecked defaults. Selecting Required clears Hidden; selecting Hidden clears Required. The API rejects hidden required fields, including payloads bypassing the UI. Valid checkbox combinations round-trip through the existing configuration storage.
+- The existing interactive preview still evaluates visibility and conditions without uploading files. Preview and publication do not require an agreement when No is selected.
 
-| Requested improvement | Status and resulting behavior |
-|---|---|
-| Customer document alerts | Implemented. Separate pending and rejected alerts appear below the portal summary, deduplicate document requirements, exclude verified documents, and target existing upload/re-upload controls. Uploads reload their current dashboard data immediately. Rejections are no longer displayed with a verified icon. |
-| Independent auto-assignment | Implemented. Fresh Leads retains `sequence`; loan Document Collection uses `document_collection_sequence`. Both reserve slots atomically, reuse durable retry reservations, preserve existing assignees and use the existing eligibility/security checks. |
-| Move to Daily Update | Implemented. Both Document Collection update paths and both application-detail actions call the same submitted-only backend operation. Pending/rejected documents do not block it. The application, documents, assignment and original history remain intact; an existing workspace is reused and success refreshes the list. |
-| Disbursement details | Implemented. DISBURSE exposes approved bank, approved amount, disbursed amount and actual disbursement date. Backend rejects invalid precision, nonpositive amounts, excess disbursement, an unselected bank, and an unlinked or non-loan application. Saved details and changes are available through the original application and workspace history. |
-| Top-up eligibility | Implemented. Yes/No, 3/4/6/12 calendar months, No Top-up and Custom are supported. Month ends clamp to the target month's last day. Custom dates cannot precede disbursement. Unrelated edits preserve saved eligibility. |
-| Disburse and Top-up views | Implemented using server-side predicates before pagination, exports and aggregates. Top-up requires valid saved DISBURSE details, enabled eligibility, a supported period and an eligibility date reached in the configured business timezone. Future/disabled/No Top-up rows are excluded. |
-| Dashboard integration | Implemented. New permission-scoped summary uses the exact list/aggregate source for saved case count and amounts, current eligibility and upcoming eligibility. Existing KPIs are unchanged. The new card explicitly states its all-time/current scope. |
+## PDF upload investigation and fix
 
-## Database, models and API changes
+The actual failure was the parser rejecting every PDF link annotation, including ordinary editor-generated web links inside agreement attachments. It was not an upload URL being interpreted as ordinary form text.
 
-- Existing MongoDB ownership boundaries are retained. No PostgreSQL schema/table changes, new customer/application records, commission entries or destructive migrations are introduced.
-- Additive fields on the existing `daily_follow_ups` document: `approved_bank_name`, `approved_amount`, `disbursed_amount`, `disbursed_at`, `topup_enabled`, `topup_period`, `topup_eligibility_date`, `topup_remarks`.
-- Financial details can be written only against the canonical `working_key = application:<original ID>` workspace. Existing unique working/import keys and version checks prevent duplicate records. The existing transactional workspace commit records before/after history and audit metadata.
-- Monetary inputs follow the existing two-decimal monetary-number convention: finite, positive values with `multiple_of=0.01`; disbursed amount cannot exceed approval. The existing daily Bank/NBFC options supply the approved bank.
-- Business dates use the existing configured IST conversion helpers and UTC storage, and are serialized as calendar date strings. Linked customer identity and loan type come from the original records/workspace.
-- `POST /api/v1/daily-operations/move-to-daily-update` always requires a submitted application, even if a caller supplies `require_submitted=false`. It calls the existing idempotent linking operation and does not change document or application business statuses.
-- `GET /api/v1/daily-operations/application-summary/{application_id}` returns the existing workspace through the original permission and current-assignment checks.
-- Follow-up list/export `workflow` accepts additive `disburse`, `topup` and `topup_upcoming` values. Amount totals are an additive response field. Existing response fields remain.
-- Portal document previews add current `verification_status` and `document_status`; multi-part current documents prioritize a rejected version for the alert.
+Agreement uploads now allow only HTTP/HTTPS link annotations through inspection and **remove those annotations before storage**, preserving printed content. Other links/actions remain rejected. Personal KYC document parsing retains its existing stricter link rejection. Raw and decompressed JavaScript, automatic actions, launch actions and embedded-file checks remain enabled. Repaired/malformed PDFs are rejected. Existing page-count, password handling, MIME/content decoding, file-size limits, private encryption and S3 server-side encryption remain. PDF filenames must have a `.pdf` extension.
 
-## Migration and rollback
+The UI shows processing, success, uploaded filename and failure status. Published snapshots retain agreement filenames for display after refresh. Older documents without filename metadata use an Agreement label. A failed upload leaves existing agreement references and the published version intact. Remove from New Version followed by uploading provides replacement without deleting historical storage objects.
 
-No production migration is required or was run. The new Document Collection counter initializes lazily through atomic increment. To retain the existing unique numeric reservation index, Fresh reservations stay positive and Document Collection reservations use the negative range while selecting employees from an independently increasing positive counter. Existing records, reservations and assignments are not rewritten. Existing indexes were exercised on disposable real MongoDB databases; none were dropped.
+## Customer Portal
 
-A code rollback should restore frontend/backend together, retain saved financial fields and history, and leave both assignment counters and canonical daily records intact. Do not delete eligibility/workspace records or reset cursors to roll back the UI. Existing application/loan relationships remain usable by the older code.
+Frontend ordering uses the existing returned objects and IDs, in this order:
 
-## Validation
+1. Personal Loan
+2. Business Loan
+3. Property Loan
+4. Home Loan
+5. Used Bike Loan
+6. Used Car Loan
+7. New Car Loan
+8. Machinery Loan
+9. FD Based Credit Card
+10. Education Loan
 
-Runs overlap; the rows below are execution results, not additive unique-test totals.
+Names are compared case-insensitively after trimming. Additional available products remain after the ten named products; none are filtered or duplicated. Backend product definitions are unchanged.
 
-| Check | Pass | Fail | Skip | Details |
-|---|---:|---:|---:|---|
-| Broad backend regression selection | 191 | 0 | 7 | Leads, Daily Update/import/export, document/portal summary, assignment, submission, authentication, employee actions, Insurance visibility, Loan Management and Dashboard. |
-| Previously skipped linked-follow-up integration suite | 7 | 0 | 0 | Re-executed with `AFS_PIN_TEST_MONGO_URI` pointing only to the isolated test replica set; includes workspace/audit rollback, identity and history. |
-| Initial targeted + real assignment integration run | 48 | 0 | 0 | 36 targeted unit/API checks plus 12 real MongoDB assignment/workspace checks, including existing real-integration suites. |
-| Final targeted validation after loan-only guard | 45 | 0 | 0 | Final unit/API and real MongoDB checks, including the explicit Insurance rejection guard and upcoming-eligibility boundary. |
-| Responsive Chromium journey | 1 | 0 | 0 | Three viewport scenarios: 1366, 768 and 390 pixels, repeated against the production frontend build. Actual local API/database save/readback, response totals/amount assertions for both financial views, no page overflow and no browser exceptions. |
-| Full frontend Vitest suite | 593 | 0 | 0 | 112 test files, including existing employee, Insurance, authentication and document workflows. |
-| Final move-modal/list regression rerun | 24 | 0 | 0 | Four files after adding persistent move success feedback. |
+FD Based Credit Card displays **For CIBIL Score Improvement** below its name in a smaller accent badge. No guarantee is added. Loan cards have bold names, subtle backgrounds, borders, rounded corners, 20px padding and 16px separation. Apply Now has a prominent accent surface and a minimum 44px height. Mobile cards stack their text and action; larger widths align them in a row. Focus and in-progress selection are highlighted. Existing draft continuation, duplicate-click guard, request keys, navigation, error handling and startApplication calls are unchanged. Insurance presentation is preserved.
 
-Backend checks use `backend/.venv/Scripts/python.exe`, `PYTHONPATH=backend;tests`, `DEBUG=false`, and `-c backend/pyproject.toml`. The broad selection used two pytest workers. Real integrations use only loopback port 27389 and randomly named disposable `afs_invoice_test_*` / `afs_pin_test_*` databases. Chromium runs against a temporary local API and Vite process; synthetic data and fixture-only credentials are used, with external provider traffic blocked.
+## Validation results
 
-Frontend verification uses the already cached Node 22.23.3 (`frontend/node_modules/.cache/voice-node22/node.exe`). Host Node 18 cannot start the installed Vitest version; no system runtime or dependencies were changed.
+Overlapping runs are listed separately; totals must not be added.
 
-- TypeScript: passed (`tsc -b --noEmit`, plus production `tsc -b`).
-- Production frontend build: passed. Existing large-bundle and dependency annotation warnings remain; no deployment performed.
-- Frontend lint: passed with zero errors and eight existing Fast Refresh warnings.
-- Backend Ruff: passed for every changed backend source and test file (zero errors).
-- Backend formatting: the new validation module and added backend test modules pass Ruff formatting checks; existing files received targeted edits rather than unrelated reformatting.
-- Git whitespace and final scope checks: passed; only the requested implementation, related regression tests, this report and the new browser evidence remain.
-- Intermediate failures were investigated: shared-rotation assertions were intentionally changed to the requested independent behavior; spreadsheet default-field compatibility and the existing unique reservation index were corrected. Browser harness refresh/session and missing-bank fixture issues were fixed without changing authentication or application permissions.
+| Check | Result | Evidence / scope |
+|---|---|---|
+| Initial focused backend | Passed: 20; skipped: 1 | Configuration/parser checks and existing KYC API suite; real-Mongo opt-in initially disabled. |
+| Backend/API and real Mongo regression run | Passed: 49; failed: 0; skipped: 0 | Configuration, KYC, partner management and unified submission; `AFS_PARTNER_MONGO_CHECK=1` started a disposable loopback replica set for transaction rollback. |
+| Employee/access/Insurance regression selection | Passed: 41; skipped: 1; failed: 0 | Employee action permissions, permission flow regressions, Insurance employee visibility, configuration and KYC. The skipped real-Mongo case was executed separately. |
+| Final expanded KYC/parser suite | Passed: 23; failed: 0; skipped: 0 | Includes no-agreement submission, later agreement publication, immutable historical acceptance, invalid PDF, failed storage replacement and real Mongo rollback. |
+| Final notification-guard rerun | Passed: 2; failed: 0 | Optional publication/later version and no-agreement submission/history/storage-outage tests. |
+| Focused frontend | Passed: 16 across 5 files | Product selection and Referral Partner tests. |
+| Broader frontend | Passed: 102 across 18 files | Entire Customer Portal and Referral Partner component test directories. |
+| Chromium responsive component journeys | Passed: 4 viewport scenarios | 390x844 portrait, 844x390 landscape, 768x1024 tablet, 1366x900 desktop. All ten loan choices send their original fixture IDs through the existing application call. No duplicates, overlap, horizontal overflow or browser exceptions. KYC custom-checkbox interlock, preview, publish/reload, upload status and later Yes publication exercised. |
+| TypeScript | Passed | `tsc -b --noEmit` and production `tsc -b`. |
+| Production frontend build | Passed | Vite: 564 modules; existing dependency-annotation and large-bundle warnings. |
+| Full frontend ESLint | Passed with warnings | Zero errors, eight existing Fast Refresh warnings. |
+| Changed backend source/new parser test Ruff | Passed | Both changed backend modules and new focused test module. |
+| Full backend application Ruff | Failed: existing baseline | One I001 in untouched `backend/app/worker/worker_settings.py:10`. Not reformatted outside scope. |
+| Existing KYC test-file Ruff | Failed: existing baseline | Existing import ordering and imported pytest fixture F811 at the real-Mongo test parameter. These were present before this change; test execution passes. |
+| Git whitespace/scope review | Passed | Targeted source, tests, browser evidence and this report only; generated cache restored. |
+| Production/live provider tests | Not run | No production access, S3 mutation, deployment or live customer testing authorized. Storage is mocked in API tests. |
+| Full repository/all-module suites | Not run | Relevant regression selections above were run; no claim of an exhaustive repository test run. |
 
-## Permissions, security and preserved workflows
+Early validation caught duplicate UI declarations introduced during editing; these were removed before the successful final TypeScript/build/browser checks. An initial browser fixture matched the wrong product endpoint; the harness was corrected to intercept `/portal-products`. An initial Ruff command used the wrong working-directory-relative path; corrected scoped and full-application commands are reported above.
 
-No Employee permission IDs, definitions, catalog grants, role mappings, permission pages or navigation were edited. Existing authorization and current-assignment checks still govern Daily Update operations and application reads. Owner/employee regression tests pass. The new move route cannot bypass submission validation, and the new financial write rejects Insurance applications.
-
-No files under Insurance Management were edited. Its permissions, transitions, policy/commission behavior and records remain unchanged. Customer creation, authentication, authorization and loan-creation code paths were not changed. Documents retain verification/rejection/upload history and original storage references. Daily Update disbursement data does not manufacture an official Loan Management stage transition, payment or commission.
-
-## Operational limits and production readiness
-
-Implementation is ready for local review, with the compatibility boundaries below explicitly retained. It has not been committed, pushed, deployed or run against production, and no production service was restarted or production data changed.
-
-- Portal uploads/reuploads refresh alerts immediately. Changes made in a separate staff session become visible on portal focus or its 30-second refresh; the existing CRM has no push/SSE document channel. Strict instantaneous cross-session propagation is therefore not claimed.
-- Historical/legacy DISBURSE rows without complete saved financial details remain editable under the old API contract and are excluded from financial lists and totals. No financial values are fabricated or backfilled. To add validated financial details, use the original application's canonical Daily Follow-up workspace.
-- The new Dashboard card reports all-time saved disbursements and current/upcoming eligibility, matching the unfiltered financial lists; it is separate from the existing performance-period KPI definitions.
-- Unit, real MongoDB and responsive browser validation do not substitute for production UAT or a production-data quality audit. No such audit or release action was authorized or performed.
-
-## Exact changed files
+## Exact changed/new files and reasons
 
 | File | Reason |
 |---|---|
-| `backend/app/features/customer/schemas.py` | Add current verification and availability statuses to the portal document preview contract. |
-| `backend/app/features/customer/service.py` | Populate document action statuses from current versions, prioritizing rejection for multi-part documents; one local import-format correction. |
-| `backend/app/features/daily_operations/linked.py` | Add submitted-application validation while retaining the original idempotent linked-workspace flow. |
-| `backend/app/features/daily_operations/router.py` | Add mandatory submitted-application move and scoped application summary routes; accept the new server-filtered workflow views. |
-| `backend/app/features/daily_operations/schemas.py` | Add optional, precision-validated disbursement and top-up input fields without changing legacy inputs. |
-| `backend/app/features/daily_operations/service.py` | Validate and audit saved fields on the canonical workspace; retain linked loan type; scope workflow queries, amounts and summaries. |
-| `backend/app/features/daily_operations/disbursement.py` | Centralize disbursement validation, calendar-month arithmetic, preservation rules and eligibility predicates. |
-| `backend/app/features/leads/auto_assignment.py` | Maintain an independent atomic loan Document Collection cursor and disjoint reservation range; retain Fresh, manual and Insurance assignment behavior. |
-| `frontend/src/features/customer/api.ts` | Type the additive document preview status fields. |
-| `frontend/src/features/customer/pages/DocumentsPage.tsx` | Show live action alerts and target the existing pending/rejected upload checklist, with View all documents retained. |
-| `frontend/src/features/customer/pages/PortalHomePage.tsx` | Add separate deduplicated alerts, correct rejection icons, and refresh current statuses on focus and polling. |
-| `frontend/src/features/customer/pages/DocumentActionAlerts.test.tsx` | Test independent pending/rejected counts, verified exclusions, upload refresh and unavailable documents. |
-| `frontend/src/features/customer/pages/StaffApplicationDetailsPage.tsx` | Expose the same move action at the top and bottom and display linked disbursement details. |
-| `frontend/src/features/daily_operations/BankMultiSelect.test.tsx` | Add linked DISBURSE/top-up submission and server-filtered tab/export regressions. |
-| `frontend/src/features/daily_operations/DailyOperationsPage.tsx` | Add Disburse/Top-up buttons and columns, preserving filtering, pagination, export and history; refresh affected summary caches. |
-| `frontend/src/features/daily_operations/OpenLinkedFollowUp.tsx` | Reuse the guarded move endpoint and existing duplicate-submit lock, preserving the original open/edit modes. |
-| `frontend/src/features/daily_operations/RecordForm.tsx` | Render and validate disbursement/top-up fields, retain saved settings, and use existing bank, date and currency inputs. |
-| `frontend/src/features/daily_operations/api.ts` | Type the additive aggregate amount response. |
-| `frontend/src/features/daily_operations/ApplicationDisbursementDetails.tsx` | Read scoped saved loan disbursement details from the original application and link to its workspace/history. |
-| `frontend/src/features/daily_operations/topupDates.ts` | Calculate the calendar-month date preview, including month-end clamping. |
-| `frontend/src/features/daily_operations/TopupEligibility.test.tsx` | Test all four month periods and month-end previews. |
-| `frontend/src/features/dashboard/pages/DashboardPage.tsx` | Place the permission-scoped Daily Update summary beside existing dashboard content. |
-| `frontend/src/features/dashboard/components/DailyDisbursementSummary.tsx` | Show reconcilable all-time saved disbursements, approved/disbursed totals, current eligibility and upcoming eligibility. |
-| `frontend/src/features/leads/components/MoveApplicationToLoanManagementModal.tsx` | Retain the existing export for callers while replacing the action with Move to Daily Update and removing its document-verification gate. |
-| `frontend/src/features/leads/components/MoveApplicationToLoanManagementModal.test.tsx` | Assert moving with unverified documents, submitted-only behavior and the new move API. |
-| `frontend/src/features/leads/components/UpdateStageModal.tsx` | Use the same Daily Update move operation for lead-backed Document Collection records; retain other stage actions. |
-| `frontend/src/features/leads/pages/DocumentCollectionPage.tsx` | Keep a clear successful-move notice after closing the modal and refresh the existing collection list. |
-| `frontend/src/features/leads/pages/LeadListPage.test.tsx` | Update the required Document Collection modal-title expectation. |
-| `scripts/targeted-improvements-ui-check.mjs` | Exercise real Chromium save/readback, filtered lists and responsive layout at three widths without external provider calls. |
-| `tests/api/test_assignment_enhancement.py` | Replace the obsolete shared-rotation expectation with independent rotation and retry expectations. |
-| `tests/api/test_unified_submission.py` | Assert submission consumes only the Document Collection cursor while preserving application/customer IDs. |
-| `tests/api/test_targeted_improvements.py` | Add schema, business-rule, concurrent rotation, API, authorization, dates, history and amount reconciliation tests. |
-| `tests/api/test_targeted_improvements_mongo.py` | Exercise the critical new behavior against real MongoDB unique indexes and transactions in disposable databases. |
-| `tests/api/test_targeted_improvements_browser.py` | Seed an isolated local integration fixture and run the responsive Chromium journey. |
-| `docs/AFS_TARGETED_IMPROVEMENTS_IMPLEMENTATION_REPORT.md` | Document implementation, exact scope, validation, limitations and rollback considerations. |
+| `backend/app/features/referral_partner_management/kyc.py` | Conditional agreement publication, sanitized agreement PDF annotations, PDF extension/malformed validation, immutable filename metadata and no empty-agreement notification job. |
+| `backend/app/features/referral_partner_management/kyc_schemas.py` | Safe agreement default and hidden-required configuration validation. |
+| `frontend/src/features/referral_partner_management/kycApi.ts` | Type optional compatibility setting and filename metadata. |
+| `frontend/src/features/referral_partner_management/pages/PartnerKycAdminPage.tsx` | Yes/No control, upload feedback/filenames, checkbox interlock and protection explanation. |
+| `frontend/src/features/customer/pages/ProductSelectionPage.tsx` | Loan-only display sorting, readable spaced cards, subtitle and prominent action/focus state. |
+| `frontend/src/features/customer/pages/ProductSelectionPage.test.tsx` | Assert exact ten-product order, subtitle, count and bold name. |
+| `tests/api/test_kyc_targeted_configuration.py` | Parser safety, compatibility default and checkbox persistence/validation tests. |
+| `tests/api/test_partner_kyc.py` | Extend the existing fixture for optional agreements and test publication/version/history/storage-failure behavior. |
+| `scripts/kyc-loan-targeted-ui-check.mjs` | Reproducible Chromium component/interaction/responsive evidence with synthetic intercepted API responses. |
+| `docs/AFS_TARGETED_IMPROVEMENTS_IMPLEMENTATION_REPORT.md` | Current implementation, verification, limitations and rollback report. |
 
-### Browser evidence
+New screenshot artifacts (all under `docs/screenshots/kyc-loan-targeted-2026-12-07/`):
 
-Evidence from the successful local production-build Chromium run (synthetic data only):
+- `loan-products-390.png`, `loan-products-844.png`, `loan-products-768.png`, `loan-products-1366.png`: complete loan selection at each viewport.
+- `kyc-configuration-390.png`, `kyc-configuration-844.png`, `kyc-configuration-768.png`, `kyc-configuration-1366.png`: completed KYC configuration at each viewport.
+- `results.json`: machine-readable responsive journey results.
 
-- `docs/screenshots/targeted-improvements-2026-12-06/disbursement-form-1366.png` — responsive visual evidence for the named form/view and viewport.
-- `docs/screenshots/targeted-improvements-2026-12-06/disbursement-form-768.png` — responsive visual evidence for the named form/view and viewport.
-- `docs/screenshots/targeted-improvements-2026-12-06/disbursement-form-390.png` — responsive visual evidence for the named form/view and viewport.
-- `docs/screenshots/targeted-improvements-2026-12-06/disburse-1366.png` — responsive visual evidence for the named form/view and viewport.
-- `docs/screenshots/targeted-improvements-2026-12-06/disburse-768.png` — responsive visual evidence for the named form/view and viewport.
-- `docs/screenshots/targeted-improvements-2026-12-06/disburse-390.png` — responsive visual evidence for the named form/view and viewport.
-- `docs/screenshots/targeted-improvements-2026-12-06/top-up-1366.png` — responsive visual evidence for the named form/view and viewport.
-- `docs/screenshots/targeted-improvements-2026-12-06/top-up-768.png` — responsive visual evidence for the named form/view and viewport.
-- `docs/screenshots/targeted-improvements-2026-12-06/top-up-390.png` — responsive visual evidence for the named form/view and viewport.
-- `docs/screenshots/targeted-improvements-2026-12-06/results.json` — machine-readable results for the three viewport scenarios.
+![Mobile loan products](screenshots/kyc-loan-targeted-2026-12-07/loan-products-390.png)
 
-All owned test Node/MongoDB processes were stopped, and zero disposable test databases remained. Temporary test database directories, fixture logs and generated baseline artifacts are excluded from the final implementation diff. The original generated `preflight-synthetic.json` and TypeScript build cache are restored after validation.
+[Desktop KYC screenshot](screenshots/kyc-loan-targeted-2026-12-07/kyc-configuration-1366.png)
 
-## Reproduction notes
+## Reproduction and limits
 
-- Frontend: run the cached Node 22 executable with `node_modules/vitest/vitest.mjs run --maxWorkers=2`, `node_modules/typescript/bin/tsc -b --noEmit`, `node_modules/eslint/bin/eslint.js .`, and production `tsc -b` plus `node_modules/vite/bin/vite.js build`, from `frontend/`.
-- Backend targeted checks: `python -m pytest -c backend/pyproject.toml tests/api/test_targeted_improvements.py` with the environment described above.
-- Real targeted checks: the `_mongo.py` suite uses the existing `real_invoice_db` fixture, which only accepts a supplied loopback URI and creates/removes random test namespaces. The linked-history suite uses the similarly restricted `AFS_PIN_TEST_MONGO_URI` fixture.
-- Browser reproduction: serve the local frontend build on `127.0.0.1:5179`, provide a disposable loopback `AFS_INVOICE_TEST_MONGO_URI`, set `AFS_TARGETED_BROWSER=1`, and run `tests/api/test_targeted_improvements_browser.py`. Its temporary test API uses `127.0.0.1:18780`; all browser API requests are redirected to that test API.
+Backend: use `backend/.venv/Scripts/python.exe -m pytest -c backend/pyproject.toml` with `PYTHONPATH=backend;tests/api`, `DEBUG=false`; enable `AFS_PARTNER_MONGO_CHECK=1` for the existing disposable replica-set test. Frontend uses cached Node 22 at `frontend/node_modules/.cache/voice-node22/node.exe`; run Vitest for `src/features/customer` and `src/features/referral_partner_management`, TypeScript, ESLint and Vite from frontend.
 
-## Follow-up: Edit Record opaque surface correction
+Browser: start local Vite on `127.0.0.1:5188`, then run the new script from the repository root using cached Node 22. It generates a temporary component harness, derives real default fields from the backend model and intercepts API responses. Screenshots show real components and CSS outside the authenticated application shell. This verifies browser presentation and request mapping, not an end-to-end live-storage journey. Backend API suites independently validate PDF content/storage calls, submission and version integrity. No live S3 integration was run.
 
-The Edit Record modal's inherited entrance animations faded both its backdrop and its panel, letting the underlying page show through while opening. Added an opt-in `solid` presentation to `frontend/src/components/overlays/Modal.tsx` and enabled it only for the Daily Update Add/Edit Record modal in `frontend/src/features/daily_operations/DailyOperationsPage.tsx`. This presentation uses a fully opaque white panel from the first frame, removes opacity entrance animations for this dialog, and dims the surrounding page with a 60% black backdrop. Default modal presentation and other modules remain unchanged; no backend, permission or workflow changes were made for this correction.
+Unpublished edits retain the existing in-memory builder behavior; persistence occurs on publication. Publishing No deliberately excludes uploaded agreements from that new version. Upload later and select Yes before publishing to make the new agreement applicable. Existing form snapshots and locked KYC records are untouched. The pre-existing separate current-terms flow for further referral activity is preserved; this change does not rewrite registration history or introduce retroactive KYC submission requirements.
 
-Validation for this correction:
+## Scope confirmation and rollback
 
-- Modal focus/Escape/nested-dialog and Daily Update regressions: **41 passed, 0 failed, 0 skipped** across four test files.
-- Real Chromium rendering of the actual Daily Operations page and RecordForm, using synthetic intercepted API responses: **4 scenarios passed** (1366px and 390px, each with normal and reduced motion). All 35 sampled animation frames per scenario had panel opacity 1, backdrop opacity 1, a white RGB(255,255,255) panel, and a separate RGBA(0,0,0,0.6) backdrop. Typing and Escape dismissal passed; no page overflow or browser exceptions occurred.
-- TypeScript and scoped ESLint: passed.
-- Frontend production build: passed (564 modules; existing dependency annotation and bundle-size warnings only).
-- Temporary visual fixtures and the owned local Vite process were removed/stopped after checking.
+No unrelated source files, Employee permissions, role mappings, grants, employee pages/navigation, commission/payout behavior, authentication, application submission logic, Insurance workflows, product identifiers or backend product definitions were changed. No production data, published versions, secrets or services were modified. No commit, push, deployment, migration or destructive Git operation was performed.
 
-Additional files/evidence for this correction:
-
-- `frontend/src/components/overlays/Modal.tsx`: optional solid presentation, preserving existing defaults and focus/scroll behavior.
-- `frontend/src/features/daily_operations/DailyOperationsPage.tsx`: opts the record form into the solid presentation.
-- `docs/screenshots/targeted-improvements-2026-12-06/edit-record-solid-1366.png`: desktop visual evidence.
-- `docs/screenshots/targeted-improvements-2026-12-06/edit-record-solid-390.png`: mobile visual evidence.
-- `docs/screenshots/targeted-improvements-2026-12-06/edit-record-solid-results.json`: computed opacity/background and interaction results for all four scenarios.
+For rollback, revert only the listed source/test changes together after review. Preserve all saved KYC versions, documents and acceptance snapshots. Older backend code requires an agreement for future publication; already saved No versions remain readable through their empty agreement list. Do not delete historical objects or rewrite applications as rollback. Full repository lint remains limited by the unrelated baseline finding above.
