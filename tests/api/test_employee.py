@@ -51,6 +51,28 @@ async def test_create_employee_success(client, owner_headers, master_data):
     assert r.json()["data"]["role"] == "employee"
 
 
+async def test_employee_dob_round_trip(client, owner_headers, master_data):
+    employee = await _create_employee(client, owner_headers, master_data, date_of_birth="2000-01-01")
+    assert employee["date_of_birth"] == "2000-01-01"
+    url = f"/api/v1/employees/{employee['id']}"
+    response = await client.patch(url, json={"first_name": "Janet"}, headers=owner_headers)
+    assert response.status_code == 200, response.text
+    assert response.json()["data"]["date_of_birth"] == "2000-01-01"
+    response = await client.patch(url, json={"date_of_birth": "2024-02-29"}, headers=owner_headers)
+    assert response.status_code == 200, response.text
+    response = await client.get(url, headers=owner_headers)
+    assert response.json()["data"]["date_of_birth"] == "2024-02-29"
+
+
+@pytest.mark.parametrize("dob", ["2000-02-31", "1900-02-29", "2001-02-29", "2000-13-01", "9999-01-01"])
+async def test_employee_rejects_invalid_dob(client, owner_headers, master_data, dob):
+    employee = await _create_employee(client, owner_headers, master_data)
+    response = await client.post("/api/v1/employees", json=_create_payload(master_data) | {"date_of_birth": dob}, headers=owner_headers)
+    assert response.status_code == 422, response.text
+    response = await client.patch(f"/api/v1/employees/{employee['id']}", json={"date_of_birth": dob}, headers=owner_headers)
+    assert response.status_code == 422, response.text
+
+
 async def test_create_employee_duplicate_mobile(client, owner_headers, master_data):
     await _create_employee(client, owner_headers, master_data)
     r = await client.post(

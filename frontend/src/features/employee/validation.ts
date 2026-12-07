@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { employeeDobSchema } from "./dob";
 
 const mobileSchema = z.string().regex(/^[6-9]\d{9}$/, "Enter a valid 10-digit mobile number");
 const passwordSchema = z.string().min(8, "Must be at least 8 characters").max(72);
@@ -55,6 +56,7 @@ export type CreateEmployeeFormValues = z.infer<typeof createEmployeeSchema>;
 // silently defaults them (today / full_time) and they're editable afterward from the
 // Employee Profile's Employment tab, per the "quick add, detail later" redesign.
 export const simpleCreateEmployeeSchema = z.object({
+  date_of_birth: employeeDobSchema,
   first_name: z.string().min(1, "Required"),
   last_name: z.string().min(1, "Required"),
   email: z.string().email("Enter a valid email"),
@@ -65,12 +67,13 @@ export const simpleCreateEmployeeSchema = z.object({
   branch_id: z.string().min(1, "Required"),
   reporting_manager_id: z.string().optional(),
 });
+export type SimpleCreateEmployeeFormInput = z.input<typeof simpleCreateEmployeeSchema>;
 export type SimpleCreateEmployeeFormValues = z.infer<typeof simpleCreateEmployeeSchema>;
 
 export const updateEmployeeSchema = createEmployeeSchema
   .omit({ mobile: true, initial_password: true })
   .partial()
-  .extend({ status: z.enum(["active", "inactive", "suspended", "on_leave", "resigned"]).optional() });
+  .extend({ date_of_birth: employeeDobSchema, status: z.enum(["active", "inactive", "suspended", "on_leave", "resigned"]).optional() });
 export type UpdateEmployeeFormValues = z.infer<typeof updateEmployeeSchema>;
 
 export const selfUpdateEmployeeSchema = z.object({

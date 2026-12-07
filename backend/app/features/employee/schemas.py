@@ -38,7 +38,17 @@ class BankDetailsResponse(BaseModel):
     account_number_masked: str  # last 4 digits only — never return the decrypted number in a list/detail view
 
 
+def _validate_employee_dob(value: date | None) -> date | None:
+    from app.utils.datetime import now_ist
+
+    if value is not None and value > now_ist().date():
+        raise ValueError("Date of birth cannot be in the future")
+    return value
+
+
 class CreateEmployeeRequest(BaseModel):
+    _validate_dob = field_validator("date_of_birth")(_validate_employee_dob)
+
     existing_user_id: str | None = Field(default=None, pattern=r"^[a-fA-F0-9]{24}$")
     identity_version: int | None = Field(default=None, ge=1)
     identity_confirmed: bool = False
@@ -78,6 +88,8 @@ class CreateEmployeeRequest(BaseModel):
 class UpdateEmployeeRequest(BaseModel):
     """Owner-only edit — the full field set except employee_code/user_id/mobile
     (mobile changes aren't supported anywhere yet, including in Auth)."""
+
+    _validate_dob = field_validator("date_of_birth")(_validate_employee_dob)
 
     first_name: str | None = None
     last_name: str | None = None

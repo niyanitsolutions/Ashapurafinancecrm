@@ -1,6 +1,6 @@
 import { zodResolver } from "@hookform/resolvers/zod";
 import { useEffect, useState } from "react";
-import { useForm } from "react-hook-form";
+import { Controller, useForm } from "react-hook-form";
 import { useNavigate } from "react-router-dom";
 import { assignRole, createRole, listPermissions, setRolePermissions, type Permission } from "@/features/access_control/api";
 import { Button } from "@/components/buttons/Button";
@@ -22,7 +22,8 @@ import {
 } from "@/features/employee/api";
 import { buildMatrixGrants } from "@/features/employee/permissionMatrix";
 import { getErrorMessage } from "@/features/employee/errors";
-import { simpleCreateEmployeeSchema, type SimpleCreateEmployeeFormValues } from "@/features/employee/validation";
+import { simpleCreateEmployeeSchema, type SimpleCreateEmployeeFormValues, type SimpleCreateEmployeeFormInput } from "@/features/employee/validation";
+import { EmployeeDobField } from "../components/EmployeeDobField";
 import { todayISTDateString } from "@/shared/dateFormat";
 
 // Defaults for the two backend-required fields this simplified form doesn't ask about —
@@ -69,9 +70,10 @@ export function CreateEmployeePage() {
 
   const {
     register,
+    control,
     handleSubmit,
     formState: { errors, isSubmitting },
-  } = useForm<SimpleCreateEmployeeFormValues>({ resolver: zodResolver(simpleCreateEmployeeSchema) });
+  } = useForm<SimpleCreateEmployeeFormInput, unknown, SimpleCreateEmployeeFormValues>({ resolver: zodResolver(simpleCreateEmployeeSchema) });
 
   const onSubmit = async (values: SimpleCreateEmployeeFormValues) => {
     setApiError(null);
@@ -140,6 +142,7 @@ export function CreateEmployeePage() {
             <FormField label="Last name" error={errors.last_name?.message} {...register("last_name")} />
             <FormField label="Email" type="email" error={errors.email?.message} {...register("email")} />
             <FormField label="Mobile number" maxLength={10} error={errors.mobile?.message} {...register("mobile")} />
+            <Controller name="date_of_birth" control={control} render={({ field }) => <EmployeeDobField {...field} error={errors.date_of_birth?.message} />} />
             <FormField label="Password" type="password" error={errors.initial_password?.message} {...register("initial_password")} />
           </div>
         </div>

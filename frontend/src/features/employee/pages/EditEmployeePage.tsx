@@ -1,6 +1,6 @@
 import { zodResolver } from "@hookform/resolvers/zod";
 import { useEffect, useState } from "react";
-import { useForm } from "react-hook-form";
+import { Controller, useForm } from "react-hook-form";
 import { useNavigate, useParams } from "react-router-dom";
 import {
   assignRole,
@@ -13,6 +13,7 @@ import {
   type Permission,
   type RolePermissionGrant,
 } from "@/features/access_control/api";
+import { EmployeeDobField } from "../components/EmployeeDobField";
 import { Button } from "@/components/buttons/Button";
 import { ErrorBanner } from "@/components/forms/ErrorBanner";
 import { FormField } from "@/components/forms/FormField";
@@ -59,6 +60,7 @@ export function EditEmployeePage() {
 
   const {
     register,
+    control,
     handleSubmit,
     reset,
     formState: { errors, isSubmitting },
@@ -91,7 +93,7 @@ export function EditEmployeePage() {
         last_name: e.last_name,
         display_name: e.display_name,
         gender: (e.gender as UpdateEmployeeFormValues["gender"]) ?? undefined,
-        date_of_birth: e.date_of_birth?.slice(0, 10),
+        date_of_birth: e.date_of_birth ?? "",
         blood_group: e.blood_group ?? undefined,
         email: e.email,
         alternative_mobile: e.alternative_mobile ?? undefined,
@@ -216,7 +218,7 @@ export function EditEmployeePage() {
                 error={errors.gender?.message}
                 {...register("gender")}
               />
-              <FormField label="Date of birth" type="date" error={errors.date_of_birth?.message} {...register("date_of_birth")} />
+              <Controller name="date_of_birth" control={control} render={({ field }) => <EmployeeDobField {...field} error={errors.date_of_birth?.message} />} />
               <FormField label="Blood group" error={errors.blood_group?.message} {...register("blood_group")} />
             </div>
           </div>
