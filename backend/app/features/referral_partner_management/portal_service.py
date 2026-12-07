@@ -150,7 +150,7 @@ class PartnerPortalService:
                 for owner in owners:
                     await notify(self.db, session, str(owner["_id"]), "Duplicate Partner referral needs review", "An attempted referral was rejected. Existing identity, application and attribution were preserved.", str(partner["_id"]))
 
-    async def eligible(self, actor, product_id=None):
+    async def eligible(self, actor, product_id=None, *, reserve=True):
         from app.features.referral_partner_management.service import (
             ReferralPartnerManagementService,
         )
@@ -165,10 +165,10 @@ class PartnerPortalService:
             raise ForbiddenError("This product is not available to your Partner account.")
         if product_id and not await self.db.loan_products.find_one({"_id": to_object_id(product_id), "status": "active", "is_deleted": False}):
             raise ValidationError("The selected loan product is unavailable.")
-        if isinstance(self.db, PartnerSessionDB):
+        if reserve and isinstance(self.db, PartnerSessionDB):
             touched = await self.db.referral_partners.update_one({"_id": row["_id"], "is_deleted": False, "approval_status": "active", "kyc_status": "approved", "referral_activity_blocked": {"$ne": True}}, {"$inc": {"activity_revision": 1}})
             if touched.modified_count != 1:
-                raise ConflictError("Partner eligibility changed. Reload before continuing.")
+                raise ForbiddenError("Partner eligibility changed. Reload before continuing.")
         return row
 
     async def settings(self, partner_id, payload: PartnerSettings, actor):

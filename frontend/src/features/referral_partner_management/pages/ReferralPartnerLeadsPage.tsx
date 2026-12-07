@@ -7,9 +7,12 @@ import {
   type ReferralLead,
 } from "@/features/referral_partner_management/api";
 
+import { usePartnerAccess } from "../partnerAccess";
+
 const PAGE_SIZE = 20;
 
 export function ReferralPartnerLeadsPage() {
+  const { access } = usePartnerAccess();
   const [items, setItems] = useState<ReferralLead[]>([]);
   const [total, setTotal] = useState(0);
   const [page, setPage] = useState(1);
@@ -51,7 +54,7 @@ export function ReferralPartnerLeadsPage() {
       {message && <p className="mb-4 text-sm text-success">{message}</p>}
       {error && <p className="mb-4 text-sm text-danger">{error}</p>}
 
-      <p className="mb-6 text-sm">Historical leads are preserved below. <Link className="text-primary underline" to="/referral-portal/add-customer">Add Customer with Partner review</Link></p>
+      <p className="mb-6 text-sm">Historical leads are preserved below. {access?.allowed && <Link className="text-primary underline" to="/referral-portal/add-customer">Add Customer with Partner review</Link>}</p>
 
       <div className="bg-card border border-border rounded-card shadow-card overflow-x-auto">
         <table className="w-full text-sm">
@@ -71,7 +74,7 @@ export function ReferralPartnerLeadsPage() {
               <tr key={lead.lead_id} className="border-b border-border last:border-0 hover:bg-background align-top">
                 <td className="px-4 py-3">{lead.lead_code}</td>
                 <td className="px-4 py-3">
-                  {editingLeadId === lead.lead_id ? (
+                  {access?.allowed && editingLeadId === lead.lead_id ? (
                     <EditLeadForm
                       lead={lead}
                       onCancel={() => setEditingLeadId(null)}
@@ -86,7 +89,7 @@ export function ReferralPartnerLeadsPage() {
                 <td className="px-4 py-3">{lead.mobile}</td>
                 <td className="px-4 py-3 capitalize">{lead.external_status.replace("_", " ")}</td>
                 <td className="px-4 py-3">
-                  {lead.editable && editingLeadId !== lead.lead_id && (
+                  {access?.allowed && lead.editable && editingLeadId !== lead.lead_id && (
                     <button type="button" onClick={() => setEditingLeadId(lead.lead_id)} className="text-primary hover:underline text-xs">
                       Edit
                     </button>

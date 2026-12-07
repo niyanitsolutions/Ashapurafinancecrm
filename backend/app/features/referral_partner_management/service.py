@@ -201,8 +201,8 @@ class ReferralPartnerManagementService:
 
     async def _require_active_partner(self, actor: User) -> ReferralPartner:
         partner = await self.get_own_partner(actor)
-        if partner.approval_status != ApprovalStatus.ACTIVE:
-            raise ForbiddenError("Your Referral Partner account is not yet approved by the Owner.")
+        if actor.role != REFERRAL_PARTNER_ROLE or actor.status != ACCOUNT_STATUS_ACTIVE or partner.approval_status != ApprovalStatus.ACTIVE:
+            raise ForbiddenError("Customer referrals require approved KYC and an active Partner account. Contact the administrator for assistance.")
         state = await self._db.partner_kyc.find_one({"partner_id": partner.require_id(), "status": "approved"})
         if partner.kyc_status != "approved" or not state:
             raise ForbiddenError("Approved KYC is required before referral activity.")

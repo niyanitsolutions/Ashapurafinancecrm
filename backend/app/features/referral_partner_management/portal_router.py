@@ -7,7 +7,7 @@ from fastapi.responses import Response
 
 from app.config.database import get_database
 from app.config.redis import get_redis
-from app.core.exceptions import ConflictError
+from app.core.exceptions import ConflictError, ForbiddenError
 from app.core.pagination import PageParams, page_params
 from app.core.response import ApiResponse, ResponseMeta
 from app.features.auth.dependencies import get_current_active_user
@@ -90,6 +90,19 @@ async def configure_partner(partner_id: str, payload: PartnerSettings, svc: Port
 @router.put("/referral-partners/portal/profile/{partner_id}")
 async def update_partner_profile(partner_id: str, payload: PartnerProfileUpdate, svc: Portal, actor: Owner):
     return ApiResponse.ok(await svc.update_profile(partner_id, payload, actor))
+
+
+@router.get("/referral-partners/me/referral-access")
+async def referral_access(svc: Portal, actor: Partner):
+    partner = await PartnerKycService(svc.db).partner(actor)
+    try:
+        await svc.eligible(actor, reserve=False)
+        allowed, reason = True, None
+    except ForbiddenError as exc:
+        allowed, reason = False, exc.message
+    return ApiResponse.ok({"allowed": allowed, "reason": reason,
+                           "approval_status": partner["approval_status"],
+                           "kyc_status": partner.get("kyc_status", "pending")})
 
 
 @router.get("/referral-partners/me/referral-products")

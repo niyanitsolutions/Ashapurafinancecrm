@@ -8,7 +8,7 @@ const width = Number(process.env.AFS_PARTNER_WIDTH);
 const partnerId = process.env.AFS_PARTNER_ID;
 const productId = process.env.AFS_PARTNER_PRODUCT;
 const image = Buffer.from(process.env.AFS_PARTNER_IMAGE, 'base64');
-const output = '.tmp/partner-portal/browser';
+const output = process.env.AFS_PARTNER_UI_OUTPUT || '.tmp/partner-portal/browser';
 await mkdir(output, {recursive: true});
 const browser = await chromium.launch({executablePath: 'C:/Program Files/Google/Chrome/Application/chrome.exe', headless: true});
 const context = await browser.newContext({viewport: {width, height: 1000}, reducedMotion: 'reduce'});
@@ -45,6 +45,25 @@ try {
     await new Promise(resolve => setTimeout(resolve, 200));
   }
   stage = 'pending-kyc'; await login('9700030001', 'PartnerPass1!');
+  await page.getByRole('heading', {name:'Partner Dashboard',exact:true}).waitFor();
+  await navigate('/referral-portal/add-customer');
+  await page.getByText(/Customer referrals are available only after/).waitFor();
+  await page.reload(); await page.getByText(/Customer referrals are available only after/).waitFor();
+  assert.equal(await page.getByRole('button',{name:'Save Customer Draft'}).count(),0);
+  await navigate('/referral-portal');
+  await page.getByRole('heading',{name:'Partner Dashboard',exact:true}).waitFor();
+  if(width < 768) {
+    await page.getByRole('button',{name:'Open partner navigation'}).click();
+    const menu=page.getByRole('dialog',{name:'Partner navigation'});
+    await menu.getByRole('button',{name:'Add Customer',exact:true}).waitFor();
+    assert(await menu.getByRole('button',{name:'Add Customer',exact:true}).isDisabled());
+    await menu.getByRole('link',{name:'Complete KYC',exact:true}).click();
+    assert.equal(await page.getByRole('dialog').count(),0);
+  } else {
+    assert(await page.getByRole('button',{name:'Add Customer',exact:true}).isDisabled());
+    await page.getByRole('link',{name:'Complete KYC',exact:true}).click();
+  }
+  assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth>innerWidth),false);
   await page.getByRole('heading', {name: 'Complete Partner KYC'}).waitFor();
   assert.equal(await page.getByLabel('Full Name *', {exact: true}).getAttribute('readonly'), '');
   await page.getByRole('button', {name: 'Preview Document'}).first().click();
@@ -77,7 +96,29 @@ try {
   await page.getByRole('combobox', {name: /House Ownership Type/}).selectOption('rented'); assert.equal(await page.getByLabel('Preview Rental Agreement').isDisabled(), true);
   await page.getByRole('button', {name: 'Edit Fields'}).click(); const publishedForm = page.waitForResponse(r => r.request().method() === 'POST' && new URL(r.url()).pathname.endsWith('/kyc/configuration'));
   await page.getByRole('button', {name: 'Publish New Form Version'}).click(); assert.equal((await publishedForm).status(), 200); await page.getByText('New KYC form version published.', {exact: true}).waitFor();
-  stage = 'manual-referral'; await login('9700030001', 'PartnerPass1!'); await navigate('/referral-portal/add-customer');
+  stage = 'manual-referral'; await login('9700030001', 'PartnerPass1!');
+  await page.getByRole('heading',{name:'Partner Dashboard',exact:true}).waitFor();
+  await page.locator('aside').getByRole('link',{name:'Add Customer',exact:true}).waitFor({state:'attached'});
+  await page.getByText('Loading Partner metrics...', {exact:true}).waitFor({state:'hidden'});
+  await page.screenshot({path:`${output}/approved-dashboard-${width}.png`,fullPage:true});
+  for(const label of ['My Referrals','Commission Rules','My Commissions','Payout History','Profile & Security','Notifications','Complete KYC','Dashboard']) {
+    if(width<768) await page.getByRole('button',{name:'Open partner navigation'}).click();
+    const navigation=page.getByRole('navigation',{name:'Partner navigation'}).filter({visible:true});
+    await navigation.getByRole('link',{name:label,exact:true}).click();
+    assert.equal(await page.getByRole('dialog').count(),0);
+    assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth>innerWidth),false,`${label} overflow`);
+  }
+  await page.goBack(); await page.waitForURL('**/referral-portal/kyc');
+  await page.goForward(); await page.waitForURL('**/referral-portal');
+  await page.reload(); await page.getByRole('heading',{name:'Partner Dashboard',exact:true}).waitFor();
+  if(width<768) {
+    await page.getByRole('button',{name:'Open partner navigation'}).click();
+    const menu=page.getByRole('dialog',{name:'Partner navigation'});
+    assert.equal(await menu.getByRole('link',{name:'Dashboard',exact:true}).getAttribute('aria-current'),'page');
+    await page.screenshot({path:`${output}/mobile-navigation-${width}.png`,fullPage:true});
+    await page.keyboard.press('Escape'); assert.equal(await page.getByRole('dialog').count(),0);
+  } else assert.equal(await page.getByRole('navigation',{name:'Partner navigation'}).getByRole('link',{name:'Dashboard',exact:true}).getAttribute('aria-current'),'page');
+  await navigate('/referral-portal/add-customer');
   await page.getByLabel('Customer Name', {exact: true}).fill('Browser Synthetic Customer'); await page.getByLabel('Customer Mobile', {exact: true}).fill('9700059900');
   await page.getByLabel('Loan Product').selectOption(productId); await page.getByLabel(/Loan Amount/).fill('500000');
   await page.getByLabel(/I have the customer's authorization/).check(); await page.getByRole('button', {name: 'Save Customer Draft'}).click();
@@ -112,10 +153,13 @@ try {
   await page.screenshot({path: `${output}/owner-partial-payment-${width}.png`, fullPage: true});
   stage = 'partner-statement'; await login('9700030001', 'PartnerPass1!'); await navigate('/referral-portal/payouts'); await page.getByText(/BROWSER-SYNTHETIC-PAY/).waitFor(); assert.equal(await page.getByRole('button', {name: 'Record Confirmed Payment'}).count(), 0);
   assert.equal(await page.evaluate(() => document.documentElement.scrollWidth > innerWidth), false); assert.deepEqual(errors, []);
-  stage = 'rejected-kyc'; await login('9700030002', 'PartnerPass1!'); await page.getByText('Owner review: Synthetic PAN mismatch', {exact: true}).waitFor(); await page.screenshot({path: `${output}/rejected-kyc-${width}.png`, fullPage: true});
+  stage = 'rejected-kyc'; await login('9700030002', 'PartnerPass1!'); await navigate('/referral-portal/kyc'); await page.getByText('Owner review: Synthetic PAN mismatch', {exact: true}).waitFor(); await page.screenshot({path: `${output}/rejected-kyc-${width}.png`, fullPage: true});
   stage = 'suspension'; await login('9000000001', 'OwnerPass1!'); await navigate('/referral-partners'); await page.getByRole('row').filter({hasText: '9700030001'}).getByRole('button', {name: 'Deactivate', exact: true}).click(); await page.getByRole('dialog').getByRole('button', {name: 'Deactivate', exact: true}).click(); await page.getByText('Referral Partner deactivated.', {exact: true}).waitFor();
-  await login('9700030001', 'PartnerPass1!'); await page.getByText(/Your account is suspended/).waitFor(); const denied = await request('/referral-partners/me/customer-links', {product_id: productId}); assert.equal(denied.status, 403); await page.screenshot({path: `${output}/suspended-partner-${width}.png`, fullPage: true});
-  process.stdout.write(JSON.stringify({width, kyc_approved: true, manual_review_enforced: true, customer_direct_link: true, rejected_kyc: true, suspension_enforced: true, partial_payment_recorded: true}));
+  await login('9700030001', 'PartnerPass1!'); await page.getByText(/Your Partner account is currently suspended/).waitFor(); const denied = await request('/referral-partners/me/customer-links', {product_id: productId}); assert.equal(denied.status, 403); await page.screenshot({path: `${output}/suspended-partner-${width}.png`, fullPage: true});
+  await navigate('/referral-portal/add-customer'); await page.getByText(/Customer referrals are available only after/).waitFor();
+  assert.equal(await page.getByRole('button',{name:'Save Customer Draft'}).count(),0);
+  assert.equal((await request('/referral-partners/me/referrals')).status,200);
+  process.stdout.write(JSON.stringify({width, kyc_approved: true, manual_review_enforced: true, customer_direct_link: true, rejected_kyc: true, suspension_enforced: true, partial_payment_recorded: true, navigation_verified: true}));
 } catch (error) {
   await page.screenshot({path: `${output}/failure-${width}.png`, fullPage: true}).catch(() => {}); throw new Error(`${stage}: ${error.stack}`);
 } finally { await browser.close(); }
