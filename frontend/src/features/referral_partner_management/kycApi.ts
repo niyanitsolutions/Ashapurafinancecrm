@@ -20,7 +20,8 @@ export interface KycForm {
 }
 export interface KycDocument {
   id: string; filename?: string; field_key: string; review_status: string; review_reason?: string;
-  content_type: string; version: number;
+  content_type: string; version: number; file_size_bytes?: number; form_version_id?: string;
+  replaces_document_id?: string; retention_until?: string; purged_at?: string | null;
 }
 export interface KycRecord {
   review_reason?: string;
@@ -37,7 +38,7 @@ export const getKyc = (partnerId?: string) => apiRequest<KycRecord>(partnerId ? 
 export const revealKycReviewValues = (id: string) => apiRequest<Record<string, unknown>>(`/referral-partners/kyc/review/${id}/sensitive`);
 export const getKycForm = (owner = false, versionId?: string) => apiRequest<KycForm>(`${owner ? "/referral-partners/kyc/configuration" : "/referral-partners/me/kyc/configuration"}${versionId ? `?version_id=${encodeURIComponent(versionId)}` : ""}`);
 export const getKycDefaults = () => apiRequest<KycForm>("/referral-partners/kyc/configuration/defaults");
-export const publishKycForm = (form: KycForm) => apiRequest<KycForm>("/referral-partners/kyc/configuration", { method: "POST", body: JSON.stringify(form) });
+export const publishKycForm = (form: KycForm, requestKey: string) => apiRequest<KycForm>("/referral-partners/kyc/configuration", { method: "POST", body: JSON.stringify({ ...form, request_key: requestKey, base_form_version_id: form.id || null }) });
 export const saveKyc = (record: KycRecord, formId: string, submit: boolean) => apiRequest<KycRecord>(`/referral-partners/me/kyc${submit ? "/submit" : ""}`, {
   method: submit ? "POST" : "PUT", body: JSON.stringify({ version: record.version, form_version_id: formId, answers: record.answers, document_ids: record.document_ids, accepted_agreement_ids: record.accepted_agreement_ids }),
 });

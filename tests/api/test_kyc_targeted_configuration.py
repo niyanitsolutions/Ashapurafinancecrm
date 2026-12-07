@@ -1,13 +1,14 @@
 """Focused KYC configuration and agreement parser checks."""
 import fitz
 import pytest
+from pydantic import ValidationError as SchemaError
+
 from app.core.exceptions import ValidationError
 from app.features.referral_partner_management.kyc import validate_file
 from app.features.referral_partner_management.kyc_schemas import (
     KycConfiguration,
     KycField,
 )
-from pydantic import ValidationError as SchemaError
 
 
 def config(**kwargs):
@@ -56,8 +57,9 @@ def test_agreement_pdf_allows_safe_web_annotation():
     assert content.startswith(b"%PDF-") and mime == "application/pdf"
     with fitz.open(stream=content, filetype="pdf") as document:
         assert not document[0].get_links()
-    with pytest.raises(ValidationError):
-        validate_file(pdf("https://example.com/terms"), "application/pdf", None)
+    content, _ = validate_file(pdf("https://example.com/terms"), "application/pdf", None)
+    with fitz.open(stream=content, filetype="pdf") as document:
+        assert not document[0].get_links()
 
 
 @pytest.mark.parametrize("data,mime", [(b"%PDF-broken", "application/pdf"), (pdf(), "image/png"), (b"plain text", "application/pdf")])

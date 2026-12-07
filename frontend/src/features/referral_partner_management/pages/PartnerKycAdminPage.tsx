@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Link, useLocation, useSearchParams } from "react-router-dom";
 import { Button } from "@/components/buttons/Button";
 import { FormField } from "@/components/forms/FormField";
@@ -19,6 +19,9 @@ export function PartnerKycAdminPage() {
   const [requiredKeys, setRequiredKeys] = useState<string[]>([]);
   const [error, setError] = useState<string | null>(null);
   const [message, setMessage] = useState("");
+  const operation = useRef<{ body: string; key: string } | null>(null);
+  const running = useRef(false);
+  const [publishConflict, setPublishConflict] = useState(false);
   const [busy, setBusy] = useState(false);
   const [uploadStatus, setUploadStatus] = useState("");
   const [preview, setPreview] = useState(false);
@@ -33,7 +36,7 @@ export function PartnerKycAdminPage() {
     if (configuration || !initialPartnerId) return;
     getKyc(initialPartnerId).then(async record => { setSelected(record); setReviewForm(record.form_version_id ? await getKycForm(true, record.form_version_id) : null); }).catch(err => setError(getErrorMessage(err)));
   }, [configuration, initialPartnerId]);
-  const run = async (action: () => Promise<void>) => { setBusy(true); setError(null); setMessage(""); try { await action(); } catch (err) { setError(getErrorMessage(err)); } finally { setBusy(false); } };
+  const run = async (action: () => Promise<void>) => { if (running.current) return; running.current = true; setBusy(true); setError(null); setMessage(""); try { await action(); } catch (err) { setError(getErrorMessage(err)); } finally { running.current = false; setBusy(false); } };
   useEffect(() => {
     if (!configuration) return;
     getKycDefaults().then(async defaults => {
@@ -58,8 +61,20 @@ export function PartnerKycAdminPage() {
   return <SimplePageLayout title={configuration ? "Partner KYC Configuration" : "Partner KYC Review"} subtitle={configuration ? "Publishing creates an immutable version. Previous submissions keep their original form and agreements." : "Only Owners can review private KYC documents. Document review does not prove government authentication or bank ownership."}>
     {previewId && <PrivateKycPreview id={previewId} owner onClose={() => setPreviewId(null)} />}
     <ErrorBanner message={error} />{message && <p role="status" className="mb-4 text-success">{message}</p>}
+    {configuration && publishConflict && <Button disabled={busy} variant="secondary" onClick={() => run(async () => { setForm(await getKycForm(true)); operation.current = null; setPublishConflict(false); setMessage("Current configuration loaded. Review it and reapply your edits before publishing."); })}>Load Current Configuration (replaces unsaved edits)</Button>}
     {configuration && !form && !error && <p>Loading KYC configuration...</p>}
-    {configuration && form && <form onSubmit={event => { event.preventDefault(); void run(async () => { setForm(await publishKycForm(form)); setMessage("New KYC form version published."); }); }}>
+    {configuration && form && <form onSubmit={event => { event.preventDefault(); void run(async () => { const body = JSON.stringify(form);
+        if (!operation.current || operation.current.body !== body) operation.current = { body, key: crypto.randomUUID() };
+        try {
+          const published = await publishKycForm(form, operation.current.key);
+          operation.current = null; setPublishConflict(false); setForm(published);
+          setMessage(`KYC form version ${published.form_version} published.`);
+        } catch (err) {
+          const retrySame = err instanceof ApiError && !!err.details && typeof err.details === "object" && "retry_same_request" in err.details && err.details.retry_same_request === true;
+          if (err instanceof ApiError && !retrySame && !["network_error", "internal_error", "http_500", "http_502", "http_503", "http_504"].includes(err.code)) operation.current = null;
+          setPublishConflict(err instanceof ApiError && err.code === "conflict" && !retrySame);
+          throw err;
+        } }); }}>
       <p className="mb-4">Published version: {form.form_version ?? "none"}. Essential identity, banking and consent controls are protected.</p>
       <fieldset disabled={busy}>
         <div className="mb-4 grid gap-4 md:grid-cols-2">

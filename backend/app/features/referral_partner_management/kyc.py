@@ -5,6 +5,7 @@ and expose staff review paths. These records belong solely to a Partner or agree
 """
 
 import asyncio
+import hashlib
 import io
 import json
 import re
@@ -17,6 +18,7 @@ from urllib.parse import urlsplit
 import fitz
 from PIL import Image
 from pymongo import ReturnDocument
+from pymongo.errors import DuplicateKeyError, OperationFailure
 
 from app.config.storage import get_storage_config
 from app.core.exceptions import ConflictError, ForbiddenError, NotFoundError, ValidationError
@@ -30,6 +32,7 @@ from app.features.customer.models import FormFieldDefinition
 from app.features.referral_partner_management.kyc_schemas import (
     KycConfiguration,
     KycField,
+    KycPublish,
     KycReview,
     KycSubmit,
 )
@@ -40,6 +43,10 @@ from app.utils.datetime import ensure_utc, utc_now
 from app.utils.helpers import to_object_id
 
 FILE_TYPES = {"file", "image", "pdf", "signature"}
+
+
+def field_error(key, message):
+    return ValidationError(message, details={"field_errors": {key: message}})
 
 
 async def audit(db, session, actor, event, **metadata):
@@ -85,13 +92,46 @@ def visible(field: KycField, answers):
     return is_field_visible(probe, answers)
 
 
+def pdf_structure(source: str) -> str:
+    """Inspect PDF syntax, excluding literal/hex strings and comments (not metadata text)."""
+    result = []
+    index = 0
+    while index < len(source):
+        char = source[index]
+        if char == "(":
+            depth = 1
+            index += 1
+            while index < len(source) and depth:
+                if source[index] == "\\":
+                    index += 2
+                    continue
+                if source[index] == "(":
+                    depth += 1
+                elif source[index] == ")":
+                    depth -= 1
+                index += 1
+            result.append(" ")
+        elif char == "%":
+            end = source.find("\n", index)
+            index = len(source) if end == -1 else end + 1
+        elif char == "<" and source[index:index + 2] != "<<":
+            end = source.find(">", index)
+            index = len(source) if end == -1 else end + 1
+            result.append(" ")
+        elif source[index:index + 2] == "<<":
+            result.append("<<")
+            index += 2
+        else:
+            result.append(char)
+            index += 1
+    return re.sub(r"#([0-9a-fA-F]{2})", lambda match: chr(int(match[1], 16)), "".join(result))
+
+
 def validate_file(data: bytes, claimed_type: str, password: str | None, *, agreement=False):
     """Decode rather than trusting extension/MIME; strip image metadata/PDF passwords."""
     if data.startswith(b"%PDF-"):
         if claimed_type != "application/pdf":
             raise ValidationError("File MIME does not match its content.")
-        if re.search(rb"/(?:JavaScript|JS|Launch|OpenAction|AA|EmbeddedFile)\b", data):
-            raise ValidationError("Active or embedded PDF content is not accepted.")
         try:
             with fitz.open(stream=data, filetype="pdf") as document:
                 if document.is_repaired:
@@ -103,15 +143,21 @@ def validate_file(data: bytes, claimed_type: str, password: str | None, *, agree
                 # Inspect decompressed object dictionaries too; raw-byte scanning
                 # alone misses actions hidden in compressed object streams.
                 for xref in range(1, document.xref_length()):
-                    if re.search(r"/(?:JavaScript|JS|Launch|OpenAction|AA|EmbeddedFile)\b", document.xref_object(xref)):
+                    if re.search(r"/(?:JavaScript|JS|Launch|EmbeddedFile|RichMedia|XFA)\b|/S\s*/(?:GoToR|GoToE|SubmitForm|ImportData|Rendition)\b", pdf_structure(document.xref_object(xref))):
                         raise ValidationError("Active or embedded PDF content is not accepted.")
                 for page in document:
                     for link in page.get_links():
-                        if not agreement or link.get("kind") != fitz.LINK_URI or urlsplit(link.get("uri", "")).scheme.lower() not in {"https", "http"}:
+                        if link.get("kind") not in {fitz.LINK_GOTO, fitz.LINK_NAMED} and (link.get("kind") != fitz.LINK_URI or urlsplit(link.get("uri", "")).scheme.lower() not in {"https", "http", "mailto"}):
                             raise ValidationError("Unsafe PDF links and actions are not accepted.")
-                        # Agreements often contain editor-generated web annotations.
+                        # Scanner and editor PDFs can contain ordinary navigation links.
                         # Keep their printed text, but store no clickable actions.
                         page.delete_link(link)
+                # Preserve annotation/widget appearances without retaining their actions.
+                document.bake(annots=True, widgets=True)
+                document.xref_set_key(document.pdf_catalog(), "OpenAction", "null")
+                for xref in range(1, document.xref_length()):
+                    if "AA" in document.xref_get_keys(xref):
+                        document.xref_set_key(xref, "AA", "null")
                 return document.tobytes(encryption=fitz.PDF_ENCRYPT_NONE, garbage=4, deflate=True), "application/pdf"
         except (fitz.FileDataError, RuntimeError, ValueError) as exc:
             raise ValidationError("Invalid PDF document.") from exc
@@ -154,7 +200,7 @@ class PartnerKycService:
 
     async def configuration(self, version_id=None, *, session=None):
         query = {"_id": to_object_id(version_id)} if version_id else {"published": True}
-        row = await self.db.partner_kyc_forms.find_one(query, sort=[("created_at", -1)], session=session)
+        row = await self.db.partner_kyc_forms.find_one(query, sort=[("form_version", -1)], session=session)
         if not row:
             raise ConflictError("The Owner must publish a Partner KYC form and agreements first.")
         return row
@@ -168,20 +214,49 @@ class PartnerKycService:
             raise ValidationError("Upload a valid agreement PDF before publishing when agreement is required.")
         if not config.agreement_required:
             config = config.model_copy(update={"agreement_ids": []})
-        async with await self.db.client.start_session() as session, session.start_transaction():
-            agreement_filenames = {}
-            for document_id in config.agreement_ids:
-                document = await self.db.partner_kyc_documents.find_one({"_id": to_object_id(document_id), "kind": "agreement", "content_type": "application/pdf", "is_deleted": False}, session=session)
-                if not document or document.get("purged_at"):
-                    raise ValidationError("An agreement document is unavailable.")
-                agreement_filenames[document_id] = document.get("filename", "Agreement PDF")
-            sequence = await self.db.counters.find_one_and_update({"_id": "partner_kyc_form"}, {"$inc": {"seq": 1}}, upsert=True, return_document=ReturnDocument.AFTER, session=session)
-            row = {**config.model_dump(), "agreement_filenames": agreement_filenames, "published": True, "form_version": sequence["seq"], "created_at": utc_now(), "created_by": actor.require_id()}
-            result = await self.db.partner_kyc_forms.insert_one(row, session=session)
-            if config.agreement_ids:
-                await self.db.partner_agreement_notification_jobs.insert_one({"_id": str(result.inserted_id), "form_version_id": str(result.inserted_id), "last_partner_id": None, "status": "pending", "created_at": utc_now()}, session=session)
-            await audit(self.db, session, actor, "partner_kyc_form_published", form_id=str(result.inserted_id), form_version=sequence["seq"])
-        return public_row(row)
+        # Older callers remain compatible; the Owner UI supplies both fields.
+        request_key = str(config.request_key) if isinstance(config, KycPublish) and config.request_key else None
+        expected = config.base_form_version_id if isinstance(config, KycPublish) else None
+        check_base = isinstance(config, KycPublish) and "base_form_version_id" in config.model_fields_set
+        data = config.model_dump(exclude={"request_key", "base_form_version_id"})
+        fingerprint = hashlib.sha256(json.dumps({"configuration": data, "base": expected}, sort_keys=True).encode()).hexdigest()
+        for attempt in range(4):
+            try:
+                async with await self.db.client.start_session() as session, session.start_transaction():
+                    if request_key:
+                        prior = await self.db.partner_kyc_publish_requests.find_one({"_id": request_key}, session=session)
+                        if prior:
+                            if prior["fingerprint"] != fingerprint or prior["actor_id"] != actor.require_id():
+                                raise ConflictError("This publish request key was already used for different configuration. Start a new publish operation.")
+                            return public_row(await self.configuration(prior["form_id"], session=session))
+                    active = await self.db.partner_kyc_forms.find_one({"published": True}, sort=[("form_version", -1)], session=session)
+                    if check_base and expected != (str(active["_id"]) if active else None):
+                        raise ConflictError("A newer KYC configuration was published. Load the current version, review your changes, and publish again.")
+                    agreement_filenames = {}
+                    for document_id in config.agreement_ids:
+                        document = await self.db.partner_kyc_documents.find_one({"_id": to_object_id(document_id), "kind": "agreement", "content_type": "application/pdf", "is_deleted": False}, session=session)
+                        if not document or document.get("purged_at"):
+                            raise ValidationError("An agreement document is unavailable.")
+                        agreement_filenames[document_id] = document.get("filename", "Agreement PDF")
+                    # Reconcile a missing/stale counter without touching immutable versions.
+                    latest = await self.db.partner_kyc_forms.find_one({}, sort=[("form_version", -1)], session=session)
+                    await self.db.counters.update_one({"_id": "partner_kyc_form"}, {"$max": {"seq": latest["form_version"] if latest else 0}}, upsert=True, session=session)
+                    sequence = await self.db.counters.find_one_and_update({"_id": "partner_kyc_form"}, {"$inc": {"seq": 1}}, return_document=ReturnDocument.AFTER, session=session)
+                    row = {**data, "agreement_filenames": agreement_filenames, "published": True, "form_version": sequence["seq"], "created_at": utc_now(), "created_by": actor.require_id()}
+                    result = await self.db.partner_kyc_forms.insert_one(row, session=session)
+                    if request_key:
+                        await self.db.partner_kyc_publish_requests.insert_one({"_id": request_key, "fingerprint": fingerprint, "actor_id": actor.require_id(), "form_id": str(result.inserted_id)}, session=session)
+                    if config.agreement_ids:
+                        await self.db.partner_agreement_notification_jobs.insert_one({"_id": str(result.inserted_id), "form_version_id": str(result.inserted_id), "last_partner_id": None, "status": "pending", "created_at": utc_now()}, session=session)
+                    await audit(self.db, session, actor, "partner_kyc_form_published", form_id=str(result.inserted_id), form_version=sequence["seq"])
+                return public_row(row)
+            except (DuplicateKeyError, OperationFailure) as exc:
+                retryable = isinstance(exc, DuplicateKeyError) or exc.has_error_label("TransientTransactionError") or (request_key and exc.has_error_label("UnknownTransactionCommitResult"))
+                if not retryable:
+                    raise
+                if attempt == 3:
+                    raise ConflictError("KYC configuration is being updated. Retry this same publish operation; no newer configuration will be overwritten.", details={"retry_same_request": True}) from exc
+                await asyncio.sleep(0.025 * (attempt + 1))
 
     async def get(self, actor, partner_id=None):
         partner = await self.partner(actor, partner_id)
@@ -243,6 +318,12 @@ class PartnerKycService:
                 raise ConflictError("KYC changed or is locked for review. Reload before editing.")
             if not old and payload.version != 1:
                 raise ConflictError("Reload the KYC form.")
+            if submit:
+                # Serialize the active-version check with configuration publication.
+                await self.db.counters.update_one({"_id": "partner_kyc_form"}, {"$inc": {"submission_fence": 1}}, upsert=True, session=session)
+                active = await self.configuration(session=session)
+                if str(active["_id"]) != payload.form_version_id:
+                    raise ConflictError("A new KYC configuration is available. Review and apply the updated form before submitting.")
             form = await self.configuration(payload.form_version_id, session=session)
             answers = dict(payload.answers)
             prior = json.loads(decrypt(old["answers_encrypted"])) if old and old.get("answers_encrypted") and not expired else {}
@@ -273,47 +354,56 @@ class PartnerKycService:
                     continue
                 if field.field_type in FILE_TYPES:
                     document_id = payload.document_ids.get(field.key)
-                    document = await self.db.partner_kyc_documents.find_one({"_id": to_object_id(document_id), "partner_id": pid, "field_key": field.key, "form_version_id": payload.form_version_id, "is_deleted": False}, session=session) if document_id else None
+                    document = await self.db.partner_kyc_documents.find_one({"_id": to_object_id(document_id), "partner_id": pid, "field_key": field.key, "kind": "kyc", "is_deleted": False}, session=session) if document_id else None
+                    if document and document.get("form_version_id") != payload.form_version_id:
+                        source = await self.configuration(document["form_version_id"], session=session)
+                        source_field = next((item for item in source["fields"] if item["key"] == field.key), None)
+                        if (not source_field or source_field["field_type"] != field.field_type
+                                or document["content_type"] not in field.allowed_types
+                                or document.get("file_size_bytes", 0) > field.max_size_mb * 1024 * 1024
+                                or field.field_type in {"image", "signature"} and not document["content_type"].startswith("image/")
+                                or field.field_type == "pdf" and document["content_type"] != "application/pdf"):
+                            document = None
                     if document_id and (not document or document.get("purged_at") or document.get("retention_until") and ensure_utc(document["retention_until"]) <= utc_now()):
-                        raise ValidationError(f"Invalid document reference: {field.label}")
+                        raise field_error(field.key, f"Invalid or incompatible document: {field.label}. Upload a replacement.")
                     if submit and field.required and (not document or document["review_status"] in {"rejected", "reupload_required"}):
-                        raise ValidationError(f"Upload {field.label} before submitting.")
+                        raise field_error(field.key, f"Upload {field.label} before submitting.")
                     if field.required and document:
                         required_documents.append(document_id)
                 elif submit or answers.get(field.key) not in (None, ""):
                     value = answers.get(field.key)
                     if field.field_type == "checkbox" and value is not None and type(value) is not bool:
-                        raise ValidationError(f"{field.label} must be an explicit checkbox choice.")
+                        raise field_error(field.key, f"{field.label} must be an explicit checkbox choice.")
                     if value is not None and not isinstance(value, (str, int, float, bool)):
-                        raise ValidationError(f"Invalid value for {field.label}.")
+                        raise field_error(field.key, f"Invalid value for {field.label}.")
                     if value not in (None, "") and field.field_type == "number":
                         try:
                             if not Decimal(str(value)).is_finite():
                                 raise InvalidOperation
                         except InvalidOperation as exc:
-                            raise ValidationError(f"{field.label} must be a finite number.") from exc
+                            raise field_error(field.key, f"{field.label} must be a finite number.") from exc
                     if value not in (None, "") and field.field_type == "date":
                         try:
                             date.fromisoformat(str(value))
                         except ValueError as exc:
-                            raise ValidationError(f"{field.label} must be a valid date.") from exc
+                            raise field_error(field.key, f"{field.label} must be a valid date.") from exc
                     definition = field_definition(field)
                     answers[field.key] = normalize_field_value(definition, answers.get(field.key))
                     error = validate_field_value(definition, answers.get(field.key))
                     if error:
-                        raise ValidationError(error)
+                        raise field_error(field.key, error)
             if submit:
                 if not re.fullmatch(r"\d{9,18}", str(answers.get("account_number", ""))) or answers.get("account_number") != answers.get("confirm_account_number"):
-                    raise ValidationError("Bank account numbers must match and contain 9 to 18 digits.")
+                    raise field_error("confirm_account_number", "Bank account numbers must match and contain 9 to 18 digits.")
                 if form["aadhaar_format"] != "either" and answers.get("aadhaar_type") != form["aadhaar_format"]:
-                    raise ValidationError("Use the Owner-configured Aadhaar document format.")
+                    raise field_error("aadhaar_type", "Use the Owner-configured Aadhaar document format.")
                 if answers.get("consent") is not True:
-                    raise ValidationError("Informed consent is required.")
+                    raise field_error("consent", "Informed consent is required.")
                 if set(payload.accepted_agreement_ids) != set(form["agreement_ids"]):
-                    raise ValidationError("Accept every agreement for this form version.")
+                    raise field_error("agreements", "Accept every agreement for this form version.")
                 for document_id in form["agreement_ids"]:
                     if not await self.db.partner_agreement_views.find_one({"partner_id": pid, "document_id": document_id}, session=session):
-                        raise ValidationError("Open each agreement before accepting it.")
+                        raise field_error("agreements", "Open each agreement before accepting it.")
             status = "submitted" if submit else "pending"
             now = utc_now()
             data = {
@@ -363,16 +453,19 @@ class PartnerKycService:
         original = await upload.read(field.max_size_mb * 1024 * 1024 + 1)
         if not original or len(original) > field.max_size_mb * 1024 * 1024:
             raise ValidationError(f"Upload a file up to {field.max_size_mb} MB.")
-        if upload.content_type not in field.allowed_types:
+        claimed_type = upload.content_type
+        if claimed_type in {None, "", "application/octet-stream"}:
+            claimed_type = "application/pdf" if original.startswith(b"%PDF-") else "image/png" if original.startswith(b"\x89PNG\r\n\x1a\n") else "image/jpeg" if original.startswith(b"\xff\xd8\xff") else None
+        if claimed_type not in field.allowed_types:
             raise ValidationError("This file type is not allowed.")
-        if field.field_type in {"image", "signature"} and upload.content_type not in {"image/png", "image/jpeg"}:
+        if field.field_type in {"image", "signature"} and claimed_type not in {"image/png", "image/jpeg"}:
             raise ValidationError("This field requires an image.")
-        if field.field_type == "pdf" and upload.content_type != "application/pdf":
+        if field.field_type == "pdf" and claimed_type != "application/pdf":
             raise ValidationError("This field requires a PDF.")
-        if upload.content_type == "application/pdf" and not (upload.filename or "").lower().endswith(".pdf"):
+        if claimed_type == "application/pdf" and not (upload.filename or "").lower().endswith(".pdf"):
             raise ValidationError("PDF uploads must use the .pdf extension.")
-        content, mime = await asyncio.to_thread(validate_file, original, upload.content_type, password, agreement=agreement)
-        if len(content) > 10 * 1024 * 1024:
+        content, mime = await asyncio.to_thread(validate_file, original, claimed_type, password, agreement=agreement)
+        if len(content) > field.max_size_mb * 1024 * 1024:
             raise ValidationError("Processed document exceeds the file limit.")
         key = f"partner-private/{str(partner['_id']) if partner else 'agreements'}/{secrets.token_hex(24)}.enc"
         client = get_s3_client()

@@ -1,6 +1,7 @@
 """Partner-only KYC contracts; customer product schemas remain authoritative for referrals."""
 
 from typing import Any, Literal
+from uuid import UUID
 
 from pydantic import BaseModel, Field, model_validator
 
@@ -102,6 +103,11 @@ class KycConfiguration(BaseModel):
                 seen.add(condition.field_key)
                 condition = by_key[condition.field_key].visible_when
         return self
+
+
+class KycPublish(KycConfiguration):
+    request_key: UUID | None = None
+    base_form_version_id: str | None = Field(default=None, pattern=r"^[a-fA-F0-9]{24}$")
 
 
 class KycSubmit(BaseModel):

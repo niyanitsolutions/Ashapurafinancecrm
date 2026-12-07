@@ -20,7 +20,7 @@ from app.features.referral_partner_management.kyc import PartnerKycService, publ
 from app.features.referral_partner_management.kyc_schemas import (
     AcceptAgreements,
     DocumentReview,
-    KycConfiguration,
+    KycPublish,
     KycReview,
     KycSubmit,
     default_fields,
@@ -236,7 +236,7 @@ async def current_configuration(svc: Service, actor: Owner, version_id: str | No
 
 
 @router.post("/referral-partners/kyc/configuration")
-async def publish_configuration(payload: KycConfiguration, svc: Service, actor: Owner):
+async def publish_configuration(payload: KycPublish, svc: Service, actor: Owner):
     return ApiResponse.ok(await svc.publish(payload, actor))
 
 

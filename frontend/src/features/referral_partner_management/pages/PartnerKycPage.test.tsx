@@ -3,6 +3,7 @@ import userEvent from "@testing-library/user-event";
 import { MemoryRouter } from "react-router-dom";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { PartnerKycPage } from "./PartnerKycPage";
+import { ApiError } from "@/shared/api/client";
 
 const mocks = vi.hoisted(() => ({ get: vi.fn(), form: vi.fn(), terms: vi.fn(), upload: vi.fn(), save: vi.fn(), open: vi.fn() }));
 vi.mock("../kycApi", async importOriginal => ({ ...await importOriginal<typeof import("../kycApi")>(), getKyc: mocks.get, getKycForm: mocks.form, getPartnerAgreements: mocks.terms, uploadKycFile: mocks.upload, saveKyc: mocks.save, openKycFile: mocks.open }));
@@ -13,6 +14,52 @@ beforeEach(() => {
   mocks.terms.mockResolvedValue({ form_version_id: "form-1", agreement_ids: ["agreement-1"], accepted_agreement_ids: [] }); mocks.open.mockResolvedValue(undefined); mocks.upload.mockResolvedValue({ id: "document-1", field_key: "aadhaar_pdf", content_type: "application/pdf", review_status: "pending", version: 1 }); mocks.save.mockResolvedValue(record);
 });
 describe("Private Partner KYC", () => {
+  it("shows selected filename, size and processing state, then confirms backend success", async () => {
+    let finish!: (value: unknown) => void;
+    mocks.upload.mockImplementation(() => new Promise(resolve => { finish = resolve; }));
+    render(<MemoryRouter><PartnerKycPage /></MemoryRouter>);
+    await userEvent.click(await screen.findByLabelText(/Private KYC consent/));
+    const file = new File(["%PDF-test"], "scan.pdf", { type: "application/pdf" });
+    fireEvent.change(screen.getByLabelText("Upload Masked Aadhaar"), { target: { files: [file] } });
+    expect(await screen.findByText(/scan.pdf.*KB.*Uploading/)).toBeVisible();
+    expect(screen.queryByText(/Uploaded for review/)).not.toBeInTheDocument();
+    expect(screen.getByLabelText("Upload Masked Aadhaar")).toBeDisabled();
+    finish({ id: "new-doc", field_key: "aadhaar_pdf", filename: "scan.pdf", review_status: "pending", content_type: "application/pdf", version: 1 });
+    expect(await screen.findByText(/scan.pdf.*Uploaded for review/)).toBeVisible();
+  });
+  it("keeps entered values on upload failure and clears the field error after correction", async () => {
+    const scroll = vi.fn();
+    Element.prototype.scrollIntoView = scroll;
+    mocks.upload.mockRejectedValueOnce(new ApiError("validation_error", "Malformed PDF document."));
+    render(<MemoryRouter><PartnerKycPage /></MemoryRouter>);
+    await userEvent.type(await screen.findByLabelText("Current Address"), "Keep this address");
+    await userEvent.click(screen.getByLabelText(/Private KYC consent/));
+    const file = new File(["%PDF"], "scan.pdf", { type: "application/pdf" });
+    fireEvent.change(screen.getByLabelText("Upload Masked Aadhaar"), { target: { files: [file] } });
+    expect(await screen.findByText("Malformed PDF document.")).toBeVisible();
+    expect(screen.getByLabelText("Current Address")).toHaveValue("Keep this address");
+    await waitFor(() => expect(scroll).toHaveBeenCalled());
+    await userEvent.click(screen.getByRole("button", { name: "Retry Upload" }));
+    expect(await screen.findByText(/Uploaded for review/)).toBeVisible();
+    expect(screen.queryByText("Malformed PDF document.")).not.toBeInTheDocument();
+  });
+  it("detects a new configuration on focus and preserves compatible values and uploads after review", async () => {
+    mocks.get.mockResolvedValue({ ...record, answers: { current_address: "Existing address", consent: true }, document_ids: { aadhaar_pdf: "document-1" }, documents: [{ id: "document-1", field_key: "aadhaar_pdf", filename: "existing.pdf", content_type: "application/pdf", review_status: "pending", file_size_bytes: 100 }] });
+    render(<MemoryRouter><PartnerKycPage /></MemoryRouter>);
+    expect(await screen.findByLabelText("Current Address")).toHaveValue("Existing address");
+    await waitFor(() => expect(mocks.form).toHaveBeenCalledTimes(2));
+    const previous = await mocks.form.mock.results[0].value;
+    mocks.form.mockResolvedValue({ ...previous, id: "form-2", form_version: 2, agreement_ids: ["agreement-2"], fields: [...previous.fields, field("new_required", "New required field", "text", { required: true })] });
+    fireEvent(window, new Event("focus"));
+    expect(await screen.findByText(/KYC configuration version 2 is available/)).toBeVisible();
+    await userEvent.click(screen.getByRole("button", { name: "Review and Apply Updated Form" }));
+    expect(screen.getByLabelText("Current Address")).toHaveValue("Existing address");
+    expect(screen.getByText(/existing.pdf.*Uploaded/)).toBeVisible();
+    expect(await screen.findByText("New required field is required.")).toBeVisible();
+    expect(screen.getByLabelText("I have read and accept this version")).not.toBeChecked();
+    await userEvent.click(screen.getByRole("button", { name: "Save Draft" }));
+    await waitFor(() => expect(mocks.save).toHaveBeenCalledWith(expect.objectContaining({ document_ids: { aadhaar_pdf: "document-1" }, accepted_agreement_ids: [] }), "form-2", false));
+  });
   it("locks identity, requires consent before uploads, and clears PDF passwords after upload", async () => {
     render(<MemoryRouter><PartnerKycPage /></MemoryRouter>);
     expect(await screen.findByLabelText("Full Name")).toHaveAttribute("readonly");
