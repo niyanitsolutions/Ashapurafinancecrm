@@ -14,7 +14,8 @@ from pymongo.errors import PyMongoError
 from app.constants.roles import OWNER
 from app.core.exceptions import ConflictError, ForbiddenError, ValidationError
 from app.features.auth.models import User
-from app.features.leads.assignment_policy import eligible_employees, eligible_record, intake_filter
+from app.features.leads.assignment_policy import eligible_record, intake_filter
+from app.features.leads.assignment_rotation import STREAMS, Rotation
 from app.shared.audit_log import write_audit_log
 from app.utils.datetime import utc_now
 
@@ -37,7 +38,7 @@ class AutoAssignment:
 
     async def settings(self) -> dict[str, Any]:
         row = await self.db.auto_assignment_settings.find_one({"_id": "default"})
-        return {
+        result = {
             k: (row or {}).get(k, default)
             for k, default in (
                 ("enabled", False),
@@ -47,6 +48,11 @@ class AutoAssignment:
                 ("document_collection_sequence", 0),
             )
         }
+        for stream, counter in STREAMS.items():
+            cursor = await self.db.auto_assignment_rotation.find_one({"_id": stream})
+            if cursor:
+                result[counter] = cursor["sequence"]
+        return result
 
     async def pending_on_intake(self) -> bool:
         try:
@@ -149,11 +155,11 @@ class AutoAssignment:
         )
 
     async def assign(self, collection: str, record_id: str, actor: User, *, source: str = "auto") -> None:
-        """Claim -> reserve rotation -> persist assignment. Never raises to entry intake.
+        """Claim intake, settle its independent cursor journal, deliver its event.
 
-        Each reservation increments one singleton atomically; a crash can skip a slot,
-        but cannot reuse it. Record lease tokens fence delayed writers after recovery.
-        Business record is inserted FIRST, so failures cannot lose intake.
+        Only a committed source receipt consumes a rotation turn. Durable pending
+        operations are recoverable on standalone Mongo without a global cursor lock.
+        Intake is retained and recoverable if assignment or event delivery fails.
         """
         if collection not in {"leads", "applications"}:
             raise ValueError("Unsupported assignment collection")
@@ -226,97 +232,11 @@ class AutoAssignment:
             if not row:
                 return
             claimed = True
-            # Reuse a durable reservation on retry unless the employee lost eligibility.
-            selected = row.get("assignment_reserved_employee")
-            sequence = row.get("assignment_sequence")
-            eligible = await eligible_employees(self.db, settings["employee_ids"], row, collection)
-            if not eligible:
-                raise ValidationError("No eligible employee is available.")
-            if (
-                selected not in eligible
-                or selected not in settings["employee_ids"]
-                or not selected
-                or not await self.active(selected)
-            ):
-                document_collection = row.get("product_category") == "loan" and (
-                    collection == "applications" or row.get("stage") == "document_collection"
-                )
-                cursor = "document_collection_sequence" if document_collection else "sequence"
-                reservation = await self.db.auto_assignment_settings.find_one_and_update(
-                    {"_id": "default", "enabled": True, "version": settings["version"]},
-                    {"$inc": {cursor: 1}},
-                    return_document=ReturnDocument.AFTER,
-                )
-                if not reservation:
-                    raise ValidationError("Automatic assignment is paused.")
-                pool = await self.active_pool(
-                    [eid for eid in reservation["employee_ids"] if eid in eligible]
-                )
-                if not pool:
-                    raise ValidationError("No eligible employee is available.")
-                sequence = reservation[cursor]
-                selected = pool[(sequence - 1) % len(pool)]
-                # Existing unique numeric reservation indexes remain valid without
-                # dropping/rebuilding production indexes. Each rotation owns a
-                # disjoint range; both counters still advance independently.
-                if cursor == "document_collection_sequence":
-                    sequence = -sequence
-                await records.update_one(
-                    {"_id": row["_id"], "assignment_token": token, "assigned_to": None},
-                    {
-                        "$set": {
-                            "assignment_sequence": sequence,
-                            "assignment_reserved_employee": selected,
-                        }
-                    },
-                )
-            if not await eligible_record(self.db, collection, row) or not await eligible_employees(self.db, [selected], row, collection):
-                raise ValidationError("Record or assignee is no longer eligible.")
-            mirrors = []
-            if collection == "applications":
-                targets = [("application_workflows", await self.db.application_workflows.find_one(
-                    {"application_id": record_id, "case_type": "loan", "is_deleted": False}))]
-                if ObjectId.is_valid(row.get("lead_id")):
-                    targets.append(("leads", await self.db.leads.find_one({"_id": ObjectId(row["lead_id"]), "is_deleted": False})))
-                for target, document in targets:
-                    if document:
-                        if document.get("assigned_to") not in (None, selected):
-                            raise ValidationError("Linked record already has an assignee.")
-                        mirrors.append({"collection": target, "id": str(document["_id"]), "previous_employee": document.get("assigned_to")})
-            result = await records.update_one(
-                {
-                    "_id": row["_id"],
-                    "assignment_token": token,
-                    "assigned_to": None,
-                    "is_deleted": False,
-                    "version": row.get("version", 1),
-                    **intake_filter(collection),
-                },
-                {
-                    "$set": {
-                        "assigned_to": selected,
-                        "assigned_by": actor.require_id(),
-                        "assigned_at": now,
-                        "assignment_pending": False,
-                        "assignment_error": None,
-                        "assignment_origin": "automatic",
-                        "assignment_event_pending": {
-                            "employee_id": selected,
-                            "sequence": sequence,
-                            "actor_id": actor.require_id(),
-                            "at": now,
-                            "source": source,
-                            "mirrors": mirrors,
-                        },
-                        "auto_assignment_eligible": False,
-                        "updated_at": now,
-                    },
-                    "$unset": {"assignment_lease_until": ""},
-                    "$inc": {"version": 1},
-                },
-            )
-            if result.modified_count:
-                await self.deliver_event(collection, record_id)
+            await Rotation(self).assign(collection, row, actor, source)
+            assigned = await records.find_one({"_id": row["_id"]})
+            if not assigned or not assigned.get("assigned_to"):
+                raise ValidationError("Assignment is unavailable; the turn was not consumed.")
+            await self.deliver_event(collection, record_id)
         except Exception:  # noqa: BLE001 -- intake must survive assignment/notification failures
             # Fixed error code: database/validation exceptions can include personal data.
             try:
@@ -429,6 +349,7 @@ class AutoAssignment:
         )
 
     async def recover(self) -> dict[str, int]:
+        await Rotation(self).recover()
         counts = {"retried": 0, "events": 0}
         owner = await self.db.users.find_one(
             {"role": OWNER, "status": "active", "is_deleted": False}
