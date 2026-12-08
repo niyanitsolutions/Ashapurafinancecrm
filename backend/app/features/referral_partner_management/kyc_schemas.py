@@ -131,6 +131,7 @@ class KycReview(BaseModel):
 
 
 class DocumentReview(BaseModel):
+    submission_id: str | None = None
     action: Literal["approve", "reject", "reupload_required"]
     reason: str = Field(default="", max_length=1000)
     version: int = Field(ge=1)

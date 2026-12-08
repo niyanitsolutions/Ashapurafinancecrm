@@ -81,11 +81,11 @@ try {
   stage = 'owner-review'; await login('9000000001', 'OwnerPass1!'); await navigate(`/referral-partners/kyc-review?partner_id=${partnerId}`);
   await page.getByRole('button', {name: 'Approve Complete KYC'}).waitFor();
   const section = page.locator('section').filter({has: page.getByRole('button', {name: 'Approve Complete KYC'})});
-  const documents = await section.getByRole('button', {name: 'approve', exact: true}).count();
+  const documents = await section.getByRole('button', {name: 'Approve', exact: true}).count();
   for (let index = 0; index < documents; index++) {
     const reviewed = page.waitForResponse(r => r.request().method() === 'POST' && /\/kyc\/documents\/[^/]+\/review$/.test(new URL(r.url()).pathname));
     const refreshed = page.waitForResponse(r => r.request().method() === 'GET' && new URL(r.url()).pathname.endsWith('/kyc/review/' + partnerId));
-    await section.getByRole('button', {name: 'approve', exact: true}).nth(index).click(); assert.equal((await reviewed).status(), 200); await refreshed;
+    await section.getByRole('button', {name: 'Approve', exact: true}).nth(index).click(); assert.equal((await reviewed).status(), 200); await refreshed;
   }
   for (const checkbox of await section.locator('input[type=checkbox]').all()) await checkbox.check();
   await page.getByRole('button', {name: 'Approve Complete KYC'}).click(); await page.getByText('KYC review recorded.', {exact: true}).waitFor();
@@ -95,7 +95,7 @@ try {
   await page.getByRole('button', {name: 'Preview Form'}).click(); await page.getByRole('heading', {name: 'Interactive Form Preview'}).waitFor(); await page.getByLabel('Synthetic reference note', {exact: true}).fill('Transient preview value');
   await page.getByRole('combobox', {name: /House Ownership Type/}).selectOption('rented'); assert.equal(await page.getByLabel('Preview Rental Agreement').isDisabled(), true);
   await page.getByRole('button', {name: 'Edit Fields'}).click(); const publishedForm = page.waitForResponse(r => r.request().method() === 'POST' && new URL(r.url()).pathname.endsWith('/kyc/configuration'));
-  await page.getByRole('button', {name: 'Publish New Form Version'}).click(); assert.equal((await publishedForm).status(), 200); await page.getByText('New KYC form version published.', {exact: true}).waitFor();
+  await page.getByRole('button', {name: 'Publish New Form Version'}).click(); assert.equal((await publishedForm).status(), 200); await page.getByText(/^KYC form version \d+ published\.$/).waitFor();
   stage = 'manual-referral'; await login('9700030001', 'PartnerPass1!');
   await page.getByRole('heading',{name:'Partner Dashboard',exact:true}).waitFor();
   await page.locator('aside').getByRole('link',{name:'Add Customer',exact:true}).waitFor({state:'attached'});

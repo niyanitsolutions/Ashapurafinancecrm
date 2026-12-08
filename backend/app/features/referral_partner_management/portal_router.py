@@ -308,7 +308,8 @@ async def kyc_history_page(svc, actor, page, kind, partner_id=None):
     collection = svc.db[names[kind]]
     count = await collection.count_documents(query)
     rows = await collection.find(query, {"answers_encrypted": 0, "s3_key": 0, "s3_version_id": 0}).sort([("submitted_at" if kind == "submissions" else "created_at", -1), ("_id", -1)]).skip(page.skip).limit(page.page_size).to_list(page.page_size)
-    return ApiResponse.ok([public_row(row) for row in rows], meta=ResponseMeta(pagination=page.build_meta(count)))
+    items = [await svc.submission_view(row, count - page.skip - index) for index, row in enumerate(rows)] if kind == "submissions" else [public_row(row) for row in rows]
+    return ApiResponse.ok(items, meta=ResponseMeta(pagination=page.build_meta(count)))
 
 
 @router.get("/referral-partners/me/kyc/history")

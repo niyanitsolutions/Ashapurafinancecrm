@@ -19,11 +19,12 @@ export interface KycForm {
   aadhaar_format: string; retention_days: number; retention_policy: string; retention_policy_approved: boolean;
 }
 export interface KycDocument {
-  id: string; filename?: string; field_key: string; review_status: string; review_reason?: string;
+  id: string; label?: string; reviewed_at?: string; reviewed_by?: string; filename?: string; field_key: string; review_status: string; review_reason?: string;
   content_type: string; version: number; file_size_bytes?: number; form_version_id?: string;
   replaces_document_id?: string; retention_until?: string; purged_at?: string | null;
 }
 export interface KycRecord {
+  submission_number?: number; submission_id?: string | null; submitted_documents?: KycDocument[]; submitted_document_ids?: Record<string, string>; draft_document_ids?: Record<string, string>;
   review_reason?: string;
   version: number; status: string; partner_id: string; form_version_id?: string;
   answers: Record<string, unknown>; document_ids: Record<string, string>;
@@ -54,6 +55,6 @@ export async function openKycFile(id: string, owner = false) {
   const link = document.createElement("a"); link.href = url; link.download = blob.type === "application/pdf" ? "partner-document.pdf" : "partner-document.png"; link.click();
   setTimeout(() => URL.revokeObjectURL(url), 1000);
 }
-export const reviewKycDocument = (id: string, version: number, action: string, reason: string) => apiRequest(`/referral-partners/kyc/documents/${id}/review`, { method: "POST", body: JSON.stringify({ version, action, reason }) });
+export const reviewKycDocument = (id: string, version: number, action: string, reason: string, submissionId?: string | null) => apiRequest<{ review_status: string; version: number; review_reason: string; reviewed_at: string; reviewed_by: string }>(`/referral-partners/kyc/documents/${id}/review`, { method: "POST", body: JSON.stringify({ version, action, reason, submission_id: submissionId }) });
 export const reviewKyc = (id: string, version: number, action: string, reason: string, verified_fields: string[]) => apiRequest<KycRecord>(`/referral-partners/kyc/review/${id}`, { method: "POST", body: JSON.stringify({ version, action, reason, verified_fields }) });
 export const listKycQueue = (page: number, status: string, search: string) => apiRequestRaw<{ id: string; full_name: string; mobile: string; kyc_status?: string }[]>(`/referral-partners/kyc/review?page=${page}&page_size=20&status=${encodeURIComponent(status)}&search=${encodeURIComponent(search)}`);

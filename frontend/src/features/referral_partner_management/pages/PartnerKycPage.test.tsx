@@ -86,3 +86,24 @@ describe("Private Partner KYC", () => {
     await waitFor(() => expect(mocks.save).toHaveBeenCalledWith(expect.objectContaining({ answers: expect.objectContaining({ permanent_address: "Synthetic address" }) }), "form-1", false));
   });
 });
+
+
+it("shows individual corrections above the form and replaces one current draft slot", async () => {
+  const documents = [
+    { id: "approved-pan", field_key: "pan_document", filename: "pan.png", content_type: "image/png", review_status: "approved", version: 2 },
+    { id: "old-selfie", field_key: "aadhaar_pdf", filename: "unclear.pdf", content_type: "application/pdf", review_status: "rejected", review_reason: "Photo is not clear. Please upload a new photograph.", version: 2 },
+  ];
+  mocks.get.mockResolvedValue({ ...record, status: "reupload_required", submission_number: 1, answers: { consent: true }, document_ids: { pan_document: "approved-pan", aadhaar_pdf: "old-selfie" }, documents, submitted_documents: documents });
+  mocks.upload.mockResolvedValue({ id: "new-selfie", field_key: "aadhaar_pdf", filename: "clear.pdf", content_type: "application/pdf", review_status: "pending", version: 1, file_size_bytes: 100 });
+  render(<MemoryRouter><PartnerKycPage /></MemoryRouter>);
+  expect(await screen.findByText("Action Required - Please update your KYC documents.")).toBeVisible();
+  expect(screen.getByText("Photo is not clear. Please upload a new photograph.")).toBeVisible();
+  expect(screen.getByText("Latest submitted KYC - Version 1")).toBeVisible();
+  expect(screen.getByText("Approved", { exact: true })).toBeVisible();
+  const file = new File(["%PDF-test"], "clear.pdf", { type: "application/pdf" });
+  fireEvent.change(screen.getByLabelText("Upload Masked Aadhaar"), { target: { files: [file] } });
+  expect(await screen.findByText(/clear.pdf.*Uploaded for review/)).toBeVisible();
+  await userEvent.click(screen.getByRole("button", { name: "Save Draft" }));
+  await waitFor(() => expect(mocks.save).toHaveBeenCalledWith(expect.objectContaining({ document_ids: { pan_document: "approved-pan", aadhaar_pdf: "new-selfie" }, documents: expect.arrayContaining([expect.objectContaining({ id: "approved-pan" }), expect.objectContaining({ id: "new-selfie" })]) }), "form-1", false));
+  expect(mocks.save.mock.calls.at(-1)?.[0].documents.some((doc: { id: string }) => doc.id === "old-selfie")).toBe(false);
+});
