@@ -1,3 +1,4 @@
+import { TransferredPage } from "@/features/employee_transfers/TransferredPage";
 import { LegacyCustomerListRedirect } from "./LegacyCustomerListRedirect";
 import { PortalNotificationsPage } from "@/features/customer/pages/PortalNotificationsPage";
 import {EmployeeHrSettingsPage} from "@/features/employee/pages/EmployeeHrSettingsPage";
@@ -213,6 +214,7 @@ export const router = createBrowserRouter([
             children: [
               { index: true, element: <LeadListPage tab="fresh" /> },
               { path: "my", element: <LeadListPage tab="my" /> },
+              { path: "transferred", element: <TransferredPage /> },
               { path: "document-collection", element: <LeadListPage tab="document_collection" /> },
               { path: "rejected", element: <LeadListPage tab="rejected" /> },
               { path: "assigned", element: <LeadListPage tab="assigned" /> },
@@ -390,6 +392,7 @@ export const router = createBrowserRouter([
               { path: "sessions", element: <DailyOperationsPage key="daily-sessions" area="sessions" /> },
               { path: "issues", element: <DailyOperationsPage key="daily-issues" area="issues" /> },
               { path: "transfers", element: <TransferCentre /> },
+              { path: "transferred", element: <TransferredPage daily /> },
             ],
           },
           { path: "/tasks", element: <TaskListPage /> },

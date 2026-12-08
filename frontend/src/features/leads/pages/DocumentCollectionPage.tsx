@@ -1,3 +1,4 @@
+import { TransferTools, TransferRowAction } from "@/features/employee_transfers/TransferTools";
 import { StaffApplicationDetailsPage } from "@/features/customer/pages/StaffApplicationDetailsPage";
 import { useLocation } from "react-router-dom";
 import { UpdateStageModal } from "@/features/leads/components/UpdateStageModal";
@@ -59,7 +60,7 @@ function ApplicationActions({ app, owner, onDelete, onChanged }: {app: Applicati
   const [move,setMove] = useState<Application | null>(null);
   const [updating,setUpdating] = useState<LeadListItem | null>(null);
   const [error,setError] = useState<string | null>(null);
-  return <><ErrorBanner message={error} /><div className="flex flex-wrap items-center gap-1">{can("leads:leads", "view") && viewUrl && <Link className="rounded-full border border-border px-2 py-1 text-xs text-primary" to={viewUrl}>View</Link>}
+  return <><ErrorBanner message={error} /><div className="flex flex-wrap items-center gap-1"><TransferRowAction entity={app.record_kind === "lead" ? "lead" : "application"} recordId={app.id} code={app.application_code} />{can("leads:leads", "view") && viewUrl && <Link className="rounded-full border border-border px-2 py-1 text-xs text-primary" to={viewUrl}>View</Link>}
       {app.lead_id && can("leads:leads", "edit") && <><Button className="!min-h-8 !px-2 !py-1 !text-xs" size="sm" variant="secondary" onClick={async () => { try { setUpdating(await getLead(app.lead_id!)); } catch(err) { setError(err instanceof Error ? err.message : "Unable to load Lead update."); } }}>Update</Button><details className="relative"><summary className="flex min-h-8 cursor-pointer items-center rounded-lg border border-border px-2 py-1 text-xs">More</summary><div className="absolute right-0 z-20 mt-1 flex min-w-36 flex-col gap-2 rounded-lg border border-border bg-card p-2 shadow-card"><Link className="text-xs text-primary underline" to={`/leads/${app.lead_id}`} state={{ startEditing: true }}>Edit Lead</Link><Button size="sm" variant="secondary" onClick={()=>setLink(app)}>Generate Link</Button></div></details></>}
       {!app.lead_id && app.product_category === "loan" && can("leads:leads", "edit") && <Button className="!min-h-8 !px-2 !py-1 !text-xs" size="sm" variant="secondary" onClick={() => setMove(app)}>Update</Button>}
       {owner && app.record_kind !== "lead" && <Button className="!min-h-8 !px-2 !py-1 !text-xs" size="sm" variant="danger" aria-label="Delete application" onClick={() => onDelete(app.id)}>Delete</Button>}
@@ -156,7 +157,7 @@ export function DocumentCollectionPage() {
   function navigate(changes: Filters) { setParams({ ...applied, page: String(page), page_size: String(pageSize), ...changes }); }
   const update = (key: string, value: string) => setDraft(old => ({ ...old, [key]: value }));
   const toggle = (id: string) => setSelected(old => { const next = new Set(old); if (next.has(id)) next.delete(id); else if (next.size < 100) next.add(id); return next; });
-  return <section className="space-y-4 p-4 sm:p-6 lg:p-8">
+  return <TransferTools onTransferred={()=>setRevision(value=>value+1)}><section className="space-y-4 p-4 sm:p-6 lg:p-8">
     <div className="flex flex-wrap items-center justify-between gap-3"><h2 className="text-xl font-semibold">Document Collection</h2>{can("leads:leads","create") && <div className="flex gap-3"><Button variant="secondary" onClick={() => setBulk(true)}>Bulk Upload</Button><Link className="rounded-lg bg-primary px-4 py-2 text-sm text-white" to="/leads/new">Create Lead</Link></div>}</div>
     {bulk && <BulkUploadModal kind="leads" onClose={() => setBulk(false)} onImported={() => { setBulk(false); setRevision(v => v+1); }} />}
     <ErrorBanner message={error || optionsError} />
@@ -195,5 +196,5 @@ export function DocumentCollectionPage() {
     {selectedApplication && <Modal open size="lg" title="Application details" onClose={closeApplication}><StaffApplicationDetailsPage applicationIdOverride={selectedApplication} onClose={closeApplication} onFollowupSaved={()=>{setFollowupNotice("Application linked to Daily Update.");setRevision(v=>v+1);closeApplication();}} onApplicationSaved={()=>setRevision(v=>v+1)} /></Modal>}
     {assign && <BulkAssignmentModal collection="applications" ids={[...selected]} onClose={() => setAssign(false)} onDone={r => { setResult(r); setAssign(false); setSelected(new Set(r.results.filter(row => row.status !== "assigned").map(row => row.id))); setRevision(v => v + 1); }} />}
     {deleting && <Modal open title="Delete application?" onClose={() => { if (!busy) setDeleting(null); }}><p className="mb-4 text-sm">Move this application to Bin. Its Customer and other applications remain intact. Recovery follows the existing retention policy.</p><div className="flex gap-3"><Button variant="danger" loading={busy} onClick={async () => { setBusy(true); try { await deleteRecord("applications",deleting); setDeleting(null); setRevision(v => v+1); } catch(err) { setError(err instanceof Error ? err.message : "Deletion failed."); } finally { setBusy(false); } }}>Confirm Delete</Button><Button variant="secondary" disabled={busy} onClick={() => setDeleting(null)}>Cancel</Button></div></Modal>}
-  </section>;
+  </section></TransferTools>;
 }

@@ -9,9 +9,9 @@ export const listStatusOptions = () => apiRequest<StatusOption[]>(`${base}?inclu
 export const createStatusOption = (name: string, color: string, display_order = 100) => apiRequest<StatusOption>(base, {method:"POST", body:JSON.stringify({name,color,display_order})});
 export const updateStatusOption = (option: StatusOption, name: string, color: string, display_order: number) => apiRequest<StatusOption>(`${base}/${option.id}`, {method:"PATCH",body:JSON.stringify({name,color,display_order,version:option.version})});
 export const archiveStatusOption = (option: StatusOption, restore = false) => apiRequest<StatusOption>(`${base}/${option.id}/${restore?"restore":"archive"}`, {method:"POST",body:JSON.stringify({version:option.version})});
-export function useStatusOptions(enabled = true, live = false) {
+export function useStatusOptions(enabled = true, live = false, transferId?: string) {
   const {userId} = useAuth();
-  return useQuery({queryKey:["daily-follow-up-status-options",userId],queryFn:listStatusOptions,enabled,staleTime:3000,refetchInterval:live?5000:false,refetchOnWindowFocus:true});
+  return useQuery({queryKey:["daily-follow-up-status-options",userId,...(transferId?[transferId]:[])],queryFn:transferId?()=>apiRequest<StatusOption[]>(`/leads/employee-transfers/${transferId}/options/status`):listStatusOptions,enabled,staleTime:3000,refetchInterval:live?5000:false,refetchOnWindowFocus:true});
 }
 
 export function contrastText(hex:string): string {

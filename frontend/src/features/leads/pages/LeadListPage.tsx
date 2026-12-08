@@ -1,3 +1,4 @@
+import { TransferTools, TransferRowAction } from "@/features/employee_transfers/TransferTools";
 import { DocumentCollectionPage } from "./DocumentCollectionPage";
 import { BulkUploadModal } from "@/features/bulk_import/BulkUploadModal";
 import { BulkAssignmentModal, type AssignmentResult } from "@/features/leads/components/BulkAssignmentModal";
@@ -277,6 +278,7 @@ function UngroupedLeadListPage({ tab }: { tab: LeadTab }) {
   const meta = TAB_META[tab];
 
   return (
+    <TransferTools onTransferred={refreshAfterAction}>
     <div className="min-h-screen bg-background">
       {showBulk && <BulkUploadModal kind="leads" onClose={() => setShowBulk(false)} onImported={refreshAfterAction} />}
       {assignmentIds && <BulkAssignmentModal collection={tab === "document_collection" ? "applications" : "leads"} ids={assignmentIds} onClose={() => setAssignmentIds(null)} onDone={result => {
@@ -547,6 +549,7 @@ function UngroupedLeadListPage({ tab }: { tab: LeadTab }) {
                               127). Falls back to the Lead's own details page when the
                               customer hasn't used Generate Link yet — there's nothing
                               else to show. */}
+                          {(tab === "fresh" || tab === "my") && <TransferRowAction entity={lead.is_lead_less ? "application" : "lead"} recordId={lead.id} code={lead.lead_code} />}
                           {canView && <ActionButton
                             to={
                               tab === "document_collection" && lead.application_id
@@ -624,5 +627,6 @@ function UngroupedLeadListPage({ tab }: { tab: LeadTab }) {
         ))}
       {del.dialog}
     </div>
+    </TransferTools>
   );
 }

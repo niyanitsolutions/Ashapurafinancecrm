@@ -37,6 +37,7 @@ from app.features.dashboard.router import router as dashboard_router
 from app.features.employee.indexes import ensure_employee_indexes
 from app.features.employee.router import master_data_router
 from app.features.employee.router import router as employee_router
+from app.features.employee_transfers.indexes import install as ensure_employee_transfer_indexes
 from app.features.geo_fencing.indexes import ensure_geo_fencing_indexes
 from app.features.geo_fencing.router import router as geo_fencing_router
 from app.features.health.router import router as health_router
@@ -111,6 +112,7 @@ async def lifespan(_app: FastAPI) -> AsyncIterator[None]:
     await ensure_invoice_indexes(get_database())
     await initialize_voice_module(get_database())
     await ensure_lead_indexes(get_database())
+    await ensure_employee_transfer_indexes(get_database())
     await ensure_customer_indexes(get_database())
     await ensure_workflow_engine_indexes(get_database())
     await ensure_loan_management_indexes(get_database())

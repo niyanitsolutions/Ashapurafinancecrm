@@ -16,16 +16,16 @@ import { FollowUpStatusField } from "./FollowUpStatusField";
 import { BankMultiSelect } from "./BankMultiSelect";
 import { recordBanks } from "./bankOptions";
 import { EmployeeNameField } from "./EmployeeNameField";
-import { base, businessTime, followStatuses, getLookups, issueStatuses, saveRecord, type Area, type Row } from "./api";
+import { base, businessTime, followStatuses, getLookups, issueStatuses, saveRecord, type Area, type Row, type DailyLookups } from "./api";
 
 const dateValue = (value: unknown) => value ? /^\d{4}-\d{2}-\d{2}$/.test(String(value)) ? String(value) : istDateKey(String(value)) : "";
 
-export function RecordForm({ area, record, onSaved, onCancel, onSavingChange, initialIdentity }: {
-  area: Area; record?: Row; initialIdentity?:Record<string,string>; onSaved: () => void; onCancel: () => void; onSavingChange?: (saving:boolean)=>void;
+export function RecordForm({ area, record, onSaved, onCancel, onSavingChange, initialIdentity, transferId }: {
+  transferId?: string; area: Area; record?: Row; initialIdentity?:Record<string,string>; onSaved: () => void; onCancel: () => void; onSavingChange?: (saving:boolean)=>void;
 }) {
   const { userId } = useAuth();
   const { isOwner } = usePermissions();
-  const statusOptions = useStatusOptions(area === "follow-ups", true);
+  const statusOptions = useStatusOptions(area === "follow-ups", true, transferId);
   const [values, setValues] = useState<Record<string, string>>(() => {
     const today = todayISTDateString();
     const defaults: Record<string, string> = {
@@ -49,7 +49,7 @@ export function RecordForm({ area, record, onSaved, onCancel, onSavingChange, in
   });
   const [banks,setBanks]=useState(()=>recordBanks(record));
   const [linkSearch, setLinkSearch] = useState("");
-  const lookup = useQuery({ queryKey: ["daily-lookups", userId, area, linkSearch], queryFn: () => getLookups(linkSearch,area === "progress"), enabled: area !== "sessions" });
+  const lookup = useQuery({ queryKey: ["daily-lookups", userId, area, linkSearch,...(transferId?[transferId]:[])], queryFn: () => transferId?apiRequest<DailyLookups>(`/leads/employee-transfers/${transferId}/lookups`):getLookups(linkSearch,area === "progress"), enabled: area !== "sessions" });
   const employees = lookup.data?.employees ?? [];
   const defaultName = lookup.data?.self_name ?? employees.find(employee => employee.id === lookup.data?.self_id)?.name ?? (isOwner ? "Owner" : "");
   const selectedName = values.employee_name ?? employees.find(employee => employee.id === values.assigned_to)?.name ?? defaultName;
@@ -130,7 +130,8 @@ export function RecordForm({ area, record, onSaved, onCancel, onSavingChange, in
         if(area === "follow-ups" && !record) Object.assign(payload, { idempotency_key: submissionKey,
           separate_activity_reason: values.separate_activity_reason || "", identity_review_reason: values.identity_review_reason || "", review_customer_id: values.review_customer_id || null });
         if (record) payload.version = record.version ?? 0;
-        await saveRecord(area, payload, record?.id);
+        if (transferId) await apiRequest(`/leads/employee-transfers/${transferId}/follow-up`, {method:"PUT",body:JSON.stringify({...payload,request_key:submissionKey})});
+        else await saveRecord(area, payload, record?.id);
       }
       onSaved();
     } catch (err) { setError(err instanceof Error ? err.message : "Unable to save this row."); }
@@ -167,7 +168,7 @@ export function RecordForm({ area, record, onSaved, onCancel, onSavingChange, in
         {area !== "issues" && <>
           {field("customer_name", "Customer name", !linked, "text", linked || Boolean(record?.customer_id))}
           {field("customer_number", "Customer number", !linked, "tel", linked || Boolean(record?.customer_id))}
-          {linked?field("loan_type", "Loan type", false, "text", true):<LoanTypeField value={String(values.loan_type??"")} onChange={value=>setValues(prev=>({...prev,loan_type:value}))}/>}{area === "follow-ups"?<BankMultiSelect value={banks} onChange={setBanks}/>:field("bank", "Bank / NBFC", !crmProgress, "text", crmProgress)}
+          {linked?field("loan_type", "Loan type", false, "text", true):<LoanTypeField value={String(values.loan_type??"")} onChange={value=>setValues(prev=>({...prev,loan_type:value}))}/>}{area === "follow-ups"?<BankMultiSelect transferId={transferId} value={banks} onChange={setBanks}/>:field("bank", "Bank / NBFC", !crmProgress, "text", crmProgress)}
         </>}
       </div>
       {area === "issues" ? <>
@@ -179,7 +180,7 @@ export function RecordForm({ area, record, onSaved, onCancel, onSavingChange, in
         {area === "follow-ups" ? <>
           <TextareaField label="Today's case status / remarks" rows={2} value={values.remarks ?? ""} maxLength={4000} placeholder="What happened today?" onChange={event => change("remarks", event.target.value)} />
           <div className="grid sm:grid-cols-2 gap-x-4">
-            <FollowUpStatusField value={values.status} onChange={value=>change("status",value)} historicalValue={record?.status?String(record.status):undefined} historicalLabel={record?.status_display?String(record.status_display):undefined}/>
+            <FollowUpStatusField transferId={transferId} value={values.status} onChange={value=>change("status",value)} historicalValue={record?.status?String(record.status):undefined} historicalLabel={record?.status_display?String(record.status_display):undefined}/>
             {reeligible && field("reeligible_date", "Re-Eligible Date", true, "date")}
             {showFollowUpDate && field("due_date", "Next follow-up date", openFollowUp, "date")}
           </div>

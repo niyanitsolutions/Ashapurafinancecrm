@@ -1,0 +1,88 @@
+import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { beforeEach, expect, it, vi } from "vitest";
+import { TransferDialog } from "./TransferDialog";
+import { TransferTools, TransferRowAction } from "./TransferTools";
+import { TransferredPage } from "./TransferredPage";
+const mocks = vi.hoisted(() => ({ request: vi.fn() }));
+vi.mock("@/shared/api/client", () => ({ apiRequest: mocks.request }));
+vi.mock("@/features/daily_operations/RecordForm", () => ({ RecordForm: () => <p>Existing follow-up form</p> }));
+const ref = { entity: "lead" as const, record_id: "123456789012345678901234" };
+beforeEach(() => {
+    vi.clearAllMocks();
+    mocks.request.mockImplementation(async (url: string, options?: {
+        method?: string;
+    }) => {
+        if (url.endsWith("/identity"))
+            return { employee_id: "employee-a" };
+        if (url.endsWith("/eligibility"))
+            return [{ ...ref, requested_entity: "lead", requested_id: ref.record_id, eligible: true, version: 1 }];
+        if (url.includes("/employees?"))
+            return [{ id: "employee-c", name: "Employee C", code: "EMP-C" }];
+        if (options?.method === "POST")
+            return { count: 1 };
+        return { items: [], total: 0 };
+    });
+});
+it("requires a destination and explicit confirmation and reports success", async () => {
+    const done = vi.fn();
+    render(<TransferDialog records={[ref]} onClose={vi.fn()} onDone={done}/>);
+    expect(screen.getByRole("button", { name: "Confirm Transfer" })).toBeDisabled();
+    await screen.findByRole("option", { name: "Employee C (EMP-C)" });
+    fireEvent.change(screen.getByLabelText("Destination employee"), { target: { value: "employee-c" } });
+    fireEvent.click(screen.getByRole("checkbox"));
+    await waitFor(() => expect(screen.getByRole("button", { name: "Confirm Transfer" })).toBeEnabled());
+    fireEvent.click(screen.getByRole("button", { name: "Confirm Transfer" }));
+    await waitFor(() => expect(done).toHaveBeenCalledWith(1));
+    const body = JSON.parse(mocks.request.mock.calls.find(([, options]) => options?.method === "POST" && options.body.includes("destination_employee_id"))![1].body);
+    expect(body.confirmed).toBe(true);
+    expect(body.records[0].version).toBe(1);
+    expect(body.request_key).toBeTruthy();
+});
+it("shows transfer failures and reuses the same request key on retry", async () => {
+    const implementation = mocks.request.getMockImplementation()!;
+    let attempts = 0;
+    mocks.request.mockImplementation(async (url, options) => {
+        if (options?.method === "POST" && options.body.includes("destination_employee_id") && attempts++ === 0)
+            throw new Error("Ownership changed. Refresh and review the selection.");
+        return implementation(url, options);
+    });
+    const done = vi.fn();
+    render(<TransferDialog records={[ref]} onClose={vi.fn()} onDone={done}/>);
+    await screen.findByRole("option", { name: "Employee C (EMP-C)" });
+    fireEvent.change(screen.getByLabelText("Destination employee"), { target: { value: "employee-c" } });
+    fireEvent.click(screen.getByRole("checkbox"));
+    fireEvent.click(screen.getByRole("button", { name: "Confirm Transfer" }));
+    expect(await screen.findByText("Ownership changed. Refresh and review the selection.")).toBeInTheDocument();
+    expect(done).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole("button", { name: "Confirm Transfer" }));
+    await waitFor(() => expect(done).toHaveBeenCalledWith(1));
+    const submissions = mocks.request.mock.calls.filter(([, options]) => options?.method === "POST" && options.body.includes("destination_employee_id"));
+    expect(JSON.parse(submissions[0][1].body).request_key).toBe(JSON.parse(submissions[1][1].body).request_key);
+});
+it("hides transfer controls for ineligible records", async () => {
+    const implementation = mocks.request.getMockImplementation()!;
+    mocks.request.mockImplementation(async (url, options) => url.endsWith("/eligibility") ? [{ requested_entity: "lead", requested_id: ref.record_id, eligible: false }] : implementation(url, options));
+    render(<TransferTools onTransferred={vi.fn()}><TransferRowAction entity="lead" recordId={ref.record_id} code="P3"/></TransferTools>);
+    await waitFor(() => expect(mocks.request).toHaveBeenCalledWith(expect.stringContaining("eligibility"), expect.anything()));
+    expect(screen.queryByRole("button", { name: "Transfer" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("checkbox")).not.toBeInTheDocument();
+});
+it("shows only eligible transfer actions and supports bulk selection", async () => {
+    render(<TransferTools onTransferred={vi.fn()}><TransferRowAction entity="lead" recordId={ref.record_id} code="P3"/></TransferTools>);
+    await screen.findByRole("button", { name: "Transfer" });
+    fireEvent.click(screen.getByLabelText("Select P3 for transfer"));
+    fireEvent.click(screen.getByRole("button", { name: "Bulk Transfer (1)" }));
+    expect(await screen.findByText("1 selected record")).toBeInTheDocument();
+});
+it("shows empty state and incoming pending actions with the existing update form", async () => {
+    const { unmount } = render(<TransferredPage />);
+    expect(await screen.findByText("No incoming or outgoing transfers.")).toBeInTheDocument();
+    unmount();
+    mocks.request.mockImplementation(async (url: string) => url.endsWith("/follow-up") ? { id: "workspace" } : { items: [{ id: "transfer", ...ref, customer_name: "P3", direction: "Incoming", status: "pending", can_update: true, can_transfer: false, created_at: "2026-12-08T10:00:00Z" }], total: 1 });
+    render(<TransferredPage />);
+    await screen.findByRole("button", { name: "Update" });
+    expect(screen.getAllByText("Pending Acceptance").length).toBeGreaterThan(0);
+    fireEvent.click(screen.getByRole("button", { name: "Update" }));
+    expect(await screen.findByText("Existing follow-up form")).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Transfer" })).not.toBeInTheDocument();
+});

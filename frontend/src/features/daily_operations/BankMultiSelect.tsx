@@ -7,11 +7,11 @@ import { ConfirmDialog } from "@/components/overlays/ConfirmDialog";
 import { usePermissions } from "@/features/access_control/usePermissions";
 import { archiveBankOption,createBankOption,editBankOption,useBankOptions,type BankOption,type BankSelection } from "./bankOptions";
 
-export function BankMultiSelect({value,onChange,kind="bank",single=false}:{value:BankSelection[];onChange:(banks:BankSelection[])=>void;kind?:"bank"|"loan-type";single?:boolean}){
+export function BankMultiSelect({value,onChange,kind="bank",single=false,transferId}:{value:BankSelection[];onChange:(banks:BankSelection[])=>void;kind?:"bank"|"loan-type";single?:boolean;transferId?:string}){
  const loan=kind==="loan-type";const max=single?1:30;const queryKey=loan?"daily-loan-type-options":"daily-bank-options";
  const selected=(row:BankOption)=>value.some(item=>item.option_id===row.id||(loan&&item.name===row.name));
- const options=useBankOptions(kind);const cache=useQueryClient();const {can}=usePermissions();const id=useId();
- const allowed=can("daily_operations:follow-ups","create")||can("daily_operations:follow-ups","edit");
+ const options=useBankOptions(kind,transferId);const cache=useQueryClient();const {can}=usePermissions();const id=useId();
+ const allowed=!transferId&&(can("daily_operations:follow-ups","create")||can("daily_operations:follow-ups","edit"));
  const [open,setOpen]=useState(false);const [search,setSearch]=useState("");const [manage,setManage]=useState(false);const [editing,setEditing]=useState<BankOption|null|undefined>();const [name,setName]=useState("");const [removing,setRemoving]=useState<BankOption|null>(null);const [error,setError]=useState<string|null>(null);const [notice,setNotice]=useState("");const [busy,setBusy]=useState(false);const lock=useRef(false);
  const rows=options.data??[];const matching=rows.filter(row=>(manage||row.is_active)&&row.name.toLowerCase().includes(search.toLowerCase()));
  async function mutate(action:()=>Promise<BankOption>,created=false){if(lock.current)return;lock.current=true;setBusy(true);setError(null);try{const row=await action();cache.setQueriesData<BankOption[]>({queryKey:[queryKey]},old=>old?[...old.filter(item=>item.id!==row.id),row]:[row]);if(created&&!selected(row))onChange(single?[{option_id:row.id,name:row.name}]:[...value,{option_id:row.id,name:row.name}]);setEditing(undefined);setRemoving(null);setNotice(loan?"Loan type saved.":"Bank / NBFC option saved.");await cache.invalidateQueries({queryKey:[queryKey]});}catch(e){setError(e instanceof Error?e.message:"Unable to save bank option.");await options.refetch();}finally{lock.current=false;setBusy(false);}}

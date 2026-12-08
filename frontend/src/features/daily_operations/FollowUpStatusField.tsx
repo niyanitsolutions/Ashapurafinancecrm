@@ -9,9 +9,9 @@ import { usePermissions } from "@/features/access_control/usePermissions";
 import { contrastText, archiveStatusOption, createStatusOption, updateStatusOption, useStatusOptions, type StatusOption } from "./statusOptions";
 
 const presets=["#FFF0C2","#DCEBFF","#D9F5E3","#FFE0E0","#EDE3FF","#FFE6CC","#D9F2F2","#E5E7EB"];
-export function FollowUpStatusField({value,onChange,historicalValue,historicalLabel}: {value:string;onChange:(value:string)=>void;historicalValue?:string;historicalLabel?:string}) {
-  const options=useStatusOptions();const cache=useQueryClient();const {can}=usePermissions();
-  const allowed=can("daily_operations:follow-ups","create")||can("daily_operations:follow-ups","edit");
+export function FollowUpStatusField({value,onChange,historicalValue,historicalLabel,transferId}: {value:string;onChange:(value:string)=>void;historicalValue?:string;historicalLabel?:string;transferId?:string}) {
+  const options=useStatusOptions(true,false,transferId);const cache=useQueryClient();const {can}=usePermissions();
+  const allowed=!transferId&&(can("daily_operations:follow-ups","create")||can("daily_operations:follow-ups","edit"));
   const [manage,setManage]=useState(false);const [search,setSearch]=useState("");
   const [editing,setEditing]=useState<StatusOption|null|undefined>();const [name,setName]=useState("");const [color,setColor]=useState(presets[0]);const [order,setOrder]=useState(100);
   const [removing,setRemoving]=useState<StatusOption|null>(null);const [error,setError]=useState<string|null>(null);const [notice,setNotice]=useState("");const [busy,setBusy]=useState(false);const lock=useRef(false);

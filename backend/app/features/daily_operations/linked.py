@@ -29,14 +29,19 @@ class OpenLinkedRequest(BaseModel):
 
 
 async def open_linked(
-    service: DailyOperationsService, payload: OpenLinkedRequest, actor: User
+    service: DailyOperationsService, payload: OpenLinkedRequest, actor: User,
+    *, transfer_source: tuple[Any, Any] | None = None, preview: bool = False,
 ) -> dict[str, Any]:
     await service.authorize(actor, "follow-ups", "create")
     await service.authorize_lead_view(actor)
     db = service.db
     application = None
     lead = None
-    if payload.entity == "lead":
+    # Internal transfer callers supply sources only after live ownership checks.
+    # HTTP callers cannot supply this capability through OpenLinkedRequest.
+    if transfer_source is not None:
+        application, lead = transfer_source
+    elif payload.entity == "lead":
         lead = await LeadService(db).get_lead_scoped(payload.record_id, actor)
     else:
         if not await PermissionEngine(db).has_permission(
@@ -103,6 +108,10 @@ async def open_linked(
                 "The linked working record is archived. Ask the Owner to review its history."
             )
         return public(await service.get("follow-ups", str(existing["_id"]), actor))
+    if preview and application and lead:
+        earlier = await db.daily_follow_ups.find_one({"working_key": f"lead:{lead.require_id()}", "application_id": None, "is_deleted": False})
+        if earlier:
+            return public(await service.get("follow-ups", str(earlier["_id"]), actor))
     if application and lead:
         # Bind an earlier lead-only workspace to its first exact application, keeping
         # its ID and history. Further genuine applications get their own workspaces.
@@ -223,6 +232,8 @@ async def open_linked(
         doc["application_oid"] = ObjectId(application.require_id())
     if customer_id:
         doc["customer_oid"] = ObjectId(customer_id)
+    if preview:
+        return public({**doc, "_id": ObjectId()})
     # Existing unique import_key also protects this upsert on deployments before the
     # additive working_key index is installed. A duplicate click never adds history.
     from pymongo.errors import DuplicateKeyError, OperationFailure

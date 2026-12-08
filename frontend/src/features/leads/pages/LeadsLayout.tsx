@@ -55,6 +55,7 @@ export function LeadsLayout() {
     { label: "Fresh Leads", to: "/leads", matchKey: "leads", exact: true, count: counts?.fresh },
     { label: "My Leads", to: "/leads/my", matchKey: "leads", count: counts?.my_leads },
     { label: "Document Collection", to: "/leads/document-collection", matchKey: "leads", count: counts?.document_collection },
+    { label: "Transferred", to: "/leads/transferred" },
     { label: "Rejected", to: "/leads/rejected", matchKey: "leads", count: counts?.rejected },
     { label: "Assigned", to: "/leads/assigned", matchKey: "leads", count: counts?.assigned },
     ...(canViewLoanCases

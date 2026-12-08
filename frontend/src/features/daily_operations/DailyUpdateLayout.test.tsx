@@ -57,7 +57,8 @@ describe("Daily Update navigation", () => {
     expect(within(sidebar).queryByRole("link", { name: "Daily Follow-up Data" })).not.toBeInTheDocument();
     fireEvent.click(within(sidebar).getByRole("link", { name: "Daily Update" }));
     const bar = await screen.findByRole("navigation", { name: "Daily Update tabs" });
-    expect(within(bar).getAllByRole("link")).toHaveLength(5);
+    expect(within(bar).getAllByRole("link").filter(link => link.textContent !== "Transferred")).toHaveLength(5);
+    expect(within(bar).getByRole("link", { name: "Transferred" })).toHaveAttribute("href", "/daily-operations/transferred");
     expect(sidebar.contains(bar)).toBe(false);
     expect(bar).toHaveClass("overflow-x-auto");
     expect(screen.getByText("Existing greeting")).toBeInTheDocument();
@@ -102,7 +103,8 @@ describe("Daily Update navigation", () => {
     mount("/daily-operations");
     expect(await screen.findByRole("heading", { name: "Inquiry or Issue" })).toBeInTheDocument();
     const bar = screen.getByRole("navigation", { name: "Daily Update tabs" });
-    expect(within(bar).getAllByRole("link")).toHaveLength(1);
+    expect(within(bar).getAllByRole("link").filter(link => link.textContent !== "Transferred")).toHaveLength(1);
+    expect(within(bar).getByRole("link", { name: "Transferred" })).toBeInTheDocument();
     expect(screen.queryByRole("link", { name: "Import & Export Centre" })).not.toBeInTheDocument();
     expect(screen.queryByRole("button", { name: /Add record/ })).not.toBeInTheDocument();
   });

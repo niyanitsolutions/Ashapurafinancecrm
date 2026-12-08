@@ -10,6 +10,7 @@ from app.features.access_control.permission_engine import require_any_permission
 from app.features.auth.models import User
 from app.features.customer.dependencies import get_customer_service
 from app.features.customer.service import CustomerService
+from app.features.employee_transfers.router import router as employee_transfer_router
 from app.features.geo_fencing.constants import GeoActivity
 from app.features.geo_fencing.enforcement import enforce_geo_fence
 from app.features.leads import mappers
@@ -44,6 +45,7 @@ from app.features.leads.service import LeadService
 router = APIRouter(prefix="/leads", tags=["leads"])
 from app.features.leads.document_collection import router as collection_router
 
+router.include_router(employee_transfer_router)
 router.include_router(collection_router)
 router.include_router(assignment_router)
 router.include_router(bulk_assignment_router)
