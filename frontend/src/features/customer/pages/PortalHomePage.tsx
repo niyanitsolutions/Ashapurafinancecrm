@@ -316,7 +316,7 @@ export function PortalHomePage() {
   useEffect(loadCustomer, []);
 
   useEffect(() => {
-    if (!customer) return;
+    if (customer === undefined) return;
     loadDashboard();
     const refresh = () => loadDashboard();
     window.addEventListener("focus", refresh);
@@ -333,7 +333,11 @@ export function PortalHomePage() {
       </div>
     );
   }
-  if (customer === null) return <Navigate to="/portal/profile/setup" replace />;
+  if (customer === null) {
+    if (error) return <ErrorBanner message={error} />;
+    if (!dashboard) return <p role="status">Loading your registration...</p>;
+    return <Navigate to={dashboard.application_profile_pending ? "/portal/applications/new" : "/portal/profile/setup"} replace />;
+  }
 
   return (
     <div className="max-w-app mx-auto">

@@ -719,11 +719,16 @@ class CustomerService:
     async def start_application(self, payload: StartApplicationRequest, actor: User) -> Application:
         customer = await self.get_own_customer(actor)
         if customer is None:
-            raise ValidationError("Complete your profile before starting an application.")
+            registration = await self._db.users.find_one({"_id": to_object_id(actor.require_id()), "registration_method": "mobile_pin", "is_mobile_verified": True, "status": "active", "is_deleted": False})
+            if not registration or payload.product_category != "loan":
+                raise ValidationError("Complete your profile before starting an application.")
+            # One resumable new-customer draft per product, including concurrent refresh.
+            from uuid import NAMESPACE_URL, uuid5
+            payload = payload.model_copy(update={"request_key": str(uuid5(NAMESPACE_URL, f"afs-onboarding:{actor.require_id()}:{payload.product_id}"))})
         form_def = await self._get_or_error_form_definition(payload.product_category, payload.product_id)
         initial_assigned_to = await self._resolve_initial_assigned_to(actor.mobile, payload.product_category, payload.product_id)
         return await self._create_application(
-            user_id=actor.require_id(), customer_id=customer.require_id(), lead_id=None,
+            user_id=actor.require_id(), customer_id=customer.require_id() if customer else None, lead_id=None,
             product_category=payload.product_category, product_id=payload.product_id, form_definition=form_def, actor=actor,
             initial_assigned_to=initial_assigned_to,
             request_key=payload.request_key,
@@ -1537,7 +1542,8 @@ class CustomerService:
                     raise ValidationError("Check Date of Birth.", details={"field_errors": dob_errors})
             updates["form_data"] = form_data
         if payload.pending_profile is not None:
-            updates["pending_profile"] = payload.pending_profile
+            from app.features.customer.application_onboarding import integrated, save_pending
+            updates["pending_profile"] = save_pending(application.pending_profile, payload.pending_profile) if integrated(application) and not application.customer_id else payload.pending_profile
         if not updates:
             return application
         if actor.role == CUSTOMER:
@@ -1563,6 +1569,19 @@ class CustomerService:
 
     async def submit_application(self, application_id: str, payload: SubmitApplicationRequest, actor: User) -> Application:
         application = await self.get_own_application(application_id, actor)
+        from app.features.customer.application_onboarding import integrated
+        from app.features.referral_partner_management.session_db import PartnerSessionDB
+        if integrated(application) and not application.customer_id and not isinstance(self._db, PartnerSessionDB):
+            from pymongo.errors import DuplicateKeyError, OperationFailure
+            try:
+                async with await self._db.client.start_session() as session, session.start_transaction():
+                    bound = PartnerSessionDB(self._db, session)
+                    await bound.users.update_one({"_id": to_object_id(actor.require_id())}, {"$inc": {"application_profile_revision": 1}})
+                    return await CustomerService(bound, self._redis).submit_application(application_id, payload, actor)
+            except (DuplicateKeyError, OperationFailure) as exc:
+                if isinstance(exc, OperationFailure) and not exc.has_error_label("TransientTransactionError"):
+                    raise
+                raise ConflictError("Application changed while saving. Reload and retry your submission.") from None
         if application.partner_attribution:
             from app.features.referral_partner_management.session_db import PartnerSessionDB
 
@@ -1618,9 +1637,14 @@ class CustomerService:
 
         customer_id = application.customer_id
         if customer_id is None:
-            if payload.profile is None:
+            details = payload.profile
+            existing_profile = await self.get_own_customer(actor) if integrated(application) else None
+            if integrated(application) and existing_profile is None:
+                from app.features.customer.application_onboarding import profile
+                details = profile(application, form_def, payload.profile)
+            if details is None and existing_profile is None:
                 raise ValidationError("Profile details are required to submit this application.")
-            customer = await self._create_customer_from_profile(payload.profile, actor, converted_from_lead_id=application.lead_id)
+            customer = existing_profile or await self._create_customer_from_profile(details, actor, converted_from_lead_id=application.lead_id)
             customer_id = customer.require_id()
 
         from pymongo import ReturnDocument
@@ -2368,6 +2392,7 @@ class CustomerService:
         endpoints, only called once the customer actually opens that screen."""
         application = await self._resolve_primary_application(actor)
         customer = await self.get_own_customer(actor)
+        onboarding = customer is None and bool(await self._db.users.find_one({"_id": to_object_id(actor.require_id()), "registration_method": "mobile_pin", "is_mobile_verified": True, "is_deleted": False}))
         recent_messages, recent_message_count = await self._own_messages(customer, limit=5)
         recent_activity = await self._own_recent_activity(actor, limit=5)
         # Counts must not inherit the paginated/list endpoint's 200-row display cap.
@@ -2379,6 +2404,7 @@ class CustomerService:
         if application is None:
             return PortalDashboardResponse(
                 application_counts=counts,
+                application_profile_pending=onboarding,
                 has_application=False, recent_messages=recent_messages, recent_message_count=recent_message_count,
                 recent_activity=recent_activity,
             )
@@ -2442,6 +2468,7 @@ class CustomerService:
 
         return PortalDashboardResponse(
             application_counts=counts,
+            application_profile_pending=onboarding,
             has_application=True,
             has_lead=bool(application.lead_id),
             application_id=application.require_id(),

@@ -265,6 +265,7 @@ export interface ApplicationListItem {
 }
 
 export interface ApplicationDetail extends ApplicationListItem {
+  pending_profile?: Record<string, unknown> | null;
   version?: number;
   form_definition_id: string;
   form_data: Record<string, unknown>;
@@ -659,6 +660,7 @@ export interface DocumentGroupPreview {
 }
 
 export interface PortalDashboard {
+  application_profile_pending?: boolean;
   application_counts?: { all: number; draft: number; submitted: number };
   has_application: boolean;
   has_lead: boolean;

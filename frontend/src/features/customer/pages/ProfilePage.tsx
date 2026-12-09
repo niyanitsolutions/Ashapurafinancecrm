@@ -1,11 +1,11 @@
 import { useEffect, useState } from "react";
-import { Link } from "react-router-dom";
+import { Link, useNavigate } from "react-router-dom";
 import { ErrorBanner } from "@/components/forms/ErrorBanner";
 import { FormField } from "@/components/forms/FormField";
 import { SelectField } from "@/components/forms/SelectField";
 import { PortalPage as SimplePageLayout } from "@/features/customer/components/PortalPage";
 import { SubmitButton } from "@/components/forms/SubmitButton";
-import { getOwnCustomerProfile, updateOwnProfile, type Address, type Customer } from "@/features/customer/api";
+import { getOwnCustomerProfile, getOwnDashboard, updateOwnProfile, type Address, type Customer } from "@/features/customer/api";
 import { getErrorMessage } from "@/features/customer/errors";
 import { formatISTDate } from "@/shared/dateFormat";
 
@@ -27,6 +27,7 @@ function Section({ title, children }: { title: string; children: React.ReactNode
 }
 
 export function ProfilePage() {
+  const navigate = useNavigate();
   const [customer, setCustomer] = useState<Customer | null>(null);
   const [fullName, setFullName] = useState("");
   const [email, setEmail] = useState("");
@@ -40,8 +41,12 @@ export function ProfilePage() {
   const load = () => {
     setError(null);
     getOwnCustomerProfile()
-      .then((c) => {
+      .then(async (c) => {
         setCustomer(c);
+        if (!c && (await getOwnDashboard()).application_profile_pending) {
+          navigate("/portal/applications/new", {replace:true});
+          return;
+        }
         if (c) {
           setFullName(c.full_name);
           setEmail(c.email ?? "");
@@ -53,7 +58,7 @@ export function ProfilePage() {
       .catch((err) => setError(getErrorMessage(err)));
   };
 
-  useEffect(load, []);
+  useEffect(load, [navigate]);
 
   if (error && !customer) {
     return (

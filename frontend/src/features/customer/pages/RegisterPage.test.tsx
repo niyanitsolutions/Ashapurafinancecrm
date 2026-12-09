@@ -45,9 +45,8 @@ describe("Customer registration", () => {
     expect(screen.getByRole("button", { name: /Resend OTP in/ })).toBeDisabled();
     await user.type(screen.getByLabelText("4-digit SMS OTP"), "8621");
     await user.click(screen.getByRole("button", { name: "Verify OTP" }));
-    await user.click(await screen.findByRole("button", { name: "Create New Account" }));
-    await user.click(await screen.findByRole("button", { name: "Complete Registration" }));
-    await waitFor(() => expect(navigate).toHaveBeenCalledWith("/apply/fixture", expect.objectContaining({ replace: true })));
+    await waitFor(() => expect(navigate).toHaveBeenCalledWith("/portal/applications/new", expect.objectContaining({ replace: true })));
+    expect(screen.queryByRole("button", {name:"Complete Registration"})).not.toBeInTheDocument();
     expect(api.completeDirectRegistration).toHaveBeenCalledWith(expect.objectContaining({ authorization: "single-use-proof", pin: "0472" }));
     expect(sessionStorage.length).toBe(0); expect(localStorage.length).toBe(0);
   });
@@ -59,6 +58,25 @@ describe("Customer registration", () => {
     await userEvent.click(screen.getByRole("button", { name: "Send OTP" }));
     expect(await screen.findByText("PIN confirmation does not match")).toBeVisible();
     expect(api.startDirectRegistration).not.toHaveBeenCalled();
+  });
+  it("keeps existing-account detection and never creates or logs in another account", async () => {
+    vi.mocked(pin.verifyPinOtp).mockResolvedValue({authorization:"",next_action:"login"});
+    mount(); const user=await details();
+    await user.type(screen.getByLabelText("4-digit SMS OTP"),"8621");
+    await user.click(screen.getByRole("button",{name:"Verify OTP"}));
+    expect(await screen.findByText("This verified mobile already has an account. Log in or use Forgot PIN.")).toBeVisible();
+    expect(api.completeDirectRegistration).not.toHaveBeenCalled();
+    expect(pin.loginPin).not.toHaveBeenCalled();
+  });
+  it("retries completion with its single-use proof without verifying OTP twice", async () => {
+    vi.mocked(api.completeDirectRegistration).mockRejectedValueOnce(new Error("Temporary failure"));
+    mount(); const user=await details();
+    await user.type(screen.getByLabelText("4-digit SMS OTP"),"8621");
+    await user.click(screen.getByRole("button",{name:"Verify OTP"}));
+    await waitFor(()=>expect(api.completeDirectRegistration).toHaveBeenCalledTimes(1));
+    await user.click(screen.getByRole("button",{name:"Verify OTP"}));
+    await waitFor(()=>expect(navigate).toHaveBeenCalledWith("/portal/applications/new",expect.anything()));
+    expect(pin.verifyPinOtp).toHaveBeenCalledTimes(1);
   });
   it("shows submission failure without offering account completion", async () => {
     vi.mocked(api.startDirectRegistration).mockRejectedValue(new Error("SMS unavailable"));

@@ -482,6 +482,7 @@ class ApplicationListItem(BaseModel):
 
 
 class ApplicationDetailResponse(ApplicationListItem):
+    pending_profile: dict[str, Any] | None = None
     version: int = 1
     form_definition_id: str
     form_data: dict[str, Any]
@@ -590,6 +591,7 @@ class DocumentGroupPreview(BaseModel):
 
 
 class PortalDashboardResponse(BaseModel):
+    application_profile_pending: bool = False
     application_counts: dict[str, int] = Field(default_factory=dict)
     """One summary call for the Customer Portal's landing page (performance
     requirement — avoid several round-trips just to render the home screen). Detail

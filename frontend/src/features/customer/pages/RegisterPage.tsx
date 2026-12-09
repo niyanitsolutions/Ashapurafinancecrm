@@ -1,4 +1,3 @@
-import { Modal } from "@/components/overlays/Modal";
 import { zodResolver } from "@hookform/resolvers/zod";
 import { useEffect, useRef, useState } from "react";
 import { useForm } from "react-hook-form";
@@ -21,7 +20,6 @@ export function RegisterPage() {
   const loginPath = returnTo ? `/login?return=${encodeURIComponent(returnTo)}` : "/login";
   const [details, setDetails] = useState<DirectRegisterFormValues | null>(null);
   const [challenge, setChallenge] = useState<Challenge | null>(null);
-  const [accountNotFound,setAccountNotFound] = useState(false);
   const [authorization, setAuthorization] = useState("");
   const [otp, setOtp] = useState("");
   const [busy, setBusy] = useState(false);
@@ -50,11 +48,6 @@ export function RegisterPage() {
   }
   return <AuthPageLayout title={challenge ? "Verify your mobile number" : "Create Customer Account"} subtitle="Use your mobile number and a 4-digit login PIN">
     <ErrorBanner message={error} />
-    {accountNotFound && <Modal open title="Customer Account Not Found" onClose={()=>navigate(loginPath)}>
-      <p className="mb-4 text-sm">Your mobile ownership is verified. This number is not registered yet. Continue to create your customer account.</p>
-      <button type="button" className="text-primary" onClick={()=>setAccountNotFound(false)}>Create New Account</button>
-      <button type="button" className="ml-4" onClick={()=>navigate(loginPath)}>Cancel</button>
-    </Modal>}
     {!challenge ? <form onSubmit={handleSubmit(values => act(() => send(values)))} noValidate>
       <FormField label="Mobile Number" inputMode="numeric" autoComplete="tel-national" maxLength={10} disabled={busy} error={errors.mobile?.message} {...register("mobile")} />
       <FormField label="Create 4-Digit PIN" type="password" inputMode="numeric" maxLength={4} autoComplete="new-password" disabled={busy} error={errors.pin?.message} {...register("pin")} />
@@ -62,33 +55,30 @@ export function RegisterPage() {
       <p className="mb-4 text-sm text-white/70">Your login PIN is separate from the SMS verification code.</p>
       <SubmitButton isSubmitting={busy}>Send OTP</SubmitButton>
     </form> : <>
-      <p role="status" className="mb-4 text-sm text-white/80">{authorization ? "Customer Account Not Found. Your mobile is verified. Complete registration to create your account." : `${challenge.message} Recipient: ${challenge.masked_mobile}`}</p>
-      {authorization ? <SubmitButton isSubmitting={busy} onClick={() => void act(async () => {
+      <p role="status" className="mb-4 text-sm text-white/80">{challenge.message} Recipient: {challenge.masked_mobile}</p>
+      <form onSubmit={e => { e.preventDefault(); void act(async () => {
         if (!details) return;
-        await completeDirectRegistration({ ...details, authorization });
+        const proof = authorization ? { authorization } : await verifyPinOtp(details.mobile, "REGISTRATION", challenge.challenge_id, otp);
+        if ("next_action" in proof && proof.next_action === "login") { setOtp(""); setError("This verified mobile already has an account. Log in or use Forgot PIN."); return; }
+        setAuthorization(proof.authorization); setOtp("");
+        await completeDirectRegistration({ ...details, authorization: proof.authorization });
         setDetails(null); setAuthorization(""); reset();
         try {
           const result = await loginPin(details.mobile, details.pin, null);
           setSession({ accessToken: result.access_token, refreshToken: result.refresh_token, role: result.role,
             userId: result.user_id, mustChangePassword: result.must_change_password });
-          const target = returnTo && /^\/(?!\/)/.test(returnTo) && !returnTo.includes("\\") ? returnTo : "/portal";
-          navigate(target, { replace: true });
+          navigate("/portal/applications/new", { replace: true });
         } catch {
           navigate(loginPath, { replace: true, state: { message: "Registration successful. Please log in with your mobile number and PIN." } });
         }
-      })}>Complete Registration</SubmitButton> : <form onSubmit={e => { e.preventDefault(); void act(async () => {
-        if (!details) return;
-        const proof = await verifyPinOtp(details.mobile, "REGISTRATION", challenge.challenge_id, otp);
-        if (proof.next_action === "login") { setOtp(""); setError("This verified mobile already has an account. Log in or use Forgot PIN."); return; }
-        setAuthorization(proof.authorization); setAccountNotFound(true); setOtp("");
       }); }}>
-        <FormField id="registration-otp" label="4-digit SMS OTP" type="password" inputMode="numeric" pattern="[0-9]{4}" required maxLength={4} autoComplete="one-time-code" value={otp} disabled={busy} onChange={e => setOtp(e.target.value)} />
+        <FormField id="registration-otp" label="4-digit SMS OTP" type="password" inputMode="numeric" pattern="[0-9]{4}" required={!authorization} maxLength={4} autoComplete="one-time-code" value={otp} disabled={busy} onChange={e => setOtp(e.target.value)} />
         <p className="mb-3 text-sm text-white/70">{now >= expiresAt ? "Code expired. Request a new code." : "Code valid for 10 minutes."}</p>
-        <SubmitButton isSubmitting={busy} disabled={!/^[0-9]{4}$/.test(otp) || now >= expiresAt}>Verify OTP</SubmitButton>
+        <SubmitButton isSubmitting={busy} disabled={!authorization && (!/^[0-9]{4}$/.test(otp) || now >= expiresAt)}>Verify OTP</SubmitButton>
         <button type="button" className="mt-4 text-primary disabled:opacity-50" disabled={busy || now < resendAt} onClick={() => details && void act(() => send(details))}>
           {now < resendAt ? `Resend OTP in ${Math.ceil((resendAt - now) / 1000)}s` : "Resend OTP"}
         </button>
-      </form>}
+      </form>
     </>}
     <p className="mt-4 text-center text-sm text-white/70">Already have an account? <Link className="text-primary" to={loginPath}>Log in</Link></p>
   </AuthPageLayout>;

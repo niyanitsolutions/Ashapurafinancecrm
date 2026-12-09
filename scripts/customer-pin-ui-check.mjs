@@ -3,7 +3,7 @@ import {mkdir,writeFile} from 'node:fs/promises';
 import {createInterface} from 'node:readline/promises';
 import {chromium} from '../frontend/node_modules/.cache/voice-ui-audit/node_modules/playwright/index.mjs';
 
-const origin='http://127.0.0.1:5175';
+const origin=process.env.AFS_PIN_BROWSER_ORIGIN || 'http://127.0.0.1:5175';
 const output=process.env.AFS_PIN_BROWSER_OUTPUT || 'docs/screenshots/customer-portal-modernisation/registration';
 const widths=JSON.parse(process.env.AFS_PIN_BROWSER_WIDTHS || '[1440,390]');
 await mkdir(output,{recursive:true});
@@ -49,9 +49,8 @@ try {
   assert.equal(await page.getByRole('button',{name:/Resend OTP in/}).isDisabled(),true);
   await page.getByLabel('4-digit SMS OTP',{exact:true}).fill(await code());
   await page.getByRole('button',{name:'Verify OTP',exact:true}).click();
-  await page.getByRole('dialog').getByRole('button',{name:'Create New Account',exact:true}).click();
-  stage=`complete-${width}`; await page.getByRole('button',{name:'Complete Registration',exact:true}).click();
-  await page.waitForURL('**/portal/profile/setup');
+  stage=`direct-products-${width}`;
+  await page.waitForURL('**/portal/applications/new');
   await page.evaluate(()=>localStorage.clear());
   await page.goto(origin+'/login');
   await page.getByRole('tab',{name:'Employee / Partner',exact:true}).click();
@@ -62,7 +61,7 @@ try {
   stage=`login-${width}`; await page.getByLabel('Registered mobile number',{exact:true}).fill(mobile);
   await page.getByLabel('4-digit PIN',{exact:true}).fill('0472');
   await page.getByRole('button',{name:'Log in',exact:true}).click();
-  await page.waitForURL('**/portal/profile/setup');
+  await page.waitForURL('**/portal/applications/new');
   // New unauthenticated context for recovery; the existing session is revoked by reset.
   await page.evaluate(()=>localStorage.clear());
   await page.goto(origin+'/login');
@@ -80,7 +79,7 @@ try {
   await page.getByRole('button',{name:'Log in',exact:true}).click(); await rejected; await page.getByRole('button',{name:'Cancel',exact:true}).click();
   await page.getByLabel('4-digit PIN',{exact:true}).fill('5938');
   await page.getByRole('button',{name:'Log in',exact:true}).click();
-  await page.waitForURL('**/portal/profile/setup');
+  await page.waitForURL('**/portal/applications/new');
   assert.deepEqual(errors,[]);
   assert.equal(await page.evaluate(()=>Object.keys(localStorage).some(key=>/pin|otp/i.test(key))),false);
   results.push({width,result:'passed',provider:'mocked; no SMS',checks:['three-field-registration','no-name-email-checkbox','profile-deferred-without-fabricated-identity','otp-before-account','mobile-pin-login','forgot-pin','old-pin-rejected','new-pin-login','staff-password-tab-preserved','no-page-overflow','no-runtime-errors']});

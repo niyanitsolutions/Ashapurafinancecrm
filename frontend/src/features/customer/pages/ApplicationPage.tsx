@@ -1,3 +1,4 @@
+import { ApplicationProfileFields } from "../applicationProfile";
 import { displayDob, isDobField } from "@/shared/dob";
 import { formatISTDateTime } from "@/shared/dateFormat";
 import { uploadCustomerDocument } from "@/features/customer/customerUpload";
@@ -14,6 +15,7 @@ import { useAuth } from "@/features/auth/useAuth";
 import { documentCompletionSummary } from "@/features/customer/components/DocumentChecklist";
 import {
   getApplication,
+  getOwnCustomerProfile,
   getFormDefinition,
   listDocuments,
   markDocumentNotAvailable,
@@ -28,12 +30,7 @@ import { getErrorMessage } from "@/features/customer/errors";
 import { useApplicationTabLock } from "@/features/customer/useApplicationTabLock";
 import { Icon } from "@/theme/icons";
 
-// Legacy fallback only — under the unified onboarding flow (see
-// docs/decisions/DECISIONS.md #047's supersession note), every customer completes their
-// profile via /portal/profile/setup right after authentication, before ever reaching
-// this page, so `needsProfile` below should no longer be true for anything created
-// after that change shipped. This card stays as a safety net for any application that
-// was already in flight (customer_id still null) before then.
+// Existing secure-link fallback; direct PIN onboarding uses the complete inline profile.
 const PENDING_PROFILE_FIELDS: { key: string; label: string }[] = [
   { key: "full_name", label: "Full Name" },
   { key: "email", label: "Email" },
@@ -112,7 +109,12 @@ export function ApplicationPage() {
     if (!id) return;
     getApplication(id)
       .then(async (app) => {
+        if (!app.customer_id && !app.lead_id && app.submission_source === "customer_portal" && app.product_category === "loan") {
+          const profile = await getOwnCustomerProfile();
+          if (profile) app = {...app, customer_id:profile.id};
+        }
         setApplication(app);
+        setPendingProfile(app.pending_profile ?? {});
         setFormData(app.form_data ?? {});
         skipNextAutosave.current = true;
         const def = await getFormDefinition(app.product_category, app.product_id);
@@ -137,6 +139,7 @@ export function ApplicationPage() {
 
   const isSubmitted = application?.status === "submitted";
   const needsProfile = application?.customer_id === null;
+  const integratedProfile = needsProfile && application?.submission_source === "customer_portal" && application?.product_category === "loan" && !application?.lead_id;
   const hasUnsavedChanges = saveState === "unsaved" || saveState === "saving";
   const blocker = useBlocker(({ currentLocation, nextLocation }) =>
     hasUnsavedChanges && !isSubmitting && !allowNavigation.current && currentLocation.pathname !== nextLocation.pathname);
@@ -334,7 +337,7 @@ export function ApplicationPage() {
     try {
       // Flush the exact reviewed values before submission; do not race the debounce.
       await persistDraft({ form_data: formData, pending_profile: needsProfile ? pendingProfile : undefined });
-      const profile = needsProfile
+      const profile = needsProfile && !integratedProfile
         ? { full_name: String(pendingProfile.full_name ?? ""), email: (pendingProfile.email as string) || undefined }
         : undefined;
       await submitApplication(id, profile);
@@ -432,7 +435,8 @@ export function ApplicationPage() {
 
       <ErrorBanner message={error} />
 
-      {needsProfile && !isSubmitted && stepIndex === 0 && (
+      {integratedProfile && !isSubmitted && stepIndex === 0 && <ApplicationProfileFields schema={formDef} data={formData} values={pendingProfile} onChange={onProfileChange} />}
+      {needsProfile && !integratedProfile && !isSubmitted && stepIndex === 0 && (
         <div className="bg-card border border-border rounded-card shadow-card p-6 mb-6">
           <h2 className="text-sm font-semibold text-text/70 mb-3">Your Details</h2>
           <div className="grid grid-cols-1 md:grid-cols-2 gap-x-6">

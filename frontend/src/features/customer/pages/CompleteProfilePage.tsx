@@ -1,9 +1,9 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { useNavigate, useSearchParams } from "react-router-dom";
 import { ErrorBanner } from "@/components/forms/ErrorBanner";
 import { FormField } from "@/components/forms/FormField";
 import { SubmitButton } from "@/components/forms/SubmitButton";
-import { completeOwnProfile, getOwnDashboard } from "@/features/customer/api";
+import { completeOwnProfile, getOwnCustomerProfile, getOwnDashboard } from "@/features/customer/api";
 import { getErrorMessage } from "@/features/customer/errors";
 
 // Unified onboarding — the one shared profile-completion step every customer goes
@@ -16,6 +16,7 @@ import { getErrorMessage } from "@/features/customer/errors";
 export function CompleteProfilePage() {
   const navigate = useNavigate();
   const [params] = useSearchParams();
+  useEffect(() => { let active=true; getOwnCustomerProfile().then(profile=>{if(active && profile) navigate("/portal/profile", {replace:true});}).catch(()=>{}); return()=>{active=false;}; }, [navigate]);
   const [fullName, setFullName] = useState("");
   const [email, setEmail] = useState("");
   const [dateOfBirth, setDateOfBirth] = useState("");

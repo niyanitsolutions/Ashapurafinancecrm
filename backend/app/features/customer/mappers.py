@@ -182,7 +182,9 @@ def application_to_detail(
     application: Application, customer_name: str | None, product_name: str, employee_name: str | None, progress_percent: int = 0,
     case: ApplicationWorkflow | None = None, case_status_label: str | None = None,
 ) -> ApplicationDetailResponse:
+    from app.features.customer.application_onboarding import public_pending
     return ApplicationDetailResponse(
+        pending_profile=public_pending(application),
         **application_to_list_item(
             application,
             customer_name,
