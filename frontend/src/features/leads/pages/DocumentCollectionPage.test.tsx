@@ -24,6 +24,23 @@ it("defaults to 200 customer rows, expands applications and applies filters serv
 function Location(){return <output data-testid="location">{useLocation().search}</output>;}
 afterEach(()=>vi.useRealTimers());
 const groupRow = {id:"c1",name:"Current Customer",customer_code:"AFS-CUS-1",application_count:2,primary:{id:"a1",application_code:"AFS-APP-1",product_name:"Home Loan",status:"submitted",customer_status:"active",assigned_to_name:"Employee One",created_at:"2026-11-25T00:00:00Z"}};
+it("shows a registration-only contact without inventing a View action or application",async()=>{
+ request.mockImplementation((url:string)=>Promise.resolve(url.includes("filter-options")?{}:{items:[{id:"account:u1",name:"Name unavailable",mobile:"9876543210",application_count:0,primary:null}],total:1}));
+ render(<MemoryRouter><DocumentCollectionPage/></MemoryRouter>);
+ await screen.findByText("9876543210");
+ expect(screen.getByText("Name unavailable")).toBeInTheDocument();
+ expect(screen.queryByRole("link",{name:"View"})).not.toBeInTheDocument();
+ expect(screen.queryByText("See applications")).not.toBeInTheDocument();
+ expect(screen.getAllByText("Not recorded").length).toBeGreaterThan(1);
+});
+it("keeps the application Pending label but identifies its account as Draft",async()=>{
+ request.mockImplementation((url:string)=>Promise.resolve(url.includes("filter-options")?{}:{items:[{...groupRow,name:"Draft Applicant",mobile:"9876543210",application_count:1,primary:{...groupRow.primary,status:"draft",customer_status:"draft"}}],total:1}));
+ render(<MemoryRouter><DocumentCollectionPage/></MemoryRouter>);
+ await screen.findByText("Draft Applicant");
+ expect(within(screen.getByRole("table",{name:"Document Collection customers"})).getByText("Draft",{exact:true})).toBeInTheDocument();
+ expect(within(screen.getByRole("table",{name:"Document Collection customers"})).getByText("Pending",{exact:true})).toBeInTheDocument();
+ expect(screen.getByRole("link",{name:"View"})).toHaveAttribute("href","/leads/document-collection?application=a1");
+});
 function fixture(url:string){return url.includes("filter-options")?{assigned_by:[{value:"staff1",label:"Assigning Owner"}],source_id:[{value:"source1",label:"Website"}],follow_up_status:[{value:"custom:status1",label:"Awaiting documents"}]}:url.includes("group_key")?{items:[{...groupRow.primary,customer_name:groupRow.name},{...groupRow.primary,id:"a2",application_code:"AFS-APP-2",product_name:"Personal Loan"}],total:52}:{items:[groupRow],total:600};}
 it("renders the reference table, removed filters are absent, and child pages retain independent actions",async()=>{
  request.mockImplementation((url:string)=>Promise.resolve(fixture(url)));render(<MemoryRouter><DocumentCollectionPage/></MemoryRouter>);

@@ -726,7 +726,16 @@ class CustomerService:
             from uuid import NAMESPACE_URL, uuid5
             payload = payload.model_copy(update={"request_key": str(uuid5(NAMESPACE_URL, f"afs-onboarding:{actor.require_id()}:{payload.product_id}"))})
         form_def = await self._get_or_error_form_definition(payload.product_category, payload.product_id)
-        initial_assigned_to = await self._resolve_initial_assigned_to(actor.mobile, payload.product_category, payload.product_id)
+        # Direct PIN applications must inherit only authenticated lead relationships.
+        # A same-mobile historical lead must not steal its Document Collection turn.
+        initial_assigned_to = None
+        if customer:
+            pin_registration = await self._db.users.find_one({"_id": to_object_id(actor.require_id()), "registration_method": "mobile_pin"}, {"_id": 1})
+            initial_assigned_to = await self._resolve_initial_assigned_to(
+                actor.mobile, payload.product_category, payload.product_id,
+                linked_user_id=actor.require_id() if pin_registration else None,
+                linked_customer_id=customer.require_id() if pin_registration else None,
+            )
         return await self._create_application(
             user_id=actor.require_id(), customer_id=customer.require_id() if customer else None, lead_id=None,
             product_category=payload.product_category, product_id=payload.product_id, form_definition=form_def, actor=actor,
@@ -851,7 +860,7 @@ class CustomerService:
         )
         return updated or application, rollback_user_id, rollback_customer_id
 
-    async def _resolve_initial_assigned_to(self, mobile: str, product_category: str, product_id: str) -> str | None:
+    async def _resolve_initial_assigned_to(self, mobile: str, product_category: str, product_id: str, *, linked_user_id: str | None = None, linked_customer_id: str | None = None) -> str | None:
         """Seeds a new (Flow 2 / continuing) Application's initial assignment from any
         pre-existing Lead sharing this customer's mobile and product — same
         mobile-matching primitive `_link_existing_leads_to_customer` already uses.
@@ -863,6 +872,8 @@ class CustomerService:
         unassigned exactly as before this fix — staff can always assign afterward via the
         existing assign_application/assign_case actions."""
         for lead in await self._leads.find_by_mobile(mobile):
+            if linked_user_id and (lead.user_id != linked_user_id or lead.customer_id != linked_customer_id):
+                continue
             if lead.product_category == product_category and lead.product_id == product_id and lead.assigned_to:
                 return lead.assigned_to
         return None

@@ -97,7 +97,7 @@ async def batch_application_names(db: Any, ids: list[str]) -> dict[str, str]:
     return names
 
 
-def mongo_application_name() -> dict[str, Any]:
+def mongo_application_name(*, prefer_draft: bool = False) -> dict[str, Any]:
     """Aggregation equivalent of explicit-schema name resolution (no identity guessing)."""
 
     def actual(value: str) -> dict[str, Any]:
@@ -134,4 +134,7 @@ def mongo_application_name() -> dict[str, Any]:
     for key in reversed(NAME_KEYS):
         value = "$form_data." + key
         fallback = {"$cond": [{"$and": [{"$in": [key, keys]}, actual(value)]}, value, fallback]}
-    return {"$cond": [actual("$customer.full_name"), "$customer.full_name", fallback]}
+    existing = {"$cond": [actual("$customer.full_name"), "$customer.full_name", fallback]}
+    if prefer_draft:
+        return {"$cond": [{"$and": [{"$eq": ["$status", "draft"]}, {"$ne": [fallback, "Name unavailable"]}]}, fallback, existing]}
+    return existing

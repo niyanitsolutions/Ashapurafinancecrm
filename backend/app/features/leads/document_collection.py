@@ -98,6 +98,117 @@ def date_range(start: date | None, end: date | None) -> dict[str, datetime]:
     return result
 
 
+def draft_mobile() -> dict[str, Any]:
+    """Display-only draft contact; never join identities or update verified mobile."""
+    value: Any = {
+        "$ifNull": [
+            "$customer.mobile",
+            {"$ifNull": ["$lead.mobile", "$account.mobile"]},
+        ]
+    }
+    keys = {
+        "$map": {
+            "input": {
+                "$filter": {
+                    "input": {"$ifNull": ["$schema.fields", []]},
+                    "as": "field",
+                    "cond": {"$ne": ["$$field.hidden", True]},
+                }
+            },
+            "as": "field",
+            "in": "$$field.key",
+        }
+    }
+    for key in reversed(
+        ("mobile", "mobile_number", "mobile_number_linked_with_bank_account")
+    ):
+        contact = "$form_data." + key
+        valid = {
+            "$regexMatch": {
+                "input": {
+                    "$convert": {
+                        "input": contact,
+                        "to": "string",
+                        "onError": "",
+                        "onNull": "",
+                    }
+                },
+                "regex": r"^[6-9][0-9]{9}$",
+            }
+        }
+        value = {
+            "$cond": [
+                {"$and": [{"$eq": ["$status", "draft"]}, {"$in": [key, keys]}, valid]},
+                contact,
+                value,
+            ]
+        }
+    return value
+
+
+def registration_rows() -> dict[str, Any]:
+    """Unassigned, read-only accounts, scoped by the caller before unioning."""
+    return {
+        "$unionWith": {
+            "coll": "users",
+            "pipeline": [
+                {
+                    "$match": {
+                        "role": "customer",
+                        "status": "active",
+                        "is_deleted": False,
+                        "is_mobile_verified": True,
+                        "registration_method": "mobile_pin",
+                    }
+                },
+                {"$set": {"user_id": {"$toString": "$_id"}}},
+                {
+                    "$lookup": {
+                        "from": "applications",
+                        "let": {"uid": "$user_id"},
+                        "pipeline": [
+                            {"$match": {"$expr": {"$eq": ["$user_id", "$$uid"]}}},
+                            {"$limit": 1},
+                            {"$project": {"_id": 1}},
+                        ],
+                        "as": "registered_apps",
+                    }
+                },
+                {"$match": {"registered_apps.0": {"$exists": False}}},
+                {
+                    "$lookup": {
+                        "from": "leads",
+                        "let": {"uid": "$user_id"},
+                        "pipeline": [
+                            {
+                                "$match": {
+                                    "is_deleted": False,
+                                    "stage": "document_collection",
+                                    "$expr": {"$eq": ["$user_id", "$$uid"]},
+                                }
+                            },
+                            {"$limit": 1},
+                        ],
+                        "as": "registered_leads",
+                    }
+                },
+                {"$match": {"registered_leads.0": {"$exists": False}}},
+                # Whitelist only list metadata. Auth secrets never enter downstream facets.
+                {
+                    "$project": {
+                        "user_id": 1,
+                        "created_at": 1,
+                        "is_deleted": 1,
+                        "record_kind": {"$literal": "account"},
+                        "assigned_to": {"$literal": None},
+                        "status": {"$literal": "not_recorded"},
+                    }
+                },
+            ],
+        }
+    }
+
+
 async def pipeline(
     db: AsyncIOMotorDatabase[Any], actor: User, f: CollectionFilters
 ) -> list[dict[str, Any]]:
@@ -109,7 +220,7 @@ async def pipeline(
     if assigned:
         # Use the same actor-derived employee scope as the existing intake list.
         match["assigned_to"] = None if assigned == "__unassigned__" else assigned
-    p: list[dict[str, Any]] = [{"$match": match}, {"$set": {"record_id": {"$toString": "$_id"}}}]
+    p: list[dict[str, Any]] = [{"$match": match}]
     lead_match = {"is_deleted": False, "stage": "document_collection"}
     if assigned:
         lead_match["assigned_to"] = None if assigned == "__unassigned__" else assigned
@@ -165,7 +276,11 @@ async def pipeline(
             }
         }
     ]
-    p += lookup("leads", "lead_id", "lead")
+    if (not assigned or assigned == "__unassigned__") and await LeadService(db)._has_broad_visibility(actor):
+        p.append(registration_rows())
+    lead_join = lookup("leads", "lead_id", "lead")
+    lead_join[0]["$set"]["record_id"] = {"$toString": "$_id"}
+    p += lead_join
     p += [
         {
             "$lookup": {
@@ -199,11 +314,12 @@ async def pipeline(
             }
         },
     ]
-    p += lookup("customers", "customer_id", "customer")
+    p += lookups(("customers", "customer_id", "customer"), ("users", "user_id", "account"))
     # A mismatched reference must not expose the other customer's contact/identity.
     p += [
         {
             "$set": {
+                "account": {"$cond": [{"$and": [{"$eq": ["$account.role", "customer"]}, {"$ne": ["$account.is_deleted", True]}]}, "$account", None]},
                 "customer": {
                     "$cond": [
                         {
@@ -286,13 +402,15 @@ async def pipeline(
     p += [
         {
             "$set": {
-                "name": mongo_application_name(),
+                "name": {"$cond": [{"$eq": ["$record_kind", "account"]}, "Name unavailable", mongo_application_name(prefer_draft=True)]},
+                "mobile": draft_mobile(),
+                "account_status": {"$switch": {"branches": [{"case": {"$eq": ["$record_kind", "account"]}, "then": None}, {"case": {"$and": [{"$eq": ["$status", "draft"]}, {"$ne": [{"$ifNull": ["$record_kind", "application"]}, "lead"]}]}, "then": "draft"}], "default": "$customer.status"}},
                 "product_name": {"$ifNull": ["$loan_product.name", "$insurance_product.name"]},
                 "group_key": {
                     "$cond": [
                         {"$ne": [{"$ifNull": ["$customer._id", None]}, None]},
                         {"$toString": "$customer._id"},
-                        {"$concat": ["application:", "$record_id"]},
+                        {"$concat": [{"$cond": [{"$eq": ["$record_kind", "account"]}, "account:", "application:"]}, "$record_id"]},
                     ]
                 },
                 "assigned_at": {"$ifNull": ["$assigned_at", "$lead.assigned_at"]},
@@ -385,12 +503,14 @@ async def pipeline(
         "branch_id": "employee.branch_id",
         "assigned_by": "assigned_by",
         "designation_id": "employee.designation_id",
-        "customer_status": "customer.status",
+        "customer_status": "account_status",
     }
     for key, target in mapping.items():
         value = getattr(f, key)
         if value:
             criteria[target] = value
+    if f.customer_status == "not_recorded":
+        criteria["account_status"] = None
     if f.source_id:
         if f.source_id.startswith("submission:"):
             criteria["submission_source"] = f.source_id.removeprefix("submission:")
@@ -469,6 +589,8 @@ async def pipeline(
                 "lead.lead_code",
                 "customer.mobile",
                 "customer.email",
+                "mobile",
+                "pending_profile.email",
             ]
         ]
     if criteria:
@@ -513,11 +635,11 @@ async def grouped(
                                 "customer_id": {"$toString": "$customer._id"},
                                 "customer_code": "$customer.customer_code",
                                 "customer_name": "$name",
-                                "mobile": {"$ifNull": ["$customer.mobile", "$lead.mobile"]},
+                                "mobile": 1,
                                 "source_name": "$source.name",
                                 "source_id": "$lead.source_id",
                                 "submission_source": 1,
-                                "customer_status": "$customer.status",
+                                "customer_status": "$account_status",
                             }
                         },
                     ],
@@ -533,14 +655,14 @@ async def grouped(
                     "_id": "$group_key",
                     "name": {"$first": "$name"},
                     "customer_code": {"$first": "$customer.customer_code"},
-                    "mobile": {"$first": "$customer.mobile"},
+                    "mobile": {"$first": "$mobile"},
                     "application_count": {
-                        "$sum": {"$cond": [{"$eq": ["$record_kind", "lead"]}, 0, 1]}
+                        "$sum": {"$cond": [{"$in": ["$record_kind", ["lead", "account"]]}, 0, 1]}
                     },
                     "latest_submission": {"$max": "$submitted_at"},
                     "created_at": {"$max": "$created_at"},
                     "primary": {
-                        "$first": {
+                        "$first": {"$cond": [{"$eq": ["$record_kind", "account"]}, None, {
                             "id": "$record_id",
                             "record_kind": "$record_kind",
                             "lead_id": "$lead_id",
@@ -555,9 +677,11 @@ async def grouped(
                             "partner_reference": "$referral_partner.partner_code",
                             "submission_mode": "$partner_attribution.submission_mode",
                             "submission_source": "$submission_source",
-                            "customer_status": "$customer.status",
+                            "customer_status": "$account_status",
+                            "customer_name": "$name",
+                            "mobile": "$mobile",
                             "created_at": "$created_at",
-                        }
+                        }]}
                     },
                 }
             },

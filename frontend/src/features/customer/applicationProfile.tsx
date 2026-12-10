@@ -4,11 +4,11 @@ import type { FormDefinition } from "./api";
 
 const profileFields = [
   ["full_name", "Full Name", "text", ["full_name", "full_name_as_per_pan_card", "applicant_name_as_per_pan_card"]],
-  ["email", "Email", "email", ["email", "email_address", "personal_email_id"]],
+  ["email", "Email", "email", ["email", "email_address", "personal_email_id", "email_id", "personal_official_email_id"]],
   ["date_of_birth", "Date of Birth", "date", ["date_of_birth", "dob"]],
-  ["pan_number", "PAN Number", "text", ["pan_number", "pan"]],
-  ["aadhaar_number", "Aadhaar Number", "text", ["aadhaar_number", "aadhaar"]],
-  ["line1", "Address Line 1", "text", ["address_line_1", "address_line1"]],
+  ["pan_number", "PAN Number", "text", ["pan_number", "pan", "pan_card_number"]],
+  ["aadhaar_number", "Aadhaar Number", "text", ["aadhaar_number", "aadhaar", "aadhaar_card_number"]],
+  ["line1", "Address Line 1", "text", ["address_line_1", "address_line1", "current_residential_address_with_pin_code"]],
   ["line2", "Address Line 2", "text", ["address_line_2", "address_line2"]],
   ["city", "City", "text", ["city"]], ["state", "State", "text", ["state"]],
   ["pincode", "Pincode", "text", ["pincode", "pin_code"]], ["country", "Country", "text", ["country"]],

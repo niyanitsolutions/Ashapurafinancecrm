@@ -8,12 +8,12 @@ from app.security.encryption import decrypt, encrypt
 
 ALIASES = {
     "full_name": ("full_name", "full_name_as_per_pan_card", "applicant_name_as_per_pan_card"),
-    "email": ("email", "email_address", "personal_email_id"),
+    "email": ("email", "email_address", "personal_email_id", "email_id", "personal_official_email_id"),
     "date_of_birth": ("date_of_birth", "dob"),
     "gender": ("gender",),
-    "pan_number": ("pan_number", "pan"),
-    "aadhaar_number": ("aadhaar_number", "aadhaar"),
-    "line1": ("address_line_1", "address_line1"),
+    "pan_number": ("pan_number", "pan", "pan_card_number"),
+    "aadhaar_number": ("aadhaar_number", "aadhaar", "aadhaar_card_number"),
+    "line1": ("address_line_1", "address_line1", "current_residential_address_with_pin_code"),
     "line2": ("address_line_2", "address_line2"),
     "city": ("city",),
     "state": ("state",),
@@ -77,12 +77,18 @@ def profile(application, schema, supplied):
                 values[key] = value
     if not str(values.get("full_name", "")).strip():
         raise ValidationError("Full Name is required in your application details.")
+    if isinstance(values.get("gender"), str) and values["gender"].casefold() in {"male", "female", "other"}:
+        values["gender"] = values["gender"].casefold()
     address = {
         key: values.pop(key)
         for key in ("line1", "line2", "city", "state", "pincode", "country")
         if values.get(key)
     }
     if address:
+        # Existing profile setup permits unknown address components as empty text.
+        # Keep a supplied residential address verbatim; never guess its city/PIN.
+        for component in ("line1", "city", "state", "pincode"):
+            address.setdefault(component, "")
         values["address"] = address
     try:
         return CompleteProfileRequest.model_validate(values)

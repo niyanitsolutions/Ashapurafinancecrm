@@ -20,7 +20,7 @@ import { apiRequest } from "@/shared/api/client";
 import { formatISTDate } from "@/shared/dateFormat";
 
 type Filters = Record<string, string>;
-interface Group { id: string; name: string; customer_code?: string; mobile?: string; application_count: number; latest_submission?: string; primary?: Application }
+interface Group { id: string; name: string; customer_code?: string; mobile?: string; application_count: number; latest_submission?: string; primary?: Application | null }
 interface Application { id: string; record_kind?: string; lead_id?: string; lead_code?: string; application_code: string; customer_code?: string; product_name: string; product_category?: string; status: string; assigned_to_name?: string; submitted_at?: string; created_at?: string; source_name?: string; submission_source?: string; customer_status?: string; customer_name?: string; mobile?: string }
 interface Page<T> { items: T[]; total: number; page: number; page_size: number }
 const base = "/leads/document-collection";
@@ -29,7 +29,7 @@ const dateLabels: Record<string, string> = { created_from: "Created from", follo
 const filterKeys = new Set(["search", ...Object.keys(dimensionLabels), ...Object.keys(dateLabels), "follow_up_employee", "application_status", "document_status", "customer_status", "product_category", "overdue", "customer_id"]);
 const compactHeadings: Record<string,string> = {"Application / Lead Code":"App / Lead code","Customer Name":"Customer","Application Status":"App status","Customer Account Status":"Account status"};
 const columns = ["", "Application / Lead Code", "Customer Name", "Mobile", "Source", "Product", "Assigned To", "Application Status", "Customer Account Status", "Created On", "Actions"];
-function Status({ value }: { value?: string }) { return <span className={`inline-flex rounded-full px-2 py-0.5 text-xs font-medium ${value === "submitted" ? "bg-blue-50 text-blue-700" : value === "active" ? "bg-green-50 text-green-700" : "bg-orange-50 text-orange-800"}`}>{value === "draft" ? "Pending" : value ? value.charAt(0).toUpperCase()+value.slice(1) : "Not recorded"}</span>; }
+function Status({ value, account=false }: { value?: string; account?: boolean }) { return <span className={`inline-flex rounded-full px-2 py-0.5 text-xs font-medium ${value === "submitted" ? "bg-blue-50 text-blue-700" : value === "active" ? "bg-green-50 text-green-700" : "bg-orange-50 text-orange-800"}`}>{value === "draft" ? (account ? "Draft" : "Pending") : value ? value.charAt(0).toUpperCase()+value.slice(1) : "Not recorded"}</span>; }
 function sourceName(app?: Application & { referred_by?: string; partner_reference?: string; submission_mode?: string }) {
   if (app?.referred_by) return ["Referral Partner", app.referred_by, app.partner_reference, app.submission_mode?.replaceAll("_", " ")].filter(Boolean).join(" · ");
   return app?.source_name || (app?.submission_source && app.submission_source !== "unknown" ? app.submission_source.replaceAll("_", " ") : "Not recorded");
@@ -43,12 +43,12 @@ function recordViewUrl(app: Application, search: string, canViewApplication: boo
   return app.lead_id ? `/leads/${app.lead_id}` : null;
 }
 
-function RecordCells({ app, group, canViewApplication }: { app?: Application; group: Group; canViewApplication: boolean }) { const location=useLocation();const viewUrl=app ? recordViewUrl(app,location.search,canViewApplication) : null;return <>
+function RecordCells({ app, group, canViewApplication }: { app?: Application | null; group: Group; canViewApplication: boolean }) { const location=useLocation();const viewUrl=app ? recordViewUrl(app,location.search,canViewApplication) : null;return <>
   <td className={`${cell} whitespace-nowrap`}>{app?.id ? viewUrl ? <Link className="font-medium text-primary hover:underline" to={viewUrl}>{app.application_code}</Link> : <span className="font-medium text-primary">{app.application_code}</span> : group.customer_code ? <Link className="font-medium text-primary hover:underline" to={`/leads/document-collection?customer_id=${encodeURIComponent(group.id)}&expand=${encodeURIComponent(group.id)}`}>{group.customer_code}</Link> : "Not recorded"}{app?.id && group.customer_code && <Link className="mt-1 block text-xs text-textSecondary hover:underline" to={`/leads/document-collection?customer_id=${encodeURIComponent(group.id)}&expand=${encodeURIComponent(group.id)}`}>{group.customer_code}</Link>}</td>
   <td className={`${cell} font-semibold`}>{app?.customer_name || group.name}</td><td className={`${cell} whitespace-nowrap`}>{app?.mobile || group.mobile || "Not recorded"}</td>
   <td className={cell}><span className="inline-flex max-w-full whitespace-normal rounded-full bg-blue-50 px-2 py-0.5 text-xs capitalize text-blue-700">{app ? sourceName(app) : "Per application"}</span></td>
-  <td className={`${cell}`}>{app?.product_name || "See applications"}</td><td className={cell}>{app ? app.assigned_to_name || "Unassigned" : "Per application"}</td><td className={cell}>{app ? <Status value={app.status} /> : <span className="text-xs text-textSecondary">Per application</span>}</td><td className={cell}><Status value={app?.customer_status || group.primary?.customer_status} /></td>
-  <td className={`${cell} whitespace-nowrap`}>{app?.created_at ? formatISTDate(app.created_at) : "See applications"}</td>
+  <td className={`${cell}`}>{app?.product_name || (group.application_count ? "See applications" : "Not recorded")}</td><td className={cell}>{app ? app.assigned_to_name || "Unassigned" : group.application_count ? "Per application" : "Unassigned"}</td><td className={cell}>{app || !group.application_count ? <Status value={app?.status} /> : <span className="text-xs text-textSecondary">Per application</span>}</td><td className={cell}><Status account value={app?.customer_status || group.primary?.customer_status} /></td>
+  <td className={`${cell} whitespace-nowrap`}>{app?.created_at ? formatISTDate(app.created_at) : group.application_count ? "See applications" : "Not recorded"}</td>
 </>; }
 
 
@@ -170,7 +170,7 @@ export function DocumentCollectionPage() {
         {Object.entries(dateLabels).map(([key,label]) => <label key={key} className="text-sm">{label}<DateInput className={control} value={draft[key] || ""} onChange={e => update(key,e.target.value)} /></label>)}
         <label className="text-sm">Application status<select aria-label="Application status" className={control} value={draft.application_status || ""} onChange={e => update("application_status",e.target.value)}><option value="">All</option><option value="draft">Pending</option><option value="submitted">Submitted</option></select></label>
         <label className="text-sm">Documents<select aria-label="Documents" className={control} value={draft.document_status || ""} onChange={e => update("document_status",e.target.value)}>{["", "pending", "submitted", "verified", "rejected", "missing"].map(value => <option key={value} value={value}>{value || "All documents"}</option>)}</select></label>
-        <label className="text-sm">Customer account status<select aria-label="Customer account status" className={control} value={draft.customer_status || ""} onChange={e => update("customer_status",e.target.value)}><option value="">All</option><option value="active">Active</option><option value="inactive">Inactive</option></select></label>
+        <label className="text-sm">Customer account status<select aria-label="Customer account status" className={control} value={draft.customer_status || ""} onChange={e => update("customer_status",e.target.value)}><option value="">All</option><option value="active">Active</option><option value="inactive">Inactive</option><option value="draft">Draft</option><option value="not_recorded">Not recorded</option></select></label>
         <label className="text-sm">Product category<select aria-label="Product category" className={control} value={draft.product_category || ""} onChange={e => update("product_category",e.target.value)}><option value="">All</option><option value="loan">Loan</option><option value="insurance">Insurance</option></select></label>
         <label className="flex items-center gap-2 text-sm"><input type="checkbox" checked={draft.overdue === "true"} onChange={e => update("overdue", e.target.checked ? "true" : "")} />Overdue follow-ups</label>
       </div></details>
