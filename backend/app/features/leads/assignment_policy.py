@@ -35,7 +35,8 @@ async def eligible_record(
         {"current_status": 1, "moved_to_loan_management_at": 1, "is_deleted": 1},
     )
     if case and (
-        case.get("is_deleted") or case.get("moved_to_loan_management_at")
+        case.get("is_deleted")
+        or case.get("moved_to_loan_management_at")
         or case.get("current_status") in {"rejected", "cancelled", "disbursed", "policy_issued"}
     ):
         return False
@@ -50,55 +51,79 @@ async def eligible_record(
     return True
 
 
-async def eligible_employees(
+async def employee_eligibility(
     db: AsyncIOMotorDatabase[Any], ids: list[str], row: dict[str, Any], collection: str
-) -> list[str]:
-    employees = await db.employees.find(
-        {
-            "_id": {"$in": [ObjectId(e) for e in ids if ObjectId.is_valid(e)]},
-            "status": "active",
-            "is_deleted": False,
-        }
-    ).to_list(max(1, len(ids)))
+) -> list[dict[str, Any]]:
+    """Explain the existing policy; never grant access or substitute login IDs."""
+    employees = {
+        str(e["_id"]): e
+        async for e in db.employees.find(
+            {"_id": {"$in": [ObjectId(e) for e in ids if ObjectId.is_valid(e)]}},
+            {"user_id": 1, "status": 1, "is_deleted": 1},
+        )
+    }
     users = {
-        str(u["_id"]): User.model_validate(u)
+        str(u["_id"]): u
         async for u in db.users.find(
             {
-                "_id": {"$in": [ObjectId(e["user_id"]) for e in employees]},
-                "role": "employee",
-                "status": "active",
-                "is_deleted": False,
+                "_id": {
+                    "$in": [
+                        ObjectId(e["user_id"])
+                        for e in employees.values()
+                        if ObjectId.is_valid(e.get("user_id"))
+                    ]
+                }
             }
         )
     }
-    by_id = {str(e["_id"]): e for e in employees}
     engine = PermissionEngine(db)
-    lead_resource = "leads"
     stage = row.get("stage", "fresh") if collection == "leads" else "document_collection"
-    child = await db.permissions.find_one({"module": "leads", "resource": f"leads.{stage}", "is_deleted": False}, {"actions": 1})
+    resource = "leads"
+    child = await db.permissions.find_one(
+        {"module": "leads", "resource": f"leads.{stage}", "is_deleted": False},
+        {"actions": 1},
+    )
     if child and "view" in child.get("actions", []):
-        lead_resource = f"leads.{stage}"
-    allowed = []
+        resource = f"leads.{stage}"
     module = PRODUCT_CATEGORY_MODULE.get(row.get("product_category", ""))
-    if not module:
-        return []
+    decisions = []
     for eid in ids:
-        employee = by_id.get(eid)
-        user = users.get(employee["user_id"]) if employee else None
-        if not user:
-            continue
-        scope = {"branch_id": row.get("branch_id"), "department_id": row.get("department_id")}
-        if not await engine.has_permission(
-            user, module=module, resource="applications", action="view", **scope
-        ):
-            continue
-        if not await engine.has_permission(
-            user, module="leads", resource=lead_resource, action="view", **scope
-        ):
-            continue
-        if collection == "applications" and not await engine.has_permission(
-            user, module="customer", resource="customers", action="view", **scope
-        ):
-            continue
-        allowed.append(eid)
-    return allowed
+        employee = employees.get(eid)
+        login = users.get(employee.get("user_id")) if employee else None
+        reasons = []
+        if not employee or employee.get("is_deleted"):
+            reasons.append("employee_unavailable")
+        elif employee.get("status") != "active":
+            reasons.append("employee_inactive")
+        if not login or login.get("is_deleted") or login.get("status") != "active":
+            reasons.append("login_unavailable")
+        elif login.get("role") != "employee":
+            reasons.append("employee_login_required")
+        if not module:
+            reasons.append("unsupported_product_category")
+        if not reasons:
+            user = User.model_validate(login)
+            scope = {"branch_id": row.get("branch_id"), "department_id": row.get("department_id")}
+            checks = [
+                (module, "applications", "product_module_view_required"),
+                ("leads", resource, f"{stage}_view_required"),
+            ]
+            if collection == "applications":
+                checks.append(("customer", "customers", "customer_view_required"))
+            for check_module, check_resource, reason in checks:
+                if not await engine.has_permission(
+                    user, module=check_module, resource=check_resource, action="view", **scope
+                ):
+                    reasons.append(reason)
+        decisions.append({"id": eid, "eligible": not reasons, "reasons": reasons})
+    return decisions
+
+
+async def eligible_employees(
+    db: AsyncIOMotorDatabase[Any], ids: list[str], row: dict[str, Any], collection: str
+) -> list[str]:
+    return [
+        decision["id"]
+        for decision in await employee_eligibility(db, ids, row, collection)
+        if decision["eligible"]
+    ]

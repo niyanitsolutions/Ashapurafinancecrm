@@ -1,4 +1,4 @@
-import { render, screen, waitFor } from "@testing-library/react";
+import { render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { MemoryRouter } from "react-router-dom";
@@ -17,6 +17,110 @@ beforeEach(() => {
     enabled: false, employee_ids: [], version: 4, sequence: 0,
     employees: [{ id: "one", name: "Rahul", active: true }, { id: "two", name: "Priya", active: true }],
   } : { items: [], total: 0 });
+});
+
+function diagnosticFixture() {
+  const settings = { enabled: true, employee_ids: ["one", "two"], version: 4, employees: [{ id: "one", name: "Rahul", active: true }, { id: "two", name: "Priya", active: true }] };
+  const stream = { sequence: 7, stored_next_employee_id: "one", next_employee_id: "two", employees: [{ id: "one", eligible: false, reasons: ["customer_view_required"] }, { id: "two", eligible: true, reasons: [] }], last_assignment: null, legacy_pending: false };
+  const status = { enabled: true, saved_pool: settings.employee_ids, settings_version: 4, checked_at: "2026-12-11T06:00:00Z", engine_version: "transactional-explained-v2", database_scope: "isolated-test", snapshot_consistent: true, health: { state: "ready", transactions: "supported" }, queues: { new: 0, historical: 0 }, streams: { fresh_leads: { ...stream, next_employee_id: "one", employees: [] }, document_collection: stream } };
+  return { settings, status };
+}
+
+describe("Backend assignment diagnostics", () => {
+  it("requires review of an unproven legacy cursor without claiming the pool is duplicated", async () => {
+    const data = diagnosticFixture();
+    Object.assign(data.status, { configuration_errors: ["legacy_cursor_review_required"] });
+    data.status.health.state = "attention";
+    Object.assign(data.status.streams.document_collection, { next_employee_id: null, employees: [] });
+    api.mockImplementation(async path => path.includes("/status?") ? data.status : path.endsWith("auto-assignment") ? data.settings : { items: [], total: 0 });
+    mount();
+    expect(await screen.findByText(/A legacy rotation position has no verifiable/)).toBeVisible();
+    expect(screen.queryByText(/contains duplicate IDs/)).not.toBeInTheDocument();
+    expect(screen.getByRole("article", { name: "Document Collection rotation" })).toHaveTextContent("No available assignee");
+  });
+  it("exposes a duplicate stored pool and lets the Owner repair it without silent deduplication", async () => {
+    const data = diagnosticFixture();
+    data.settings.employee_ids = ["one", "two", "two"];
+    data.status.saved_pool = data.settings.employee_ids;
+    Object.assign(data.status, { configuration_errors: ["duplicate_employee_ids"] });
+    data.status.health.state = "attention";
+    Object.assign(data.status.streams.document_collection, { next_employee_id: null, employees: [] });
+    api.mockImplementation(async (path, options) => {
+      if (options?.method === "PUT") {
+        Object.assign(data.settings, JSON.parse(String(options.body)), { version: 5 });
+        data.status.settings_version = 5;
+        Object.assign(data.status, { configuration_errors: [] });
+        return data.settings;
+      }
+      return path.includes("/status?") ? data.status : path.endsWith("auto-assignment") ? data.settings : { items: [], total: 0 };
+    });
+    mount(); const user = userEvent.setup();
+    expect(await screen.findByText(/The saved employee pool contains duplicate IDs/)).toBeVisible();
+    expect(screen.getByText("Rahul / Priya / Priya")).toBeVisible();
+    expect(screen.getByRole("article", { name: "Document Collection rotation" })).toHaveTextContent("No available assignee");
+    await user.click(screen.getByRole("checkbox", { name: "Priya" }));
+    await user.click(screen.getByRole("checkbox", { name: "Priya" }));
+    await user.click(screen.getByRole("button", { name: "Save settings" }));
+    await waitFor(() => expect(api).toHaveBeenCalledWith("/leads/auto-assignment", { method: "PUT", body: JSON.stringify({ enabled: true, employee_ids: ["one", "two"], version: 4 }) }));
+    expect(await screen.findByText("Assignment settings saved.")).toBeVisible();
+  });
+  it("explains an active selected employee being skipped and displays the backend next owner", async () => {
+    const data = diagnosticFixture();
+    api.mockImplementation(async path => path.includes("/status?") ? data.status : path.endsWith("auto-assignment") ? data.settings : { items: [], total: 0 });
+    mount();
+    const document = await screen.findByRole("article", { name: "Document Collection rotation" });
+    await waitFor(() => expect(document).toHaveTextContent("Rahul is skipped: Customer viewing access is missing"));
+    expect(document).toHaveTextContent("Priya");
+    expect(document).toHaveTextContent("7");
+    expect(screen.getByText(/Transactions: supported/)).toBeVisible();
+  });
+  it("keeps backend status separate from unsaved reorder and submits the exact new order", async () => {
+    const data = diagnosticFixture();
+    api.mockImplementation(async (path, options) => {
+      if (options?.method === "PUT") { Object.assign(data.settings, JSON.parse(String(options.body)), { version: 5 }); data.status.settings_version = 5; return data.settings; }
+      return path.includes("/status?") ? data.status : path.endsWith("auto-assignment") ? data.settings : { items: [], total: 0 };
+    });
+    mount(); const user = userEvent.setup();
+    await user.click(await screen.findByRole("button", { name: "Move Priya up" }));
+    expect(screen.getByText("Unsaved changes")).toBeVisible();
+    expect(within(screen.getByRole("article", { name: "Document Collection rotation" })).getByText("Priya")).toBeVisible();
+    await user.click(screen.getByRole("button", { name: "Save settings" }));
+    await waitFor(() => expect(api).toHaveBeenCalledWith("/leads/auto-assignment", { method: "PUT", body: JSON.stringify({ enabled: true, employee_ids: ["two", "one"], version: 4 }) }));
+    expect(await screen.findByText("Assignment settings saved.")).toBeVisible();
+    expect(screen.queryByText("Unsaved changes")).not.toBeInTheDocument();
+  });
+  it("keeps a failed save visible and preserves the unsaved draft", async () => {
+    const data = diagnosticFixture();
+    api.mockImplementation(async (path, options) => {
+      if (options?.method === "PUT") throw new Error("Settings changed; reload before saving");
+      return path.includes("/status?") ? data.status : path.endsWith("auto-assignment") ? data.settings : { items: [], total: 0 };
+    });
+    mount(); const user = userEvent.setup();
+    await user.click(await screen.findByRole("button", { name: "Move Priya up" }));
+    await user.click(screen.getByRole("button", { name: "Save settings" }));
+    expect(await screen.findByText("Settings changed; reload before saving")).toBeVisible();
+    expect(screen.getByText("Unsaved changes")).toBeVisible();
+    expect(screen.queryByText("Assignment settings saved.")).not.toBeInTheDocument();
+  });
+  it("does not invent service health when status requests fail", async () => {
+    const data = diagnosticFixture();
+    api.mockImplementation(async path => {
+      if (path.includes("/status?")) throw new Error("Status request failed");
+      return path.endsWith("auto-assignment") ? data.settings : { items: [], total: 0 };
+    });
+    mount();
+    expect(await screen.findByText(/Assignment status unavailable/)).toBeVisible();
+    expect(screen.queryByText("Ready")).not.toBeInTheDocument();
+    expect(screen.getByRole("article", { name: "Document Collection rotation" })).toHaveTextContent("Not verified");
+  });
+  it("loads historical review without automatically retrying records", async () => {
+    const data = diagnosticFixture();
+    api.mockImplementation(async path => path.includes("/status?") ? data.status : path.endsWith("auto-assignment") ? data.settings : { items: [], total: 0 });
+    mount(); const user = userEvent.setup();
+    await user.click(await screen.findByRole("button", { name: /Historical \/ unmarked \(/ }));
+    await waitFor(() => expect(api).toHaveBeenCalledWith("/leads/auto-assignment/pending?page=1&kind=historical"));
+    expect(api.mock.calls.filter(([path]) => path.includes("bulk-retry"))).toHaveLength(0);
+  });
 });
 describe("Owner auto assignment controls", () => {
   it("requires preview and explicit confirmation before retrying historical intake", async () => {

@@ -223,7 +223,10 @@ class AutoAssignment:
                 "employee_id": event["employee_id"],
                 "sequence": event["sequence"],
                 "source": event.get("source", "auto"),
+                **({"reference": event["reference"]} if event.get("reference") else {}),
                 "mirrors": event.get("mirrors", []),
+                **({"decision": event["decision"], "stream": event["decision"]["stream"]}
+                   if event.get("decision") else {}),
             },
         )
         await self.db.audit_logs.update_one(

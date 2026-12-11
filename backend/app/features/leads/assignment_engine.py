@@ -11,17 +11,84 @@ from pymongo.read_concern import ReadConcern
 from pymongo.write_concern import WriteConcern
 
 from app.core.exceptions import ConflictError
-from app.features.leads.assignment_policy import eligible_employees, eligible_record, intake_filter
+from app.features.leads.assignment_policy import (
+    eligible_record,
+    employee_eligibility,
+    intake_filter,
+)
 from app.features.leads.assignment_rotation import STREAMS, normalized_order, stream_for
 from app.features.referral_partner_management.session_db import PartnerSessionDB
 from app.utils.datetime import utc_now
 
 PREFIX = "atomic:"
+ENGINE_VERSION = "transactional-explained-v2"
 
 
 class AssignmentEngine:
     def __init__(self, service):
         self.service, self.db = service, service.db
+
+    @staticmethod
+    def initial_state(stream, settings):
+        count = settings[STREAMS[stream]]
+        pool = settings["employee_ids"]
+        return {
+            "_id": stream,
+            "sequence": count,
+            "revision": 0,
+            "order": pool,
+            "next_employee_id": pool[count % len(pool)] if pool else None,
+        }
+
+    @staticmethod
+    async def decision(db, settings, state, row, collection, *, explain_all=False):
+        """The sole ordered selection policy, shared with read-only Owner diagnostics."""
+        # Validate persisted legacy data as well as the save API. Duplicate next
+        # identities make list.index() continuation ambiguous and can stick on one
+        # employee. Never silently deduplicate or rewrite the Owner's saved order.
+        pool = settings["employee_ids"]
+        if len(pool) != len(set(pool)):
+            return {
+                "employee_id": None,
+                "employees": [],
+                "configuration_error": "duplicate_employee_ids",
+            }
+        continuation = "saved_next_identity"
+        old = state.get("order", [])
+        anchor = state.get("next_employee_id")
+        if pool and len(old) != len(set(old)) and old.count(anchor) != 1:
+            # A duplicate legacy anchor has no unambiguous position. Reuse an
+            # actual receipt, never a source count or an inferred modulo position.
+            number = state["sequence"]
+            signed = -number if state["_id"] == "document_collection" else number
+            last = state.get("last_assignment") or {}
+            if number and (last.get("sequence") != signed or not last.get("employee_id")):
+                audit = await db.audit_logs.find_one(
+                    {"event_type": "crm_auto_assigned", "metadata.sequence": signed},
+                    {"metadata.employee_id": 1, "metadata.sequence": 1},
+                    sort=[("created_at", -1)],
+                )
+                last = (audit or {}).get("metadata", {})
+            if number and not last.get("employee_id"):
+                return {
+                    "employee_id": None,
+                    "employees": [],
+                    "configuration_error": "legacy_cursor_review_required",
+                }
+            previous = last.get("employee_id")
+            next_id = pool[(pool.index(previous) + 1) % len(pool)] if previous in pool else pool[0]
+            state = {**state, "next_employee_id": next_id}
+            continuation = "verified_last_owner" if number else "unconsumed_initial_position"
+        decisions = []
+        selected = None
+        for eid in normalized_order(state, settings["employee_ids"]):
+            decision = (await employee_eligibility(db, [eid], row, collection))[0]
+            decisions.append(decision)
+            if selected is None and decision["eligible"]:
+                selected = eid
+                if not explain_all:
+                    break
+        return {"employee_id": selected, "employees": decisions, "continuation": continuation}
 
     async def transaction(self, callback):
         from app.features.employee_transfers.transaction import TransactionDB
@@ -132,27 +199,33 @@ class AssignmentEngine:
         if state:
             state = await self.legacy(db, stream, state)
         else:
-            count = settings[STREAMS[stream]]
-            pool = settings["employee_ids"]
-            state = {
-                "_id": stream,
-                "sequence": count,
-                "revision": 0,
-                "order": pool,
-                "next_employee_id": pool[count % len(pool)] if pool else None,
+            state = self.initial_state(stream, settings)
+        decision = await self.decision(db, settings, state, row, collection)
+        if decision.get("configuration_error"):
+            return {
+                "status": "review",
+                "reason": "invalid_saved_pool"
+                if decision["configuration_error"] == "duplicate_employee_ids"
+                else decision["configuration_error"],
             }
-        eligible = []
-        for employee_id in normalized_order(state, settings["employee_ids"]):
-            eligible = await eligible_employees(db, [employee_id], row, collection)
-            if eligible:
-                break
-        if not eligible:
+        if not decision["employee_id"]:
             return {"status": "review", "reason": "no_eligible_employee"}
         related = await self.mirrors(db, collection, row)
-        selected = eligible[0]
+        selected = decision["employee_id"]
         number = state["sequence"] + 1
         sequence = -number if stream == "document_collection" else number
         now = utc_now()
+        evidence = {
+            "engine": ENGINE_VERSION,
+            "stream": stream,
+            "settings_version": settings["version"],
+            "pool": settings["employee_ids"],
+            "product_category": row.get("product_category"),
+            "branch_id": row.get("branch_id"),
+            "department_id": row.get("department_id"),
+            "cursor_continuation": decision["continuation"],
+            "skipped": [item for item in decision["employees"] if not item["eligible"]],
+        }
         links = [
             {"collection": name, "id": str(document["_id"]), "previous_employee": None}
             for name, document in related
@@ -179,12 +252,15 @@ class AssignmentEngine:
                     "assignment_rotation_operation": token,
                     "assignment_sequence": sequence,
                     "assignment_reserved_employee": selected,
+                    "assignment_decision": evidence,
                     "assignment_event_pending": {
                         "employee_id": selected,
                         "sequence": sequence,
                         "actor_id": actor.require_id(),
                         "at": now,
                         "source": source,
+                        "decision": evidence,
+                        "reference": row.get("application_code") or row.get("lead_code") or rid,
                         "mirrors": links,
                     },
                 },
@@ -227,6 +303,15 @@ class AssignmentEngine:
                     "sequence": number,
                     "next_employee_id": next_id,
                     "order": settings["employee_ids"],
+                    "last_assignment": {
+                        "record_id": rid,
+                        "collection": collection,
+                        "reference": row.get("application_code") or row.get("lead_code") or rid,
+                        "employee_id": selected,
+                        "at": now,
+                        "sequence": sequence,
+                        "source": row.get("submission_source") or source,
+                    },
                 },
                 "$inc": {"revision": 1},
                 "$unset": {"pending": ""},

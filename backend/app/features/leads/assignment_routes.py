@@ -7,11 +7,12 @@ from fastapi import APIRouter, Depends, Query
 from motor.motor_asyncio import AsyncIOMotorDatabase
 
 from app.config.database import get_database
-from app.core.exceptions import NotFoundError
+from app.core.exceptions import ConflictError, NotFoundError
 from app.core.response import ApiResponse
 from app.features.auth.dependencies import get_current_active_user
 from app.features.auth.models import User
 from app.features.leads.assignment_policy import intake_filter
+from app.features.leads.assignment_status import operational_status, queue_filter
 from app.features.leads.auto_assignment import AssignmentSettings, AutoAssignment, owner_only
 
 router = APIRouter(prefix="/auto-assignment", tags=["auto-assignment"])
@@ -63,31 +64,62 @@ async def save_settings(
     return ApiResponse[dict[str, Any]].ok(await AutoAssignment(db).save(payload, actor))
 
 
+@router.get("/status")
+async def status(
+    db: Db,
+    actor: Actor,
+    product_category: Literal["loan", "insurance"] = "loan",
+    branch_id: str | None = None,
+    department_id: str | None = None,
+) -> ApiResponse[dict[str, Any]]:
+    owner_only(actor)
+    return ApiResponse.ok(await operational_status(db, product_category, branch_id, department_id))
+
+
 @router.get("/pending")
 async def pending(
-    db: Db, actor: Actor, page: Annotated[int, Query(ge=1)] = 1
+    db: Db,
+    actor: Actor,
+    page: Annotated[int, Query(ge=1)] = 1,
+    kind: Literal["all", "new", "historical"] = "all",
 ) -> ApiResponse[dict[str, Any]]:
     owner_only(actor)
     items = []
     total = 0
     for name in ("leads", "applications"):
-        query = {**intake_filter(name), "assigned_to": None}
+        query = {**intake_filter(name), "assigned_to": None, **queue_filter(kind)}
         total += await db[name].count_documents(query)
         # Combined page built server-side using unionWith below in real Mongo.
     pipeline: list[dict[str, Any]] = [
-        {"$match": {**intake_filter("leads"), "assigned_to": None}},
-        {"$project": {"created_at": 1, "assignment_error": 1, "collection": {"$literal": "leads"}}},
+        {"$match": {**intake_filter("leads"), "assigned_to": None, **queue_filter(kind)}},
+        {
+            "$project": {
+                "created_at": 1,
+                "assignment_error": 1,
+                "assignment_token": 1,
+                "assignment_pending": 1,
+                "auto_assignment_eligible": 1,
+                "collection": {"$literal": "leads"},
+            }
+        },
         {
             "$unionWith": {
                 "coll": "applications",
                 "pipeline": [
                     {
-                        "$match": {**intake_filter("applications"), "assigned_to": None}
+                        "$match": {
+                            **intake_filter("applications"),
+                            "assigned_to": None,
+                            **queue_filter(kind),
+                        }
                     },
                     {
                         "$project": {
                             "created_at": 1,
                             "assignment_error": 1,
+                            "assignment_token": 1,
+                            "assignment_pending": 1,
+                            "auto_assignment_eligible": 1,
                             "collection": {"$literal": "applications"},
                         }
                     },
@@ -105,6 +137,11 @@ async def pending(
                 "collection": row["collection"],
                 "created_at": row["created_at"],
                 "error": row.get("assignment_error"),
+                "queue": "new"
+                if str(row.get("assignment_token", "")).startswith("atomic:")
+                and row.get("assignment_pending")
+                and row.get("auto_assignment_eligible")
+                else "historical",
                 "route": f"/leads/{row['_id']}"
                 if row["collection"] == "leads"
                 else f"/applications/{row['_id']}",
@@ -120,10 +157,17 @@ async def retry(
     owner_only(actor)
     if not ObjectId.is_valid(record_id):
         raise NotFoundError("Record not found.")
-    if not await db[collection].find_one(
-        {"_id": ObjectId(record_id), "is_deleted": False}, {"_id": 1}
-    ):
+    current = await db[collection].find_one(
+        {"_id": ObjectId(record_id), "is_deleted": False},
+        {"assigned_to": 1, "assignment_token": 1, "assignment_pending": 1},
+    )
+    if not current:
         raise NotFoundError("Record not found.")
+    if not current.get("assigned_to") and not (
+        str(current.get("assignment_token", "")).startswith("atomic:")
+        and current.get("assignment_pending")
+    ):
+        raise ConflictError("Historical intake requires a retry preview and explicit confirmation.")
     await AutoAssignment(db).assign(collection, record_id, actor, source="retry")
     row = await db[collection].find_one(
         {"_id": ObjectId(record_id)}, {"assigned_to": 1, "assignment_pending": 1}
@@ -143,7 +187,13 @@ async def history(
     owner_only(actor)
     query = {
         "event_type": {
-            "$in": ["crm_auto_assigned", "crm_bulk_assigned", "lead_assigned", "lead_unassigned", "application_assigned"]
+            "$in": [
+                "crm_auto_assigned",
+                "crm_bulk_assigned",
+                "lead_assigned",
+                "lead_unassigned",
+                "application_assigned",
+            ]
         }
     }
     rows = (
@@ -185,6 +235,9 @@ async def history(
         "collection",
         "source",
         "sequence",
+        "stream",
+        "decision",
+        "reference",
     }
     return ApiResponse[dict[str, Any]].ok(
         {

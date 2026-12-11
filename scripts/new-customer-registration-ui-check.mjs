@@ -10,7 +10,7 @@ const browser = await chromium.launch({executablePath:"C:/Program Files/Google/C
 try {
  for (const [index,width] of [390,768,1366].entries()) {
   const context=await browser.newContext({viewport:{width,height:1000}});
-  await context.route("**/api/v1/**",async route=>{const url=new URL(route.request().url());const response=await route.fetch({url:"http://127.0.0.1:18791"+url.pathname+url.search});await route.fulfill({response});});
+  await context.route("**/api/v1/**",async route=>{const url=new URL(route.request().url());await route.continue({url:"http://127.0.0.1:18791"+url.pathname+url.search});});
   const page=await context.newPage();activePage=page;const errors=[];page.on("pageerror",e=>errors.push(e.message));
   const mobile=`90000000${90+index}`;const name=`Registration Applicant ${index}`;
   await page.goto(origin+"/register");
@@ -31,7 +31,7 @@ try {
     if (!collectionContext) {
       const auth=await (await context.request.post(api+"/auth/login",{data:{mobile:seed.ownerMobile,password:"OwnerPass1!"}})).json();
       collectionContext=await browser.newContext({viewport:{width,height:1000}});
-      await collectionContext.route("**/api/v1/**",async route=>{const url=new URL(route.request().url());await route.fulfill({response:await route.fetch({url:"http://127.0.0.1:18791"+url.pathname+url.search})});});
+      await collectionContext.route("**/api/v1/**",async route=>{const url=new URL(route.request().url());await route.continue({url:"http://127.0.0.1:18791"+url.pathname+url.search});});
       await collectionContext.addInitScript(token=>{if(!localStorage.getItem("afs_refresh_token"))localStorage.setItem("afs_refresh_token",token);},auth.data.refresh_token);
       collectionPage=await collectionContext.newPage();
     }
