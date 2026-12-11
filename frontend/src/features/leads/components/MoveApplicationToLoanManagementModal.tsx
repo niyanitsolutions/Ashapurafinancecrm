@@ -70,7 +70,7 @@ export function MoveApplicationToLoanManagementModal({
           </Link>
 
           <div className="border-t border-border pt-4 space-y-2">
-            {summary?.application_status === "submitted" ? <OpenLinkedFollowUp entity="application" recordId={lead.application_id} requireSubmitted mode="move" label="Move to Daily Update" onSaved={() => { onChanged("Application linked to Daily Update."); onClose(); }} /> : <p className="text-sm text-textSecondary">The customer must submit their application before moving to Daily Update.</p>}
+            {<OpenLinkedFollowUp entity="application" recordId={lead.application_id} mode="move" label="Move to Daily Update" onSaved={() => { onChanged("Application linked to Daily Update."); onClose(); }} />}
             <Button variant="secondary" className="w-full" onClick={onClose}>
               Close
             </Button>

@@ -679,3 +679,8 @@ async def edit_customer_profile(customer_id: str, payload: "StaffProfileUpdate",
 
     customer = await update_profile(service, service._db, customer_id, current_user, payload)
     return ApiResponse[CustomerResponse].ok(await _resolve_customer_response(service, customer))
+
+
+from app.features.customer.staff_intake import router as staff_intake_router
+
+router.include_router(staff_intake_router)

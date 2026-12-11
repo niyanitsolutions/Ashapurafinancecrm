@@ -1,3 +1,4 @@
+import { StaffAddCustomer } from "@/features/customer/pages/StaffAddCustomer";
 import { TransferTools, TransferRowAction } from "@/features/employee_transfers/TransferTools";
 import { StaffApplicationDetailsPage } from "@/features/customer/pages/StaffApplicationDetailsPage";
 import { useLocation } from "react-router-dom";
@@ -101,6 +102,7 @@ function Applications({ group, query, selected, toggle, onDelete, owner, onChang
 }
 
 export function DocumentCollectionPage() {
+  const [addingCustomer,setAddingCustomer]=useState(false);
   const { isOwner, can } = usePermissions();
   const [followupNotice,setFollowupNotice]=useState("");
   const [bulk,setBulk] = useState(false);
@@ -158,7 +160,7 @@ export function DocumentCollectionPage() {
   const update = (key: string, value: string) => setDraft(old => ({ ...old, [key]: value }));
   const toggle = (id: string) => setSelected(old => { const next = new Set(old); if (next.has(id)) next.delete(id); else if (next.size < 100) next.add(id); return next; });
   return <TransferTools onTransferred={()=>setRevision(value=>value+1)}><section className="space-y-4 p-4 sm:p-6 lg:p-8">
-    <div className="flex flex-wrap items-center justify-between gap-3"><h2 className="text-xl font-semibold">Document Collection</h2>{can("leads:leads","create") && <div className="flex gap-3"><Button variant="secondary" onClick={() => setBulk(true)}>Bulk Upload</Button><Link className="rounded-lg bg-primary px-4 py-2 text-sm text-white" to="/leads/new">Create Lead</Link></div>}</div>
+    <div className="flex flex-wrap items-center justify-between gap-3"><h2 className="text-xl font-semibold">Document Collection</h2>{can("leads:leads","create") && <div className="flex gap-3"><Button variant="secondary" onClick={() => setBulk(true)}>Bulk Upload</Button><Link className="rounded-lg bg-primary px-4 py-2 text-sm text-white" to="/leads/new">Create Lead</Link>{can("customer:customers","create") && can("customer:customers","view") && <Button onClick={()=>setAddingCustomer(true)}>+ Add Customer</Button>}</div>}</div>
     {bulk && <BulkUploadModal kind="leads" onClose={() => setBulk(false)} onImported={() => { setBulk(false); setRevision(v => v+1); }} />}
     <ErrorBanner message={error || optionsError} />
     {followupNotice && <p role="status" className="text-sm text-success">{followupNotice}</p>}
@@ -193,6 +195,7 @@ export function DocumentCollectionPage() {
       </tbody></table></div></div>
     {data && data.total === 0 && <p>No matching customers or applications.</p>}
     {data && <Pagination page={page} totalPages={Math.max(1,Math.ceil(data.total / pageSize))} totalItems={data.total} pageSize={pageSize} onPageChange={p => navigate({ page: String(p) })} onPageSizeChange={size => navigate({ page: "1", page_size: String(size) })} pageSizeOptions={[10,25,50,100,200]} itemLabel="customers" />}
+    {addingCustomer && <Modal open size="lg" title="Add Customer" onClose={()=>setAddingCustomer(false)}><StaffAddCustomer onCreated={id=>{setAddingCustomer(false);setRevision(v=>v+1);const next=new URLSearchParams(params);next.set("application",id);setParams(next);}}/></Modal>}
     {selectedApplication && <Modal open size="lg" title="Application details" onClose={closeApplication}><StaffApplicationDetailsPage applicationIdOverride={selectedApplication} onClose={closeApplication} onFollowupSaved={()=>{setFollowupNotice("Application linked to Daily Update.");setRevision(v=>v+1);closeApplication();}} onApplicationSaved={()=>setRevision(v=>v+1)} /></Modal>}
     {assign && <BulkAssignmentModal collection="applications" ids={[...selected]} onClose={() => setAssign(false)} onDone={r => { setResult(r); setAssign(false); setSelected(new Set(r.results.filter(row => row.status !== "assigned").map(row => row.id))); setRevision(v => v + 1); }} />}
     {deleting && <Modal open title="Delete application?" onClose={() => { if (!busy) setDeleting(null); }}><p className="mb-4 text-sm">Move this application to Bin. Its Customer and other applications remain intact. Recovery follows the existing retention policy.</p><div className="flex gap-3"><Button variant="danger" loading={busy} onClick={async () => { setBusy(true); try { await deleteRecord("applications",deleting); setDeleting(null); setRevision(v => v+1); } catch(err) { setError(err instanceof Error ? err.message : "Deletion failed."); } finally { setBusy(false); } }}>Confirm Delete</Button><Button variant="secondary" disabled={busy} onClick={() => setDeleting(null)}>Cancel</Button></div></Modal>}

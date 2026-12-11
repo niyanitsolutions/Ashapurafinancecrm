@@ -1,4 +1,4 @@
-import { render, screen, waitFor } from "@testing-library/react";
+import { render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { MemoryRouter, Route, Routes } from "react-router-dom";
 import { beforeEach, expect, it, vi } from "vitest";
@@ -32,4 +32,15 @@ it("opens the existing linked form in a modal without changing routes and closes
  expect(await screen.findByRole("dialog",{name:"Daily Follow-up"})).toBeVisible();expect(screen.queryByText("Linked daily workspace")).not.toBeInTheDocument();
  await userEvent.click(screen.getByRole("button",{name:"Close test form"}));expect(screen.queryByRole("dialog")).not.toBeInTheDocument();expect(saved).not.toHaveBeenCalled();
  await userEvent.click(screen.getByRole("button",{name:"Open Daily Follow-up"}));await screen.findByRole("dialog");await userEvent.click(screen.getByRole("button",{name:"Save test form"}));expect(saved).toHaveBeenCalledTimes(1);expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+});
+
+it("confirms movement separately and never asks the server to submit",async()=>{
+ const saved=vi.fn();vi.mocked(apiRequest).mockResolvedValue({id:"working-id"});
+ render(<MemoryRouter><OpenLinkedFollowUp entity="application" recordId="draft-app" mode="move" label="Move to Daily Update" onSaved={saved}/></MemoryRouter>);
+ await userEvent.click(screen.getByRole("button",{name:"Move to Daily Update"}));
+ expect(apiRequest).not.toHaveBeenCalled();
+ expect(screen.getByText(/status will stay unchanged/)).toBeVisible();
+ await userEvent.click(within(screen.getByRole("dialog")).getByRole("button",{name:"Move to Daily Update"}));
+ await waitFor(()=>expect(saved).toHaveBeenCalledOnce());
+ expect(apiRequest).toHaveBeenCalledWith("/daily-operations/move-to-daily-update",{method:"POST",body:JSON.stringify({entity:"application",record_id:"draft-app"})});
 });

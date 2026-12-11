@@ -1,3 +1,4 @@
+import { StaffApplicationDetailsPage } from "@/features/customer/pages/StaffApplicationDetailsPage";
 import { FollowUpIdentitySearch } from "./FollowUpIdentitySearch";
 import { IdentityReview } from "./IdentityReview";
 import { useEffect, useRef, useState } from "react";
@@ -35,6 +36,7 @@ const money = (value: unknown) => value == null ? "—" : Number(value).toLocale
 export function DailyOperationsPage({ area }: { area: Area }) {
   const { userId } = useAuth();
   const { can, isOwner, loading } = usePermissions();
+  const [viewApplication,setViewApplication]=useState<string | null>(null);
   const statuses = useStatusOptions(area === "follow-ups" && can("daily_operations:follow-ups", "view"), true);
   const client = useQueryClient();
   const [searchParams, setSearchParams] = useSearchParams();
@@ -136,6 +138,7 @@ export function DailyOperationsPage({ area }: { area: Area }) {
           {!query.data?.items.length ? <TableRow><Td colSpan={visibleColumns.length + 1}><div className="py-8 text-center text-textSecondary">No records match these filters.{area !== "sessions" && " Use Add record to enter your first row."}</div></Td></TableRow> : query.data.items.map(row => <TableRow key={row.id} style={area === "follow-ups" ? statusRowStyle(text(row.status),statuses.data??[]) : undefined} className={area === "follow-ups" ? "[&>td]:!bg-inherit hover:brightness-95 focus-within:outline focus-within:outline-2 focus-within:outline-current" : ""}>
             {visibleColumns.map(([key]) => <Td key={key} className="py-2.5 max-w-xs"><span title={key==="bank"&&area==="follow-ups"?cell("banks",row.banks):undefined} className={key === "status" ? "inline-block rounded-md bg-primary/5 px-2 py-1 text-xs font-medium" : key==="bank"?"line-clamp-2":""}>{cell(key, area==="follow-ups"&&key==="status"?(row.status_display||row.status):area==="follow-ups"&&key==="bank"?(row.banks||row.bank):row[key])}</span>{key === "customer_name" && area === "follow-ups" && <span className="mt-1 block text-xs font-medium">{text(row.relationship_label) || (row.application_id ? "Linked - Application" : row.customer_id ? "Linked - Customer" : row.lead_id ? "Linked - Lead" : "Standalone - Unlinked")}</span>}{key === "customer_name" && Boolean(row.identity_warning) && <span role="status" className="block text-xs text-orange-700">{String(row.identity_warning)}</span>}{area === "progress" && key === "customer_name" && row.source === "manual" && <span className="block text-xs text-textSecondary">Daily entry</span>}</Td>)}
             <Td className={`sticky right-0 py-2 ${area === "follow-ups" ? "bg-inherit" : "bg-card"}`}><div className="flex items-center gap-1">
+              {area === "follow-ups" && Boolean(row.application_id) && can("customer:customers","view") && <Button variant="ghost" size="sm" onClick={()=>setViewApplication(String(row.application_id))}>View</Button>}
               {(area !== "sessions" && can(`daily_operations:${area}`, "edit")) && <Button variant="ghost" size="sm" className={area === "follow-ups" ? "!text-inherit focus-visible:!outline-current" : ""} onClick={() => void inspect(row, true)}>Edit</Button>}
               <Button variant="ghost" size="sm" className={area === "follow-ups" ? "!text-inherit focus-visible:!outline-current" : ""} onClick={() => void inspect(row, false)}>{area === "sessions" ? "Session history" : "History"}</Button>
               {area === "sessions" && !isOwner && <Button variant="ghost" size="sm" onClick={() => { setRequesting(row); setRequestReason(""); }}>Request correction</Button>}
@@ -149,6 +152,7 @@ export function DailyOperationsPage({ area }: { area: Area }) {
       {query.data?.metrics && <details className="mt-4 text-sm"><summary className="cursor-pointer text-textSecondary">Official loan totals</summary><p className="mt-2">Approved offers: {money(query.data.metrics.approved_amount)} · Verified disbursed: {money(query.data.metrics.disbursed_amount)}. Manual daily entries do not change these totals.</p></details>}
     </>}
     {identitySearch && <FollowUpIdentitySearch onClose={()=>setIdentitySearch(false)} onSelected={row=>{setIdentitySearch(false);setEditing(row);}} onStandalone={identity=>{setIdentitySearch(false);setStandaloneIdentity(identity);setEditing(null);}}/>}
+    {viewApplication && <Modal open size="lg" title="Application details" onClose={()=>setViewApplication(null)}><StaffApplicationDetailsPage workspaceAction={false} applicationIdOverride={viewApplication}/></Modal>}
     <Modal solid open={editing !== undefined} title={editing ? "Edit record" : "Add record"} onClose={() => setEditing(undefined)} size="lg">
       {editing && Boolean(editing.working_key) && <p className="mb-4 flex flex-wrap gap-3 text-sm">
         {editing.lead_id ? <Link className="text-primary underline" to={`/leads/${String(editing.lead_id)}`}>Original lead</Link> : null}
@@ -156,6 +160,7 @@ export function DailyOperationsPage({ area }: { area: Area }) {
         <span>Linked workspace · business status changes remain in the original record.</span>
       </p>}
       {editing !== undefined && <RecordForm initialIdentity={editing ? undefined : standaloneIdentity} key={editing?.id ?? "new"} area={area} record={editing ?? undefined} onCancel={() => setEditing(undefined)} onSaved={() => { setEditing(undefined); setNotice("Record saved."); refresh(); }} />}
+      {area === "follow-ups" && editing?.application_id && can("customer:customers","view") ? <section className="mt-6 border-t border-border pt-4"><h2 className="mb-3 font-semibold">Linked application details and documents</h2><StaffApplicationDetailsPage workspaceAction={false} applicationIdOverride={String(editing.application_id)}/></section> : null}
     </Modal>
     <Modal open={!!history} title="Record history" onClose={() => setHistory(null)} size="lg">
       {area === "sessions" && <div className="space-y-3">{((history?.sessions ?? []) as Row[]).map(session => <div key={session.id} className="rounded-lg border border-border p-3 text-sm">

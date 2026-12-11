@@ -1578,7 +1578,7 @@ class CustomerService:
             await self._log_lead_timeline(application.lead_id, LeadTimelineEvent.CUSTOMER_SAVED_DRAFT, {"application_id": application_id})
         return updated or application
 
-    async def submit_application(self, application_id: str, payload: SubmitApplicationRequest, actor: User) -> Application:
+    async def submit_application(self, application_id: str, payload: SubmitApplicationRequest, actor: User, *, _staff_actor: User | None = None) -> Application:
         application = await self.get_own_application(application_id, actor)
         from app.features.customer.application_onboarding import integrated
         from app.features.referral_partner_management.session_db import PartnerSessionDB
@@ -1588,7 +1588,7 @@ class CustomerService:
                 async with await self._db.client.start_session() as session, session.start_transaction():
                     bound = PartnerSessionDB(self._db, session)
                     await bound.users.update_one({"_id": to_object_id(actor.require_id())}, {"$inc": {"application_profile_revision": 1}})
-                    return await CustomerService(bound, self._redis).submit_application(application_id, payload, actor)
+                    return await CustomerService(bound, self._redis).submit_application(application_id, payload, actor, _staff_actor=_staff_actor)
             except (DuplicateKeyError, OperationFailure) as exc:
                 if isinstance(exc, OperationFailure) and not exc.has_error_label("TransientTransactionError"):
                     raise
@@ -1598,7 +1598,7 @@ class CustomerService:
 
             if not isinstance(self._db, PartnerSessionDB):
                 async with await self._db.client.start_session() as session, session.start_transaction():
-                    return await CustomerService(PartnerSessionDB(self._db, session), self._redis).submit_application(application_id, payload, actor)
+                    return await CustomerService(PartnerSessionDB(self._db, session), self._redis).submit_application(application_id, payload, actor, _staff_actor=_staff_actor)
         if application.status == ApplicationStatus.SUBMITTED:
             await self._ensure_submitted_case(application)
             return await self._applications.find_by_id(application_id) or application
@@ -1671,8 +1671,8 @@ class CustomerService:
              "status": ApplicationStatus.DRAFT, "is_deleted": False},
             {"$set": {"status": ApplicationStatus.SUBMITTED, "submitted_at": submitted_at,
                       "customer_id": customer_id, "pending_profile": None,
-                      "last_customer_activity_at": submitted_at, "updated_at": submitted_at,
-                      "updated_by": actor.require_id(), **partner_updates}, "$inc": {"version": 1}},
+                      "last_customer_activity_at": application.last_customer_activity_at if _staff_actor else submitted_at, "updated_at": submitted_at,
+                      "updated_by": (_staff_actor or actor).require_id(), **partner_updates}, "$inc": {"version": 1}},
             return_document=ReturnDocument.AFTER,
         )
         if row is None:
@@ -1683,10 +1683,10 @@ class CustomerService:
             return await self._applications.find_by_id(application_id) or current
         updated = Application.model_validate(row)
         await write_audit_log(
-            self._db, event_type=AuditEvent.APPLICATION_SUBMITTED, user_id=actor.require_id(), metadata={"application_id": application_id}
+            self._db, event_type=AuditEvent.APPLICATION_SUBMITTED, user_id=(_staff_actor or actor).require_id(), metadata={"application_id": application_id}
         )
         if application.lead_id:
-            await self._log_lead_timeline(application.lead_id, LeadTimelineEvent.CUSTOMER_SUBMITTED_APPLICATION, {"application_id": application_id})
+            await self._log_lead_timeline(application.lead_id, "application_submitted" if _staff_actor else LeadTimelineEvent.CUSTOMER_SUBMITTED_APPLICATION, {"application_id": application_id, **({"employee_user_id": _staff_actor.require_id()} if _staff_actor else {})})
 
         await self._ensure_submitted_case(updated)
         return await self._applications.find_by_id(application_id) or updated

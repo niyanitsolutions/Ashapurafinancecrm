@@ -495,7 +495,7 @@ async def pipeline(
             }
         }
     ]
-    criteria: dict[str, Any] = {}
+    criteria: dict[str, Any] = {"followups.history.source": {"$ne": "document_collection_moved"}}
     mapping = {
         "product_id": "product_id",
         "product_category": "product_category",

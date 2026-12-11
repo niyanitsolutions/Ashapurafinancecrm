@@ -171,8 +171,14 @@ class Transfers:
             if app and app.get("customer_id")
             else None
         )
-        if app and (not customer or customer.get("user_id") != app.get("user_id")):
+        if app and app.get("customer_id") and (not customer or customer.get("user_id") != app.get("user_id")):
             raise ConflictError("Customer linkage requires Owner review.")
+        if app and not app.get("customer_id"):
+            # Direct PIN drafts can precede profile creation. Ownership is on the
+            # real Application; transferring it must not manufacture a Customer.
+            account = await self.db.users.find_one({"_id": ObjectId(app["user_id"]), "role": "customer", "is_deleted": False, "status": "active"}, {"_id": 1})
+            if not account:
+                raise ConflictError("Application account linkage requires Owner review.")
         return {
             "entity": "application" if app else "lead",
             "record_id": str(primary["_id"]),

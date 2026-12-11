@@ -156,7 +156,7 @@ async def move_to_daily_update(payload: OpenLinkedRequest, actor: Actor, db: Db)
     if payload.entity != "application":
         raise ValidationError("Choose the original application to move to Daily Update.")
     return ApiResponse.ok(await open_linked(
-        DailyOperationsService(db), payload.model_copy(update={"require_submitted": True}), actor
+        DailyOperationsService(db), payload, actor, move=True
     ))
 
 

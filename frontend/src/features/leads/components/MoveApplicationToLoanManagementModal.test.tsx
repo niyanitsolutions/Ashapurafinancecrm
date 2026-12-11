@@ -1,4 +1,4 @@
-import { render, screen, waitFor } from "@testing-library/react";
+import { render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { MemoryRouter } from "react-router-dom";
 import { describe, expect, it, vi } from "vitest";
@@ -65,13 +65,15 @@ describe("MoveApplicationToLoanManagementModal", () => {
     expect(button).toBeEnabled();
 
     await user.click(button);
+    expect(request).not.toHaveBeenCalled();
+    await user.click(within(screen.getByRole("dialog",{name:"Move to Daily Update?"})).getByRole("button",{name:"Move to Daily Update"}));
 
     await waitFor(() => expect(request).toHaveBeenCalledWith("/daily-operations/move-to-daily-update", expect.objectContaining({method: "POST", body: JSON.stringify({entity:"application", record_id:"app-1"})})));
     expect(onChanged).toHaveBeenCalled();
     expect(onClose).toHaveBeenCalled();
   });
 
-  it("stays disabled before the application has been submitted", async () => {
+  it("allows a Draft to move without requiring submission", async () => {
     getLeadLessApplicationSummary.mockResolvedValueOnce({
       application_id: "app-1", application_status: "draft", documents_required: 1, documents_verified: 0, all_documents_verified: false,
     });
@@ -81,7 +83,7 @@ describe("MoveApplicationToLoanManagementModal", () => {
       </MemoryRouter>,
     );
 
-    await screen.findByText(/must submit their application/i);
-    expect(screen.queryByRole("button", { name: /move to daily update/i })).not.toBeInTheDocument();
+    expect(await screen.findByRole("button", { name: /move to daily update/i })).toBeEnabled();
+    expect(screen.queryByText(/must submit their application/i)).not.toBeInTheDocument();
   });
 });

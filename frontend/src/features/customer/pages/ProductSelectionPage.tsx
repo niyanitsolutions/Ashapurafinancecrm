@@ -1,3 +1,4 @@
+import { apiRequest } from "@/shared/api/client";
 import { useEffect, useRef, useState } from "react";
 import { useNavigate, useSearchParams } from "react-router-dom";
 import { ErrorBanner } from "@/components/forms/ErrorBanner";
@@ -22,9 +23,9 @@ import type { NamedMasterData } from "@/features/system_settings/api";
 // InsuranceCategory first, then a product within it. Loan stays one step.
 const loanOrder = ["Personal Loan", "Business Loan", "Property Loan", "Home Loan", "Used Bike Loan", "Used Car Loan", "New Car Loan", "Machinery Loan", "FD Based Credit Card", "Education Loan"];
 
-export function ProductSelectionPage() {
+export function ProductSelectionPage({onStaffSelect}: {onStaffSelect?:(id:string)=>void} = {}) {
   const [searchParams] = useSearchParams();
-  const category = searchParams.get("category") === "insurance" ? "insurance" : "loan";
+  const category = !onStaffSelect && searchParams.get("category") === "insurance" ? "insurance" : "loan";
   const navigate = useNavigate();
   const [insuranceCategories, setInsuranceCategories] = useState<NamedMasterData[]>([]);
   const [selectedCategoryId, setSelectedCategoryId] = useState<string | null>(null);
@@ -38,6 +39,7 @@ export function ProductSelectionPage() {
     setSelectedCategoryId(null);
     setProducts([]);
     setApplicationsLoaded(false);
+    if(onStaffSelect) {setApplicationsLoaded(true);apiRequest<NamedMasterData[]>("/staff-customer-intake/products").then(setProducts).catch(err=>setError(getErrorMessage(err)));return;}
     listOwnApplications().then(rows => { setOwnApplications(rows); setApplicationsLoaded(true); }).catch(err => setError(getErrorMessage(err)));
     if (category === "insurance") {
       listPortalInsuranceCategories()
@@ -46,7 +48,7 @@ export function ProductSelectionPage() {
     } else {
       listPortalProducts("loan").then(setProducts).catch((err) => setError(getErrorMessage(err)));
     }
-  }, [category]);
+  }, [category, onStaffSelect]);
 
   useEffect(() => {
     if (category !== "insurance" || !selectedCategoryId) return;
@@ -91,7 +93,7 @@ export function ProductSelectionPage() {
             key={product.id}
             type="button"
             disabled={!!isStarting || !applicationsLoaded}
-            onClick={() => (draft ? navigate(`/portal/applications/${draft.id}`) : onSelect(product.id))}
+            onClick={() => onStaffSelect ? onStaffSelect(product.id) : (draft ? navigate(`/portal/applications/${draft.id}`) : onSelect(product.id))}
             aria-busy={isStarting === product.id}
             className={category === "loan" ? `w-full min-w-0 rounded-xl border p-5 text-left flex flex-col items-start gap-4 sm:flex-row sm:items-center sm:justify-between bg-primary/5 hover:bg-primary/10 focus-visible:outline focus-visible:outline-2 focus-visible:outline-primary disabled:opacity-50 ${isStarting === product.id ? "border-primary ring-2 ring-primary/30" : "border-border"}` : "w-full text-left px-4 py-3 hover:bg-background disabled:opacity-50 flex items-center justify-between gap-3"}
           >

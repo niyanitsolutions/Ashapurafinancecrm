@@ -30,7 +30,7 @@ class OpenLinkedRequest(BaseModel):
 
 async def open_linked(
     service: DailyOperationsService, payload: OpenLinkedRequest, actor: User,
-    *, transfer_source: tuple[Any, Any] | None = None, preview: bool = False,
+    *, transfer_source: tuple[Any, Any] | None = None, preview: bool = False, move: bool = False,
 ) -> dict[str, Any]:
     await service.authorize(actor, "follow-ups", "create")
     await service.authorize_lead_view(actor)
@@ -53,7 +53,11 @@ async def open_linked(
         )
         if application.lead_id:
             lead = await LeadService(db).get_lead_scoped(application.lead_id, actor)
-    if payload.require_submitted and (not application or application.status != "submitted"):
+    if move and (not application or application.product_category != "loan" or application.status not in {"draft", "submitted"}):
+        raise ConflictError("Only active Draft or Submitted loan applications can move to Daily Update.")
+    if move and await db.application_workflows.find_one({"application_id": application.require_id(), "is_deleted": False, "$or": [{"moved_to_loan_management_at": {"$ne": None}}, {"current_status": {"$in": ["disbursed", "rejected", "cancelled"]}}]}, {"_id": 1}):
+        raise ConflictError("This application has left Document Collection. Use its existing management workflow.")
+    if payload.require_submitted and not move and (not application or application.status != "submitted"):
         raise ConflictError("The customer must submit the application before moving to Daily Update.")
     if application and application.customer_id:
         identity = await db.customers.find_one(
@@ -82,7 +86,7 @@ async def open_linked(
             return await open_linked(
                 service,
                 OpenLinkedRequest(entity="application", record_id=str(apps[0]["_id"])),
-                actor,
+                actor, move=move,
             )
         if len(apps) > 1:
             raise ConflictError(
@@ -101,17 +105,65 @@ async def open_linked(
             raise ConflictError(
                 "Existing historical follow-up references this Application. Ask the Owner to review it before opening a new workspace; no duplicate was created."
             )
+    async def fence(session):
+        changed = await db.applications.update_one(
+            {
+                "_id": ObjectId(application.require_id()),
+                "is_deleted": False,
+                "assigned_to": application.assigned_to,
+                "version": application.version,
+            },
+            {"$inc": {"version": 1}},
+            session=session,
+        )
+        if changed.matched_count != 1:
+            raise ConflictError("Application ownership or details changed. Reload before moving.")
+
+
+    async def moved(row):
+        await service.get("follow-ups", str(row["_id"]), actor)
+        if move and not any(
+            event.get("source") == "document_collection_moved" for event in row.get("history", [])
+        ):
+            async with await db.client.start_session() as session, session.start_transaction():
+                await fence(session)
+                changed = await db.daily_follow_ups.update_one(
+                    {
+                        "_id": row["_id"],
+                        "is_deleted": False,
+                        "assigned_to": application.assigned_to,
+                        "history.source": {"$ne": "document_collection_moved"},
+                    },
+                    {
+                        "$push": {
+                            "history": {
+                                "source": "document_collection_moved",
+                                "actor_id": actor.require_id(),
+                                "at": utc_now(),
+                                "before": None,
+                                "after": {"application_id": application.require_id()},
+                            }
+                        },
+                        "$inc": {"version": 1},
+                        "$set": {"updated_at": utc_now(), "updated_by": actor.require_id()},
+                    },
+                    session=session,
+                )
+                if changed.modified_count != 1:
+                    raise ConflictError("Daily workspace changed. Reload before moving.")
+        return public(await service.get("follow-ups", str(row["_id"]), actor))
+
     existing = await db.daily_follow_ups.find_one({"working_key": key})
     if existing:
         if existing.get("is_deleted"):
             raise ConflictError(
                 "The linked working record is archived. Ask the Owner to review its history."
             )
-        return public(await service.get("follow-ups", str(existing["_id"]), actor))
+        return await moved(existing)
     if preview and application and lead:
         earlier = await db.daily_follow_ups.find_one({"working_key": f"lead:{lead.require_id()}", "application_id": None, "is_deleted": False})
         if earlier:
-            return public(await service.get("follow-ups", str(earlier["_id"]), actor))
+            return await moved(earlier)
     if application and lead:
         # Bind an earlier lead-only workspace to its first exact application, keeping
         # its ID and history. Further genuine applications get their own workspaces.
@@ -165,7 +217,7 @@ async def open_linked(
         except DuplicateKeyError:
             earlier = await db.daily_follow_ups.find_one({"working_key": key})
         if earlier:
-            return public(await service.get("follow-ups", str(earlier["_id"]), actor))
+            return await moved(earlier)
     assigned_to = application.assigned_to if application else lead.assigned_to if lead else None
     if not assigned_to:
         raise ConflictError("Assign this record before opening its Daily Follow-up workspace.")
@@ -175,11 +227,14 @@ async def open_linked(
         if customer_id
         else None
     )
-    if not customer and not lead:
+    account = None
+    if not customer and not lead and application:
+        account = await db.users.find_one({"_id": ObjectId(application.user_id), "role": "customer", "is_deleted": False}, {"mobile": 1})
+    if not customer and not lead and not account:
         raise NotFoundError("Customer profile not found.")
     if application and customer and customer.get("user_id") != application.user_id:
         raise ForbiddenError("The application customer relationship needs Owner review.")
-    source = customer or (lead.model_dump() if lead else {})
+    source = customer or (lead.model_dump() if lead else account or {})
     if application:
         from app.features.customer.identity_name import current_application_name
         source = {**source, "full_name": await current_application_name(db, application)}
@@ -226,6 +281,8 @@ async def open_linked(
             }
         ],
     }
+    if move:
+        doc["history"].append({"source": "document_collection_moved", "actor_id": actor.require_id(), "at": now, "before": None, "after": {"application_id": application.require_id()}})
     if lead:
         doc["lead_oid"] = ObjectId(lead.require_id())
     if application:
@@ -251,6 +308,8 @@ async def open_linked(
     )
     try:
         async with await db.client.start_session() as session, session.start_transaction():
+            if move:
+                await fence(session)
             result = await db.daily_follow_ups.update_one(
                 {"working_key": key}, {"$setOnInsert": doc}, upsert=True, session=session
             )
@@ -268,4 +327,4 @@ async def open_linked(
     row = await db.daily_follow_ups.find_one({"working_key": key})
     if not row:
         raise ConflictError("The linked record changed. Reload before continuing.")
-    return public(await service.get("follow-ups", str(row["_id"]), actor))
+    return await moved(row)

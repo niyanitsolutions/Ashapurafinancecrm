@@ -381,7 +381,9 @@ async def test_targeted_api_move_readback_and_unauthenticated_denial(
     rejected = await client.post(
         path, headers=owner_headers, json={**request, "require_submitted": False}
     )
-    assert rejected.status_code == 409
+    assert rejected.status_code == 200, rejected.text
+    assert rejected.json()["data"]["id"] == row["id"]
+    assert (await db.applications.find_one({"_id": ObjectId(app.id)}))["status"] == "draft"
 
 
 async def test_insurance_application_cannot_receive_loan_disbursement(team):

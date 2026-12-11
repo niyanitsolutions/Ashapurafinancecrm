@@ -1,3 +1,5 @@
+import { ConfirmDialog } from "@/components/overlays/ConfirmDialog";
+import { apiRequest } from "@/shared/api/client";
 import { ApplicationDisbursementDetails } from "@/features/daily_operations/ApplicationDisbursementDetails";
 import { usePermissions } from "@/features/access_control/usePermissions";
 import { SubmittedApplicationDetails } from "../components/SubmittedApplicationDetails";
@@ -74,7 +76,7 @@ function RejectDocumentModal({
   );
 }
 
-export function StaffApplicationDetailsPage({applicationIdOverride,onClose,onApplicationSaved,onFollowupSaved}: {applicationIdOverride?:string;onClose?:()=>void;onApplicationSaved?:()=>void;onFollowupSaved?:()=>void} = {}) {
+export function StaffApplicationDetailsPage({applicationIdOverride,onClose,onApplicationSaved,onFollowupSaved,workspaceAction=true}: {applicationIdOverride?:string;onClose?:()=>void;onApplicationSaved?:()=>void;onFollowupSaved?:()=>void;workspaceAction?:boolean} = {}) {
   const { applicationId: routeApplicationId } = useParams<{ applicationId: string }>();
   const applicationId = applicationIdOverride || routeApplicationId;
   const embedded = Boolean(applicationIdOverride);
@@ -91,6 +93,9 @@ export function StaffApplicationDetailsPage({applicationIdOverride,onClose,onApp
   const [documents, setDocuments] = useState<ApplicationDocument[]>([]);
   const [employeeId, setEmployeeId] = useState("");
   const [error, setError] = useState<string | null>(null);
+  const [confirmSubmission,setConfirmSubmission]=useState(false);
+  const [submitting,setSubmitting]=useState(false);
+  const submissionLock=useRef(false);
   const [message, setMessage] = useState<string | null>(null);
   const [rejectingDoc, setRejectingDoc] = useState<ApplicationDocument | null>(null);
   const [uploadingFor, setUploadingFor] = useState<string | null>(null);
@@ -207,7 +212,13 @@ export function StaffApplicationDetailsPage({applicationIdOverride,onClose,onApp
 
   return (
     <SimplePageLayout title={application.application_code} backTo={embedded ? undefined : backTo} backLabel={backLabel}>
-      <div className="mb-4"><OpenLinkedFollowUp entity="application" recordId={applicationId} label={fromDocumentCollection ? "Move to Daily Update" : undefined} requireSubmitted={fromDocumentCollection} mode={fromDocumentCollection ? "move" : "navigate"} onSaved={onFollowupSaved || onClose || (fromDocumentCollection ? ()=>navigate("/leads/document-collection",{replace:true}) : undefined)} /></div>
+      {workspaceAction && <div className="mb-4"><OpenLinkedFollowUp entity="application" recordId={applicationId} label={fromDocumentCollection ? "Move to Daily Update" : undefined} mode={fromDocumentCollection ? "move" : "navigate"} onSaved={onFollowupSaved || onClose || (fromDocumentCollection ? ()=>navigate("/leads/document-collection",{replace:true}) : undefined)} /></div>}
+      {application.status === "draft" && canEditDocuments && can("leads:leads","view") && !application.submission_source?.startsWith("partner_") && <Button variant="secondary" disabled={submitting} onClick={()=>setConfirmSubmission(true)}>Mark as Submitted</Button>}
+      <p className="my-3 text-sm">Application status: {application.status === "draft" ? "Draft" : application.status === "submitted" ? "Submitted" : application.status}</p>
+      <ConfirmDialog open={confirmSubmission} title="Mark as Submitted?" message="Review the application details and documents before confirming. Required fields and documents will be validated. Moving to Daily Update remains a separate action." confirmLabel="Mark as Submitted" onClose={()=>{if(!submitting)setConfirmSubmission(false);}} onConfirm={async()=>{
+        if(submissionLock.current)return;submissionLock.current=true;setSubmitting(true);setError(null);
+        try{const saved=await apiRequest<ApplicationDetail>(`/applications/${applicationId}/staff-submit`,{method:"POST"});setApplication(saved);setConfirmSubmission(false);setMessage("Application marked as Submitted.");onApplicationSaved?.();}catch(e){setConfirmSubmission(false);setError(getErrorMessage(e));}finally{submissionLock.current=false;setSubmitting(false);}
+      }}/>
       <ApplicationDisbursementDetails applicationId={applicationId} />
       {message && <p className="mb-4 text-sm text-success">{message}</p>}
       <ErrorBanner message={error || (schemaError ? getErrorMessage(schemaError) : null)} />
@@ -261,7 +272,6 @@ export function StaffApplicationDetailsPage({applicationIdOverride,onClose,onApp
         </div>
       </div>
 
-      {fromDocumentCollection && <div className="my-4"><OpenLinkedFollowUp entity="application" recordId={applicationId} label="Move to Daily Update" requireSubmitted mode="move" onSaved={onFollowupSaved || onClose} /></div>}
       {rejectingDoc && (
         <RejectDocumentModal
           fileName={rejectingDoc.file_name ?? rejectingDoc.document_type_name}
