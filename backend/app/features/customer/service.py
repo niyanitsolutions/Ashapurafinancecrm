@@ -577,7 +577,7 @@ class CustomerService:
         updated = await self._customers.update(customer.require_id(), updates, updated_by=actor.require_id())
         return updated or customer
 
-    async def _create_customer_from_profile(self, payload: CompleteProfileRequest, actor: User, *, converted_from_lead_id: str | None) -> Customer:
+    async def _create_customer_from_profile(self, payload: CompleteProfileRequest, actor: User, *, converted_from_lead_id: str | None, _link_mobile_leads: bool = True) -> Customer:
         existing = await self._customers.find_by_user_id(actor.require_id())
         if existing is not None:
             return existing
@@ -612,7 +612,7 @@ class CustomerService:
             {"_id": to_object_id(actor.require_id()), "registration_method": "mobile_pin"},
             {"_id": 1},
         )
-        if not registration:
+        if not registration and _link_mobile_leads:
             await self._link_existing_leads_to_customer(
                 actor.mobile, customer_id, actor.require_id()
             )
@@ -726,15 +726,14 @@ class CustomerService:
             from uuid import NAMESPACE_URL, uuid5
             payload = payload.model_copy(update={"request_key": str(uuid5(NAMESPACE_URL, f"afs-onboarding:{actor.require_id()}:{payload.product_id}"))})
         form_def = await self._get_or_error_form_definition(payload.product_category, payload.product_id)
-        # Direct PIN applications must inherit only authenticated lead relationships.
+        # Every direct application must inherit only exact account relationships.
         # A same-mobile historical lead must not steal its Document Collection turn.
         initial_assigned_to = None
         if customer:
-            pin_registration = await self._db.users.find_one({"_id": to_object_id(actor.require_id()), "registration_method": "mobile_pin"}, {"_id": 1})
             initial_assigned_to = await self._resolve_initial_assigned_to(
                 actor.mobile, payload.product_category, payload.product_id,
-                linked_user_id=actor.require_id() if pin_registration else None,
-                linked_customer_id=customer.require_id() if pin_registration else None,
+                linked_user_id=actor.require_id(),
+                linked_customer_id=customer.require_id(),
             )
         return await self._create_application(
             user_id=actor.require_id(), customer_id=customer.require_id() if customer else None, lead_id=None,
@@ -861,19 +860,14 @@ class CustomerService:
         return updated or application, rollback_user_id, rollback_customer_id
 
     async def _resolve_initial_assigned_to(self, mobile: str, product_category: str, product_id: str, *, linked_user_id: str | None = None, linked_customer_id: str | None = None) -> str | None:
-        """Seeds a new (Flow 2 / continuing) Application's initial assignment from any
-        pre-existing Lead sharing this customer's mobile and product — same
-        mobile-matching primitive `_link_existing_leads_to_customer` already uses.
-        Without this, a Lead staff already assigned before the customer ever creates an
-        Application would leave that Application unassigned, and the portal's RM display
-        (`get_portal_dashboard`, which already reads `Application.assigned_to` correctly)
-        would incorrectly show "Not yet assigned" until a separate staff re-assignment.
-        Best-effort: a customer with no matching Lead, or none of them assigned, starts
-        unassigned exactly as before this fix — staff can always assign afterward via the
-        existing assign_application/assign_case actions."""
-        for lead in await self._leads.find_by_mobile(mobile):
-            if linked_user_id and (lead.user_id != linked_user_id or lead.customer_id != linked_customer_id):
-                continue
+        """Retain an exact linked owner; phone/product alone never confer ownership."""
+        if not linked_user_id or not linked_customer_id:
+            return None
+        for lead in await self._leads.find_many(
+            {"user_id": linked_user_id, "customer_id": linked_customer_id,
+             "product_category": product_category, "product_id": product_id},
+            limit=1000, sort=[("created_at", -1)],
+        ):
             if lead.product_category == product_category and lead.product_id == product_id and lead.assigned_to:
                 return lead.assigned_to
         return None
@@ -883,6 +877,7 @@ class CustomerService:
         form_definition: ApplicationFormDefinition, actor: User, initial_assigned_to: str | None = None,
         request_key: str | None = None,
         partner_attribution: dict[str, Any] | None = None,
+        _defer_auto_assignment: bool = False,
     ) -> Application:
         from pymongo.errors import DuplicateKeyError
 
@@ -911,7 +906,7 @@ class CustomerService:
         if creation_key:
             existing = await self._applications.find_many({"creation_key": creation_key}, limit=1)
             if existing:
-                if existing[0].auto_assignment_eligible and not existing[0].assigned_to:
+                if not _defer_auto_assignment and existing[0].auto_assignment_eligible and existing[0].assignment_pending and not existing[0].assigned_to:
                     await AutoAssignment(self._db).assign("applications", existing[0].require_id(), actor, source="retry")
                 return await self._applications.find_by_id(existing[0].require_id()) or existing[0]
         code = await generate_id(self._db, IdPrefix.APPLICATION)
@@ -938,7 +933,7 @@ class CustomerService:
         await write_audit_log(
             self._db, event_type=AuditEvent.APPLICATION_STARTED, user_id=actor.require_id(), metadata={"application_id": application_id}
         )
-        if not initial_assigned_to and partner_attribution is None:
+        if not _defer_auto_assignment and not initial_assigned_to and partner_attribution is None:
             from app.features.leads.auto_assignment import AutoAssignment
 
             await self._db.applications.update_one({"_id": to_object_id(application_id), "assigned_to": None},

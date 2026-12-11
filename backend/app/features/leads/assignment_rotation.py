@@ -18,10 +18,10 @@ STREAMS = {"fresh_leads": "sequence", "document_collection": "document_collectio
 
 
 def stream_for(collection: str, row: dict[str, Any]) -> str:
+    """The destination chooses the cursor; product access is checked separately."""
     return (
         "document_collection"
-        if row.get("product_category") == "loan"
-        and (collection == "applications" or row.get("stage") == "document_collection")
+        if collection == "applications" or row.get("stage") == "document_collection"
         else "fresh_leads"
     )
 

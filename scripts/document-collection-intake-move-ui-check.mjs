@@ -71,7 +71,7 @@ try{
   const staff=await context(seed.employeeMobile,width);
   const transferApps=[];
   for(const status of ["draft","submitted"]){
-   const response=await staff.request.post(api+"/staff-customer-intake",{headers:{Authorization:`Bearer ${staff.testAuth.access_token}`},data:{mobile:`97${String(width).padStart(4,"0")}${status==="draft"?"2001":"2002"}`,product_id:seed.businessProductId,request_key:crypto.randomUUID(),form_data:{loan_amount:60000},profile:{full_name:`Transfer ${width} ${status}`}}});
+   const response=await staff.request.post(api+"/staff-customer-intake",{headers:{Authorization:`Bearer ${staff.testAuth.access_token}`},data:{mobile:`97${String(width).padStart(4,"0")}${status==="draft"?"2001":"2002"}`,product_id:seed.businessProductId,assign_to_self:true,request_key:crypto.randomUUID(),form_data:{loan_amount:60000},profile:{full_name:`Transfer ${width} ${status}`}}});
    assert.equal(response.status(),200,await response.text());const app=(await response.json()).data;
    if(status==="submitted"){const result=await owner.request.post(api+`/applications/${app.id}/staff-submit`,{headers:{Authorization:`Bearer ${owner.testAuth.access_token}`}});assert.equal(result.status(),200,await result.text());}
    transferApps.push({...app,status});

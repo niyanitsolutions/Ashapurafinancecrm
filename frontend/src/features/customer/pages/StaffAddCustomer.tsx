@@ -11,7 +11,7 @@ import { ApplicationProfileFields } from "../applicationProfile";
 import { getFormDefinition, type ApplicationDetail, type FormDefinition } from "../api";
 import { ProductSelectionPage } from "./ProductSelectionPage";
 
-export function StaffAddCustomer({onCreated}: {onCreated:(id:string)=>void}) {
+export function StaffAddCustomer({onCreated}: {onCreated:(id:string,canView?:boolean)=>void}) {
   const {role,userId}=useAuth();
   const keyStorage=`afs_staff_intake_${userId}`;
   const [product,setProduct]=useState("");
@@ -20,6 +20,7 @@ export function StaffAddCustomer({onCreated}: {onCreated:(id:string)=>void}) {
   const [profile,setProfile]=useState<Record<string,unknown>>({});
   const [mobile,setMobile]=useState("");
   const [employee,setEmployee]=useState("");
+  const [assignSelf,setAssignSelf]=useState(false);
   const [error,setError]=useState<string | null>(null);
   const [errors,setErrors]=useState<Record<string,string>>({});
   const [busy,setBusy]=useState(false);
@@ -34,13 +35,15 @@ export function StaffAddCustomer({onCreated}: {onCreated:(id:string)=>void}) {
     setErrors(validation);if(Object.keys(validation).length)return;
     lock.current=true;setBusy(true);setError(null);sessionStorage.setItem(keyStorage,requestKey.current);
     try {
-      const app=await apiRequest<ApplicationDetail>("/staff-customer-intake",{method:"POST",body:JSON.stringify({mobile,product_id:product,form_data:data,profile,employee_id:employee || null,request_key:requestKey.current})});
-      sessionStorage.removeItem(keyStorage);onCreated(app.id);
+      const app=await apiRequest<ApplicationDetail & {can_view?:boolean}>("/staff-customer-intake",{method:"POST",body:JSON.stringify({mobile,product_id:product,form_data:data,profile,employee_id:employee || null,...(assignSelf?{assign_to_self:true}:{}),request_key:requestKey.current})});
+      sessionStorage.removeItem(keyStorage);if(app.can_view===false)onCreated(app.id,false);else onCreated(app.id);
     } catch(e){setError(e instanceof Error?e.message:"Unable to create application.");}
     finally{lock.current=false;setBusy(false);}
   }}><fieldset disabled={busy}>
     <FormField label="Customer mobile" type="tel" required pattern="[6-9][0-9]{9}" maxLength={10} value={mobile} onChange={e=>setMobile(e.target.value)}/>
-    {role==="owner" && <EmployeeSelect required activeOnly label="Assign to" value={employee} onChange={setEmployee}/>}
+    {role==="owner" && <EmployeeSelect activeOnly placeholder="Automatic assignment / Unassigned" label="Assign to" value={employee} onChange={setEmployee}/>}
+    {role==="employee" && <label className="mb-4 flex items-center gap-2 text-sm"><input type="checkbox" checked={assignSelf} onChange={e=>setAssignSelf(e.target.checked)}/>Assign to me</label>}
+    <p className="mb-3 text-sm text-textSecondary">Without an explicit assignee, the saved automatic assignment settings apply. If assignment is disabled or no employee is eligible, the application stays unassigned for review.</p>
     <ProductSchemaForm fields={schema.fields} values={data} errors={errors} onChange={(key,value)=>setData(old=>({...old,[key]:value}))}/>
     <RepeatableGroupsForm groups={schema.repeatable_groups || []} values={data} errors={errors} onChange={(key,value)=>setData(old=>({...old,[key]:value}))}/>
     <ApplicationProfileFields staff schema={schema} data={data} values={profile} onChange={(key,value)=>setProfile(old=>({...old,[key]:value}))}/>

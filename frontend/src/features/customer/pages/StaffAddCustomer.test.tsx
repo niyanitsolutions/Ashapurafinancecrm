@@ -29,3 +29,27 @@ it("loads the existing product schema and keeps the request key on an uncertain 
  expect(requests[0].mobile).toBe("9812345678");
  expect(sessionStorage.getItem("afs_staff_intake_employee-user")).toBeNull();
 });
+
+it("uses automatic assignment by default and returns a scoped creation receipt",async()=>{
+ const created=vi.fn();const user=userEvent.setup();vi.mocked(apiRequest).mockResolvedValue({id:"other-owned",assigned_to:"employee-a",can_view:false});
+ render(<QueryClientProvider client={new QueryClient()}><MemoryRouter><StaffAddCustomer onCreated={created}/></MemoryRouter></QueryClientProvider>);
+ await user.click(screen.getByRole("button",{name:"Personal Loan"}));
+ await user.type(await screen.findByLabelText(/Original full name label/),"Automatic Customer");
+ await user.type(screen.getByLabelText("Customer mobile"),"9812345688");
+ expect(screen.getByRole("checkbox",{name:"Assign to me"})).not.toBeChecked();
+ await user.click(screen.getByRole("button",{name:"Save Draft"}));
+ await waitFor(()=>expect(created).toHaveBeenCalledWith("other-owned",false));
+ const body=JSON.parse(vi.mocked(apiRequest).mock.calls[0][1]?.body as string);
+ expect(body.employee_id).toBeNull();expect(body.assign_to_self).toBeUndefined();
+});
+it("preserves an explicit employee self-assignment",async()=>{
+ const created=vi.fn();const user=userEvent.setup();vi.mocked(apiRequest).mockResolvedValue({id:"own-app"});
+ render(<QueryClientProvider client={new QueryClient()}><MemoryRouter><StaffAddCustomer onCreated={created}/></MemoryRouter></QueryClientProvider>);
+ await user.click(screen.getByRole("button",{name:"Personal Loan"}));
+ await user.type(await screen.findByLabelText(/Original full name label/),"Manual Customer");
+ await user.type(screen.getByLabelText("Customer mobile"),"9812345689");
+ await user.click(screen.getByRole("checkbox",{name:"Assign to me"}));
+ await user.click(screen.getByRole("button",{name:"Save Draft"}));
+ await waitFor(()=>expect(created).toHaveBeenCalledWith("own-app"));
+ expect(JSON.parse(vi.mocked(apiRequest).mock.calls[0][1]?.body as string).assign_to_self).toBe(true);
+});
