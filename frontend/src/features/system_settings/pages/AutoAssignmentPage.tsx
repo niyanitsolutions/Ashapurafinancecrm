@@ -13,7 +13,7 @@ import type { AssignmentResult } from "@/features/leads/components/BulkAssignmen
 interface Employee { id: string; name: string; active: boolean }
 interface Settings { enabled: boolean; employee_ids: string[]; version: number; employees: Employee[] }
 interface Draft { enabled: boolean; employee_ids: string[]; version: number }
-interface Decision { id: string; eligible: boolean; reasons: string[] }
+interface Decision { id: string; eligible: boolean; reasons: string[]; identity?: { user_id: string | null; login_linked: boolean; login_available: boolean; employee_active: boolean; verification_status: string } }
 interface Assignment { record_id: string; collection: string; reference?: string; employee_id: string; at: string; sequence: number }
 interface Stream { sequence: number; next_employee_id: string | null; stored_next_employee_id: string | null; employees: Decision[]; last_assignment: Assignment | null; legacy_pending: boolean; continuation?: string }
 interface Status {
@@ -31,6 +31,9 @@ const card = "rounded-card border border-border bg-card p-4 sm:p-5";
 const reasons: Record<string, string> = {
   employee_unavailable: "Employee record unavailable", employee_inactive: "Employee is inactive",
   login_unavailable: "Active login required", employee_login_required: "Employee login required",
+  login_not_linked: "No linked login account", employee_access_disabled: "Employee login access is disabled",
+  employee_identity_conflict: "Employee/login identity mapping requires review", login_identity_invalid: "Login identity is invalid",
+  employee_role_unavailable: "Employee role access is unavailable",
   product_module_view_required: "Required product module access is missing for this scope",
   fresh_view_required: "Fresh Leads viewing access is missing for this scope",
   document_collection_view_required: "Document Collection viewing access is missing for this scope",
@@ -103,6 +106,15 @@ export function AutoAssignmentPage() {
     const decision = live?.streams[stream].employees.find(row => row.id === id);
     return decision ? decision.eligible ? "Eligible" : explain(decision.reasons) : "Eligibility not verified";
   }
+  function identity(id: string) {
+    const account = live?.streams.fresh_leads.employees.find(row => row.id === id)?.identity;
+    if (!account) return <p className="mt-2 text-xs text-textSecondary">Login and verification: not verified</p>;
+    return <div className="mt-2 space-y-1 text-xs text-textSecondary">
+      <p>Employee state: {account.employee_active ? "Active" : "Inactive or unavailable"}</p>
+      <p>Login account: {account.login_linked ? "Linked" : "Not linked"} · {account.login_available ? "Available" : "Unavailable"}</p>
+      <p>Verification: {account.verification_status.replaceAll("_", " ")}</p>
+    </div>;
+  }
   const last = live ? Object.values(live.streams).map(row => row.last_assignment).filter((row): row is Assignment => !!row).sort((a, b) => b.at.localeCompare(a.at))[0] : undefined;
 
   if (!isOwner) return <SimplePageLayout title="Auto Assignment Settings"><p>Only an Owner can manage automatic assignment.</p></SimplePageLayout>;
@@ -143,6 +155,7 @@ export function AutoAssignmentPage() {
                 <div className="flex flex-wrap items-center gap-2"><span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-full bg-orange-50 text-sm font-semibold text-orange-800">{index + 1}</span><span className="min-w-0 flex-1 break-words text-sm font-semibold">{employeeName(id)}</span>
                   <Button size="sm" variant="secondary" aria-label={`Move ${employeeName(id)} up`} disabled={busy || index === 0} onClick={() => move(index, -1)}>Up</Button><Button size="sm" variant="secondary" aria-label={`Move ${employeeName(id)} down`} disabled={busy || index === value.employee_ids.length - 1} onClick={() => move(index, 1)}>Down</Button>
                 </div>
+                {identity(id)}
                 <p className="mt-2 text-xs text-textSecondary">Fresh Leads: {eligibility(id, "fresh_leads")}</p><p className="mt-1 text-xs text-textSecondary">Document Collection: {eligibility(id, "document_collection")}</p>
                 {!settings.data?.employee_ids.includes(id) && <p className="mt-1 text-xs text-textSecondary">Not in the saved pool yet. Eligibility will be verified after saving.</p>}
               </li>)}

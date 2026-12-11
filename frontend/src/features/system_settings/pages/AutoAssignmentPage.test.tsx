@@ -27,6 +27,31 @@ function diagnosticFixture() {
 }
 
 describe("Backend assignment diagnostics", () => {
+  it("shows linked available employee access separately from pending verification and workflow permissions", async () => {
+    const data = diagnosticFixture();
+    const account = { user_id: "user-one", login_linked: true, login_available: true, employee_active: true, verification_status: "pending_verification" };
+    Object.assign(data.status.streams.fresh_leads, { employees: [{ id: "one", eligible: true, reasons: [], identity: account }] });
+    Object.assign(data.status.streams.document_collection.employees[0], { identity: account });
+    api.mockImplementation(async path => path.includes("/status?") ? data.status : path.endsWith("auto-assignment") ? data.settings : { items: [], total: 0 });
+    mount();
+    expect(await screen.findByText("Login account: Linked · Available")).toBeVisible();
+    expect(screen.getByText("Verification: pending verification")).toBeVisible();
+    expect(screen.getByText("Fresh Leads: Eligible")).toBeVisible();
+    expect(screen.getByText("Document Collection: Customer viewing access is missing for this scope")).toBeVisible();
+    expect(screen.queryByText(/Employee login required/)).not.toBeInTheDocument();
+  });
+  it("explains a disabled employee login without confusing it with verification", async () => {
+    const data = diagnosticFixture();
+    const decision = { id: "one", eligible: false, reasons: ["employee_access_disabled"], identity: { user_id: "user-one", login_linked: true, login_available: false, employee_active: true, verification_status: "verified" } };
+    Object.assign(data.status.streams.fresh_leads, { employees: [decision] });
+    Object.assign(data.status.streams.document_collection, { employees: [decision] });
+    api.mockImplementation(async path => path.includes("/status?") ? data.status : path.endsWith("auto-assignment") ? data.settings : { items: [], total: 0 });
+    mount();
+    expect(await screen.findByText("Login account: Linked · Unavailable")).toBeVisible();
+    expect(screen.getByText("Verification: verified")).toBeVisible();
+    expect(screen.getByText("Fresh Leads: Employee login access is disabled")).toBeVisible();
+    expect(screen.getByText("Document Collection: Employee login access is disabled")).toBeVisible();
+  });
   it("requires review of an unproven legacy cursor without claiming the pool is duplicated", async () => {
     const data = diagnosticFixture();
     Object.assign(data.status, { configuration_errors: ["legacy_cursor_review_required"] });

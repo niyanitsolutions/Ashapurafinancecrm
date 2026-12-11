@@ -27,7 +27,7 @@ try {
     if (index === 0) {
       await page.getByText(/The saved employee pool contains duplicate IDs/).waitFor();
       await documentCard.getByText("No available assignee", { exact: true }).waitFor();
-      await page.screenshot({ path: "docs/screenshots/auto-assignment-final/owner-invalid-pool-390.png", fullPage: true });
+      if (process.env.AFS_EMPLOYEE_IDENTITY_BROWSER !== "1") await page.screenshot({ path: "docs/screenshots/auto-assignment-final/owner-invalid-pool-390.png", fullPage: true });
       const lucky = page.getByRole("checkbox", { name: "Lucky Kumar", exact: true });
       await lucky.setChecked(false); await lucky.setChecked(true);
       const saving = page.waitForResponse(response => response.url().endsWith("/leads/auto-assignment") && response.request().method() === "PUT");
@@ -38,6 +38,13 @@ try {
     }
     await documentCard.getByText(nextName, { exact: true }).waitFor();
     await freshCard.getByText(nextName, { exact: true }).waitFor();
+    if (process.env.AFS_EMPLOYEE_IDENTITY_BROWSER === "1") {
+      await page.getByText("Verification: pending verification", { exact: true }).waitFor();
+      assert.equal(await page.getByText("Login account: Linked · Available", { exact: true }).count(), 2);
+      assert.equal(await page.getByText("Fresh Leads: Eligible", { exact: true }).count(), 2);
+      assert.equal(await page.getByText("Document Collection: Eligible", { exact: true }).count(), 2);
+      assert.equal(await page.getByText(/Employee login required/).count(), 0);
+    }
     for (const [name, order] of [["Lucky Kumar", [seed.pool[1], seed.pool[0]]], ["Anand", seed.pool]]) {
       await page.getByRole("button", { name: `Move ${name} up`, exact: true }).click();
       await page.getByText("Unsaved changes", { exact: true }).waitFor();
@@ -63,7 +70,7 @@ try {
     await page.getByLabel("Eligibility context", { exact: true }).selectOption("loan");
     await documentCard.getByText(nextName, { exact: true }).waitFor();
     assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true);
-    await page.screenshot({ path: `docs/screenshots/auto-assignment-final/owner-${width}.png`, fullPage: true });
+    if (process.env.AFS_EMPLOYEE_IDENTITY_BROWSER !== "1") await page.screenshot({ path: `docs/screenshots/auto-assignment-final/owner-${width}.png`, fullPage: true });
     await page.getByRole("button", { name: /Historical \/ unmarked \(/ }).click();
     const historical = page.getByRole("link", { name: `Open lead ${seed.reviewId}`, exact: true });
     await historical.waitFor();

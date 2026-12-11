@@ -4,9 +4,12 @@ from typing import Any
 
 from bson import ObjectId
 from motor.motor_asyncio import AsyncIOMotorDatabase
+from pydantic import ValidationError
 
+from app.core.exceptions import UnauthorizedError
 from app.features.access_control.permission_engine import PermissionEngine
 from app.features.auth.models import User
+from app.features.auth.role_context import effective_user
 from app.features.leads.constants import PRODUCT_CATEGORY_MODULE
 
 
@@ -54,12 +57,12 @@ async def eligible_record(
 async def employee_eligibility(
     db: AsyncIOMotorDatabase[Any], ids: list[str], row: dict[str, Any], collection: str
 ) -> list[dict[str, Any]]:
-    """Explain the existing policy; never grant access or substitute login IDs."""
+    """Use the authenticated employee role context; never grant or infer identity."""
     employees = {
         str(e["_id"]): e
         async for e in db.employees.find(
             {"_id": {"$in": [ObjectId(e) for e in ids if ObjectId.is_valid(e)]}},
-            {"user_id": 1, "status": 1, "is_deleted": 1},
+            {"user_id": 1, "status": 1, "is_deleted": 1, "onboarding.status": 1},
         )
     }
     users = {
@@ -89,20 +92,55 @@ async def employee_eligibility(
     decisions = []
     for eid in ids:
         employee = employees.get(eid)
-        login = users.get(employee.get("user_id")) if employee else None
+        uid = str(employee.get("user_id", "")) if employee else ""
+        login = users.get(uid)
+        user = None
         reasons = []
         if not employee or employee.get("is_deleted"):
             reasons.append("employee_unavailable")
         elif employee.get("status") != "active":
             reasons.append("employee_inactive")
-        if not login or login.get("is_deleted") or login.get("status") != "active":
+        identity = {
+            "user_id": str(login["_id"]) if login else None,
+            "login_linked": bool(login),
+            "login_available": False,
+            "employee_active": bool(
+                employee and not employee.get("is_deleted") and employee.get("status") == "active"
+            ),
+            "verification_status": ((employee or {}).get("onboarding") or {}).get("status")
+            or "not_recorded",
+        }
+        if not login:
+            reasons.append("login_not_linked")
+        elif login.get("is_deleted") or login.get("status") != "active":
             reasons.append("login_unavailable")
-        elif login.get("role") != "employee":
-            reasons.append("employee_login_required")
+        else:
+            # Authorization resolves profiles by this exact string user_id. Reject
+            # ambiguous/stale links rather than borrow another employee's grants.
+            links = (
+                await db.employees.find({"user_id": uid, "is_deleted": False}, {"_id": 1})
+                .limit(2)
+                .to_list(2)
+            )
+            if len(links) != 1 or str(links[0]["_id"]) != eid:
+                reasons.append("employee_identity_conflict")
+            elif login.get("role") in {"customer", "referral_partner"} and not (
+                login.get("employee_access") or {}
+            ).get("enabled"):
+                reasons.append("employee_access_disabled")
+            else:
+                try:
+                    user = await effective_user(db, User.model_validate(login), "employee")
+                    identity["login_available"] = True
+                except UnauthorizedError:
+                    if "employee_inactive" not in reasons:
+                        reasons.append("employee_role_unavailable")
+                except ValidationError:
+                    reasons.append("login_identity_invalid")
         if not module:
             reasons.append("unsupported_product_category")
         if not reasons:
-            user = User.model_validate(login)
+            assert user is not None
             scope = {"branch_id": row.get("branch_id"), "department_id": row.get("department_id")}
             checks = [
                 (module, "applications", "product_module_view_required"),
@@ -115,7 +153,9 @@ async def employee_eligibility(
                     user, module=check_module, resource=check_resource, action="view", **scope
                 ):
                     reasons.append(reason)
-        decisions.append({"id": eid, "eligible": not reasons, "reasons": reasons})
+        decisions.append(
+            {"id": eid, "eligible": not reasons, "reasons": reasons, "identity": identity}
+        )
     return decisions
 
 
