@@ -189,7 +189,7 @@ async def test_inactive_employee_and_failed_assignment_recovery(team):
     lead = await make_lead(team, 1)
     assert lead.assigned_to is None and lead.stage == "fresh"
     row = await db.leads.find_one({"_id": ObjectId(lead.require_id())})
-    assert row["assignment_error"] == "assignment_unavailable"
+    assert row["assignment_error"] == "no_eligible_employee"
     for _ in range(4):
         await service.recover()
     assert (await db.leads.find_one({"_id": row["_id"]}))["assignment_attempts"] == 3
@@ -234,7 +234,7 @@ async def test_manual_ownership_and_replayed_outbox_are_preserved(team):
 
 async def test_employee_creator_is_unassigned_when_rotation_disabled_and_owner_controls_are_forbidden(team):
     db, _, employees, master = team
-    employee, user = employees[0]
+    _employee, user = employees[0]
     lead = await LeadService(db).create_lead(
         CreateLeadRequest(**_lead_payload(master)), user
     )

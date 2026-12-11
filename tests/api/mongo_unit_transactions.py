@@ -4,13 +4,26 @@ This deliberately does not emulate MongoDB locking, write concern or rollback. T
 that assert atomicity/concurrency must use the disposable replica-set fixtures.
 """
 
+import asyncio
 from functools import wraps
+from weakref import WeakKeyDictionary
 
 import mongomock
 from mongomock_motor import AsyncMongoMockClient
 
+_locks = WeakKeyDictionary()
+
 
 class UnitSession:
+    def __init__(self, lock):
+        self.lock = lock
+
+    async def with_transaction(self, callback, **kwargs):
+        # Only serialize mock callbacks. Rollback/commit guarantees are never
+        # inferred from this adapter; fault and concurrency suites use real replicas.
+        async with self.lock:
+            return await callback(self)
+
     async def __aenter__(self):
         return self
 
@@ -23,7 +36,7 @@ class UnitSession:
 
 def enable_unit_sessions(monkeypatch):
     async def start_session(self):
-        return UnitSession()
+        return UnitSession(_locks.setdefault(self, asyncio.Lock()))
 
     monkeypatch.setattr(
         AsyncMongoMockClient, "start_session", start_session, raising=False

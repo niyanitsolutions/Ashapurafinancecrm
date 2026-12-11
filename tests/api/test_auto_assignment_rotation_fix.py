@@ -548,6 +548,13 @@ async def test_real_rotation_browser(intake_context, mock_redis):
         await document(index)
     snapshots = await verify_records(intake_context, pool, 7, 7)
     client, db, owner, employees, _headers, _payload, _ = intake_context
+    historical = Lead(
+        lead_code="BROWSER-REVIEW", full_name="Historical review only", mobile="9899100000",
+        source_id=str(ObjectId()), product_category="loan", product_id=_payload["product_id"],
+        auto_assignment_eligible=True, assignment_pending=False,
+    )
+    historical_id = (await db.leads.insert_one(historical.model_dump(exclude={"id"}))).inserted_id
+    historical_before = await db.leads.find_one({"_id": historical_id})
     await db.loan_products.update_one(
         {"_id": ObjectId(_payload["product_id"])},
         {"$set": {"name": "Rotation Personal Loan"}},
@@ -567,6 +574,8 @@ async def test_real_rotation_browser(intake_context, mock_redis):
     seed = {
         "ownerMobile": owner.mobile,
         "pool": pool,
+        "poolNames": [next(e.display_name for e, _ in employees if e.require_id() == eid) for eid in pool],
+        "reviewId": str(historical_id),
         "fresh": [display(row) for row in snapshots["leads"]],
         "documents": [
             dict(display(row), name=f"Rotation Applicant {index}")
@@ -608,12 +617,16 @@ async def test_real_rotation_browser(intake_context, mock_redis):
         assert (await rotation.settings())["sequence"] == 7
         assert (await rotation.settings())["document_collection_sequence"] == 10
         added = (
-            await db.applications.find({"submission_source": "staff_assisted"})
+            await db.applications.find({"submission_source": "staff_assisted", "assignment_origin": "automatic"})
             .sort("assignment_sequence", -1)
             .to_list(None)
         )
         assert [row["assignment_sequence"] for row in added] == [-8, -9, -10]
         assert [row["assigned_to"] for row in added] == [pool[1], pool[0], pool[1]]
+        assert await db.leads.find_one({"_id": historical_id}) == historical_before
+        manual = await db.applications.find({"submission_source": "staff_assisted", "assignment_origin": {"$ne": "automatic"}}).to_list(None)
+        assert len(manual) == 3
+        assert all(row["assigned_to"] == pool[0] and row.get("assignment_sequence") is None for row in manual)
     finally:
         if process and process.returncode is None:
             process.kill()

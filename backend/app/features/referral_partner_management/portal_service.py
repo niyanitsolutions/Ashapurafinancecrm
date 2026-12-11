@@ -417,6 +417,7 @@ class PartnerPortalService:
                 if row["status"] == "draft":
                     await canonical.submit_application(application_id, SubmitApplicationRequest(), user)
                 else:
+                    await AutoAssignment(bound).assign("applications", application_id, user)
                     await canonical._ensure_submitted_case(Application.model_validate(row))
             await audit(bound, session, actor, "partner_referral_reviewed" if payload.action == "review" else "partner_referral_released", partner_id=attribution["partner_id"], application_id=application_id, referral_id=attribution["referral_id"])
             if payload.action == "submit_to_afs":

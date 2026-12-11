@@ -2,7 +2,6 @@
 
 import hashlib
 import logging
-from datetime import timedelta
 from typing import Any
 
 from bson import ObjectId
@@ -14,8 +13,7 @@ from pymongo.errors import PyMongoError
 from app.constants.roles import OWNER
 from app.core.exceptions import ConflictError, ForbiddenError, ValidationError
 from app.features.auth.models import User
-from app.features.leads.assignment_policy import eligible_record, intake_filter
-from app.features.leads.assignment_rotation import STREAMS, Rotation
+from app.features.leads.assignment_rotation import STREAMS
 from app.shared.audit_log import write_audit_log
 from app.utils.datetime import utc_now
 
@@ -154,117 +152,41 @@ class AutoAssignment:
             {"_id": oid}, {"$setOnInsert": notification.model_dump(exclude={"id"})}, upsert=True
         )
 
-    async def assign(self, collection: str, record_id: str, actor: User, *, source: str = "auto") -> None:
-        """Claim intake, settle its independent cursor journal, deliver its event.
+    async def assign(self, collection: str, record_id: str, actor: User, *, source: str = "auto") -> dict[str, Any]:
+        """Stable intake API; the transactional allocator alone selects employees."""
+        from app.features.employee_transfers.transaction import TransactionDB
+        from app.features.leads.assignment_engine import AssignmentEngine
+        from app.features.referral_partner_management.session_db import PartnerSessionDB
 
-        Only a committed source receipt consumes a rotation turn. Durable pending
-        operations are recoverable on standalone Mongo without a global cursor lock.
-        Intake is retained and recoverable if assignment or event delivery fails.
-        """
         if collection not in {"leads", "applications"}:
             raise ValueError("Unsupported assignment collection")
-        records = self.db[collection]
-        token = str(ObjectId())
-        now = utc_now()
-        claimed = False
+        engine = AssignmentEngine(self)
         try:
-            current = await records.find_one({"_id": ObjectId(record_id), "is_deleted": False})
-            if not current or current.get("assigned_to") or not await eligible_record(self.db, collection, current):
-                return
-            if collection == "applications":
-                linked = await self.db.leads.find_one({"_id": ObjectId(current["lead_id"]), "is_deleted": False}, {"assigned_to": 1}) if current.get("lead_id") else None
-                case = await self.db.application_workflows.find_one({"application_id": record_id, "case_type": "loan", "is_deleted": False}, {"assigned_to": 1})
-                inherited = (linked or {}).get("assigned_to") or (case or {}).get("assigned_to")
-                if inherited:
-                    await records.update_one({"_id": current["_id"], "assigned_to": None, "version": current.get("version", 1), "assignment_event_pending": {"$exists": False}},
-                        {"$set": {"assigned_to": inherited, "assignment_origin": "linked", "auto_assignment_eligible": False,
-                            "assignment_event_pending": {"employee_id": inherited, "sequence": f"linked:{record_id}", "source": source,
-                                "actor_id": actor.require_id(), "at": now}}, "$inc": {"version": 1}})
-                    await self.deliver_event(collection, record_id)
-                    return
-            settings = await self.settings()
-            if not settings["enabled"]:
-                if await records.find_one(
-                    {
-                        "_id": ObjectId(record_id),
-                        "assigned_to": None,
-                        "is_deleted": False,
-                        "auto_assignment_eligible": True,
-                    },
-                    {"_id": 1},
-                ):
-                    async for owner in self.db.users.find(
-                        {"role": OWNER, "status": "active", "is_deleted": False}, {"_id": 1}
-                    ):
-                        await self.notify(
-                            f"unassigned:{collection}:{record_id}",
-                            str(owner["_id"]),
-                            "lead" if collection == "leads" else "application",
-                            record_id,
-                            True,
-                        )
-                return
-            if current.get("assignment_event_pending"):
-                await self.deliver_event(collection, record_id)
-            row = await records.find_one_and_update(
-                {
-                    "_id": ObjectId(record_id),
-                    "is_deleted": False,
-                    "assigned_to": None,
-                    "auto_assignment_eligible": True,
-                    **intake_filter(collection),
-                    "assignment_event_pending": {"$exists": False},
-                    "$or": [
-                        {"assignment_lease_until": {"$exists": False}},
-                        {"assignment_lease_until": {"$lte": now}},
-                    ],
-                },
-                {
-                    "$set": {
-                        "assignment_token": token,
-                        "assignment_lease_until": now + timedelta(minutes=2),
-                        "assignment_pending": True,
-                    },
-                    "$inc": {"assignment_attempts": 1},
-                },
-                return_document=ReturnDocument.AFTER,
-            )
-            if not row:
-                return
-            claimed = True
-            await Rotation(self).assign(collection, row, actor, source)
-            assigned = await records.find_one({"_id": row["_id"]})
-            if not assigned or not assigned.get("assigned_to"):
-                raise ValidationError("Assignment is unavailable; the turn was not consumed.")
-            await self.deliver_event(collection, record_id)
-        except Exception:  # noqa: BLE001 -- intake must survive assignment/notification failures
-            # Fixed error code: database/validation exceptions can include personal data.
+            await self.deliver_event(collection, record_id)  # compatible old outbox recovery
+            result = await engine.assign(collection, record_id, actor, source)
+        except Exception:
+            if isinstance(self.db, (PartnerSessionDB, TransactionDB)):
+                raise
+            # The allocation transaction has rolled back. Preserve the committed
+            # intake and its new-engine token for bounded recovery / Owner review.
             try:
-                result = await records.update_one(
-                    {"_id": ObjectId(record_id), "assignment_token": token, "assigned_to": None},
-                    {
-                        "$set": {
-                            "assignment_error": "assignment_unavailable",
-                            "assignment_pending": True,
-                        },
-                        "$unset": {"assignment_lease_until": ""},
-                    },
+                await self.db[collection].update_one(
+                    {"_id": ObjectId(record_id), "assigned_to": None, "auto_assignment_eligible": True},
+                    {"$set": {"assignment_pending": True, "assignment_error": "assignment_unavailable"}},
                 )
-                if claimed and result.modified_count:
-                    async for owner in self.db.users.find(
-                        {"role": OWNER, "status": "active", "is_deleted": False}, {"_id": 1}
-                    ):
-                        await self.notify(
-                            f"failed:{collection}:{record_id}",
-                            str(owner["_id"]),
-                            "lead" if collection == "leads" else "application",
-                            record_id,
-                            True,
-                        )
             except PyMongoError:
-                logging.getLogger(__name__).warning(
-                    "Assignment recovery deferred; original CRM record retained."
-                )
+                logging.getLogger(__name__).warning("Assignment review deferred; original intake retained.")
+            result = {"status": "review", "reason": "assignment_unavailable"}
+        if result["status"] == "review":
+            try:
+                async for owner in self.db.users.find({"role": OWNER, "status": "active", "is_deleted": False}, {"_id": 1}):
+                    await self.notify(f"failed:{collection}:{record_id}", str(owner["_id"]),
+                                      "lead" if collection == "leads" else "application", record_id, True)
+            except PyMongoError:
+                if isinstance(self.db, (PartnerSessionDB, TransactionDB)):
+                    raise
+                logging.getLogger(__name__).warning("Assignment review notification deferred.")
+        return result
 
     async def deliver_event(self, collection: str, record_id: str) -> None:
         row = await self.db[collection].find_one(
@@ -349,7 +271,11 @@ class AutoAssignment:
         )
 
     async def recover(self) -> dict[str, int]:
-        await Rotation(self).recover()
+        from app.features.leads.assignment_engine import AssignmentEngine
+        try:
+            await AssignmentEngine(self).reconcile_legacy()
+        except PyMongoError:
+            logging.getLogger(__name__).warning("Legacy assignment state requires transaction-capable Owner review.")
         counts = {"retried": 0, "events": 0}
         owner = await self.db.users.find_one(
             {"role": OWNER, "status": "active", "is_deleted": False}
@@ -371,6 +297,7 @@ class AutoAssignment:
                             "assigned_to": None,
                             "auto_assignment_eligible": True,
                             "assignment_pending": True,
+                            "assignment_token": {"$regex": "^atomic:"},
                             "$or": [
                                 {"assignment_attempts": {"$exists": False}},
                                 {"assignment_attempts": {"$lt": 3}},

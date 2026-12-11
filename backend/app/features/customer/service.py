@@ -1683,6 +1683,13 @@ class CustomerService:
         if application.lead_id:
             await self._log_lead_timeline(application.lead_id, "application_submitted" if _staff_actor else LeadTimelineEvent.CUSTOMER_SUBMITTED_APPLICATION, {"application_id": application_id, **({"employee_user_id": _staff_actor.require_id()} if _staff_actor else {})})
 
+        if (updated.partner_attribution and updated.partner_attribution.get("released_at")
+                and updated.auto_assignment_eligible and updated.assignment_pending):
+            # A newly submitted/released referral enters intake here, exactly once.
+            from app.features.leads.auto_assignment import AutoAssignment
+
+            await AutoAssignment(self._db).assign("applications", updated.require_id(), actor)
+            updated = await self._applications.find_by_id(updated.require_id()) or updated
         await self._ensure_submitted_case(updated)
         return await self._applications.find_by_id(application_id) or updated
 
@@ -1694,18 +1701,8 @@ class CustomerService:
         from pymongo.errors import DuplicateKeyError
 
         from app.features.customer.submitted_identity import enrich_submitted_identity
-        from app.features.leads.auto_assignment import AutoAssignment
-
         await enrich_submitted_identity(self._db, application)
-        if not application.assigned_to:
-            await self._db.applications.update_one(
-                {"_id": to_object_id(application.require_id()), "assigned_to": None,
-                 "auto_assignment_eligible": {"$exists": False}},
-                {"$set": {"auto_assignment_eligible": True}})
-            actor = await self._users.find_by_id(application.user_id)
-            if actor is not None:
-                await AutoAssignment(self._db).assign("applications", application.require_id(), actor)
-                application = await self._applications.find_by_id(application.require_id()) or application
+        # Case reconciliation is never an assignment intake or historical retry.
 
         try:
             if application.product_category == "loan":

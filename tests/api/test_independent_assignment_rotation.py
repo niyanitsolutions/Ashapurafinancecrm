@@ -246,8 +246,23 @@ async def standalone_db():
                 await process.wait()
 
 
-async def test_real_concurrent_both_streams_and_duplicate_requests(standalone_db):
-    db = standalone_db
+@pytest.fixture
+async def rotation_replica_db(monkeypatch):
+    if os.environ.get("AFS_ROTATION_MONGO_CHECK") != "1":
+        pytest.skip("Opt-in disposable replica rotation checks")
+    from test_partner_account_creation_mongo import partner_replica_db
+
+    monkeypatch.setenv("AFS_PARTNER_MONGO_CHECK", "1")
+    generator = partner_replica_db.__wrapped__()
+    database = await anext(generator)
+    try:
+        yield database
+    finally:
+        await generator.aclose()
+
+
+async def test_real_concurrent_both_streams_and_duplicate_requests(rotation_replica_db):
+    db = rotation_replica_db
     service, owner, _, pool = await setup(db)
     fresh = [await intake(db, "leads", i) for i in range(18)]
     documents = [await intake(db, "applications", i) for i in range(18)]
@@ -300,9 +315,9 @@ async def test_real_concurrent_both_streams_and_duplicate_requests(standalone_db
 
 
 async def test_real_write_failures_and_commit_recovery_without_skips(
-    standalone_db, monkeypatch
+    rotation_replica_db, monkeypatch
 ):
-    db = standalone_db
+    db = rotation_replica_db
     service, owner, _, pool = await setup(db)
     original_update = AsyncIOMotorCollection.update_one
     original_finish = AsyncIOMotorCollection.find_one_and_update
@@ -340,12 +355,19 @@ async def test_real_write_failures_and_commit_recovery_without_skips(
     assert second["assigned_to"] == pool[0] and second["assignment_sequence"] == 1
     failing["after"] = True
     third = await assign(service, owner, "leads", 2)
+    # A failed source write is inside the transaction now: neither ownership nor
+    # the cursor is committed. Explicit retry uses the same next employee.
+    assert third["assigned_to"] is None
+    assert (await service.settings())["sequence"] == 1
+    await service.assign("leads", str(third["_id"]), owner, source="retry")
+    third = await db.leads.find_one({"_id": third["_id"]})
     assert third["assigned_to"] == pool[1]
     await Rotation(AutoAssignment(db)).recover()
     assert (await service.settings())["sequence"] == 2
     failing["finish"] = True
     fourth = await assign(service, owner, "leads", 3)
-    assert fourth["assigned_to"] == pool[2]
+    assert fourth["assigned_to"] is None
+    assert (await service.settings())["sequence"] == 2
     # No other module has to acquire or recover the stuck Fresh cursor.
     document = await assign(service, owner, "applications", 0)
     assert document["assigned_to"] == pool[0]
@@ -355,9 +377,9 @@ async def test_real_write_failures_and_commit_recovery_without_skips(
 
 
 async def test_real_delayed_writer_is_fenced_after_cancelled_turn(
-    standalone_db, monkeypatch
+    rotation_replica_db, monkeypatch
 ):
-    db = standalone_db
+    db = rotation_replica_db
     service, owner, _, pool = await setup(db)
     entered, release = asyncio.Event(), asyncio.Event()
     first = await intake(db, "leads", 0)

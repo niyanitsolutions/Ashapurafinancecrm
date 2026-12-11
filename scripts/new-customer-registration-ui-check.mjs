@@ -116,7 +116,11 @@ try {
   await page.getByText(name,{exact:true}).first().waitFor();
   assert.deepEqual(errors,[]);
   console.log(`PASS ${width}px: OTP → products → draft/resume → submit → populated profile → another loan → existing account/login → assigned Employee view`);
-  if(collectionContext) await collectionContext.close();
+  if(collectionContext) {
+    await collectionContext.unrouteAll({behavior:"wait"});
+    await collectionContext.close();
+  }
+  await context.unrouteAll({behavior:"wait"});
   await context.close();
  }
 } catch(error) { console.error("Failed route:",activePage?.url()); await activePage?.screenshot({path:"frontend/node_modules/.cache/new-registration-failure.png",fullPage:true}).catch(()=>{}); throw error; } finally { await browser.close(); }
