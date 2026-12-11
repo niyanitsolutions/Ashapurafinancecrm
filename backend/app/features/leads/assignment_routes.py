@@ -5,6 +5,7 @@ from typing import Annotated, Any, Literal
 from bson import ObjectId
 from fastapi import APIRouter, Depends, Query
 from motor.motor_asyncio import AsyncIOMotorDatabase
+from pydantic import BaseModel, ConfigDict, Field
 
 from app.config.database import get_database
 from app.core.exceptions import ConflictError, NotFoundError
@@ -18,6 +19,46 @@ from app.features.leads.auto_assignment import AssignmentSettings, AutoAssignmen
 router = APIRouter(prefix="/auto-assignment", tags=["auto-assignment"])
 Db = Annotated[AsyncIOMotorDatabase[Any], Depends(get_database)]
 Actor = Annotated[User, Depends(get_current_active_user)]
+
+
+class RedistributionConfirmation(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    preview_hash: str = Field(pattern=r"^[a-f0-9]{64}$")
+    confirm: Literal[True]
+
+
+@router.get("/redistribution/preview")
+async def redistribution_preview(db: Db, actor: Actor) -> ApiResponse:
+    from app.features.leads.redistribution import Redistribution
+
+    return ApiResponse.ok(await Redistribution(db).preview(actor))
+
+
+@router.post("/redistribution/confirm")
+async def redistribution_confirm(
+    payload: RedistributionConfirmation, db: Db, actor: Actor
+) -> ApiResponse:
+    from app.features.leads.redistribution import Redistribution
+
+    return ApiResponse.ok(await Redistribution(db).confirm(actor, payload.preview_hash))
+
+
+@router.post("/redistribution/step")
+async def redistribution_step(
+    payload: RedistributionConfirmation, db: Db, actor: Actor
+) -> ApiResponse:
+    from app.features.leads.redistribution import Redistribution
+
+    return ApiResponse.ok(await Redistribution(db).step(actor, payload.preview_hash))
+
+
+@router.get("/redistribution")
+async def redistribution_status(db: Db, actor: Actor) -> ApiResponse:
+    from app.features.leads.redistribution import RUN, Redistribution
+
+    owner_only(actor)
+    job = await db.assignment_redistribution_runs.find_one({"_id": RUN})
+    return ApiResponse.ok(Redistribution.public(job) if job else None)
 
 
 @router.get("")

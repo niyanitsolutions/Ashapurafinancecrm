@@ -106,12 +106,13 @@ async def open_linked(
                 "Existing historical follow-up references this Application. Ask the Owner to review it before opening a new workspace; no duplicate was created."
             )
     async def fence(session):
-        changed = await db.applications.update_one(
+        source = application or lead
+        changed = await db["applications" if application else "leads"].update_one(
             {
-                "_id": ObjectId(application.require_id()),
+                "_id": ObjectId(source.require_id()),
                 "is_deleted": False,
-                "assigned_to": application.assigned_to,
-                "version": application.version,
+                "assigned_to": source.assigned_to,
+                "version": source.version,
             },
             {"$inc": {"version": 1}},
             session=session,
@@ -308,8 +309,9 @@ async def open_linked(
     )
     try:
         async with await db.client.start_session() as session, session.start_transaction():
-            if move:
-                await fence(session)
+            # A newly linked workspace must not commit an ownership snapshot
+            # concurrently superseded by assignment or one-time redistribution.
+            await fence(session)
             result = await db.daily_follow_ups.update_one(
                 {"working_key": key}, {"$setOnInsert": doc}, upsert=True, session=session
             )

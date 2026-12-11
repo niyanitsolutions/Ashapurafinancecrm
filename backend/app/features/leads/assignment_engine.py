@@ -293,6 +293,11 @@ class AssignmentEngine:
             )
             if changed.modified_count != 1:
                 raise ConflictError("Linked assignment changed concurrently.")
+        from app.features.daily_operations.ownership_sync import sync_source
+
+        await sync_source(db, collection, rid)
+        if collection == "applications" and row.get("lead_id"):
+            await sync_source(db, "leads", row["lead_id"])
         next_id = settings["employee_ids"][
             (settings["employee_ids"].index(selected) + 1) % len(settings["employee_ids"])
         ]

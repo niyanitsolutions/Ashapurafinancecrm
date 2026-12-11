@@ -613,6 +613,15 @@ async def correction(
     # A supported replica-set transaction is mandatory; there is no partial-write fallback.
     try:
         async with await db.client.start_session() as session, session.start_transaction():
+            if source == "identity_link" and after.get("application_id"):
+                fenced = await db.applications.update_one(
+                    {"_id": ObjectId(after["application_id"]), "is_deleted": False,
+                     "assigned_to": row.get("assigned_to"), "customer_id": after.get("customer_id"),
+                     "user_id": after.get("user_id")},
+                    {"$inc": {"version": 1}}, session=session,
+                )
+                if fenced.matched_count != 1:
+                    raise ConflictError("Application ownership changed. Review the link again.")
             updated = await db.daily_follow_ups.update_one(
                 {"_id": row["_id"], "version": row["version"], "is_deleted": False},
                 update,

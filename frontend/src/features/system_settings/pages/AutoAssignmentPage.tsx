@@ -9,6 +9,7 @@ import { usePermissions } from "@/features/access_control/usePermissions";
 import { apiRequest } from "@/shared/api/client";
 import { formatISTDateTime } from "@/shared/dateFormat";
 import type { AssignmentResult } from "@/features/leads/components/BulkAssignmentModal";
+import { DocumentRedistribution } from "./DocumentRedistribution";
 
 interface Employee { id: string; name: string; active: boolean }
 interface Settings { enabled: boolean; employee_ids: string[]; version: number; employees: Employee[] }
@@ -120,6 +121,7 @@ export function AutoAssignmentPage() {
   if (!isOwner) return <SimplePageLayout title="Auto Assignment Settings"><p>Only an Owner can manage automatic assignment.</p></SimplePageLayout>;
   return <SimplePageLayout title="Auto Assignment Settings" subtitle="One saved employee order. Two independent rotations. Existing owners stay in place.">
     <div className="min-w-0 space-y-5">
+      <DocumentRedistribution employeeName={id => employeeName(id)} />
       <ErrorBanner message={error ?? (settings.error ?? pending.error ?? history.error)?.message ?? null} />
       {status.error && <ErrorBanner message={`Assignment status unavailable: ${status.error.message}. Saved settings do not confirm service health.`} />}
       {live?.configuration_errors?.map(code => <ErrorBanner key={code} message={code === "duplicate_employee_ids" ? "The saved employee pool contains duplicate IDs. Deselect the repeated employee, select them once, and save. Automatic allocation is paused for this invalid pool; existing owners and cursors are preserved." : "A legacy rotation position has no verifiable last assignment receipt. Owner review is required. Existing ownership and sequence are preserved; no next employee is guessed."} />)}
