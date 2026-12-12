@@ -82,6 +82,7 @@ class CommentCreate(Input):
 class Filters(Input):
     search: str = Field(default="", max_length=200)
     developer_id: str = Field(default="", max_length=24)
+    developer_name: str = Field(default="", max_length=200)
     status: Literal[
         "",
         "Not Started",

@@ -15,7 +15,7 @@ export function DailyUpdateLayout() {
   if (pathname.replace(/\/$/, "") === "/daily-operations" && tabs.length) {
     return <Navigate to={`${tabs[0].to}${search}${hash}`} replace />;
   }
-  const selected = DAILY_UPDATE_TABS.find((tab) => pathname === tab.to || pathname.startsWith(`${tab.to}/`));
+  const selected = DAILY_UPDATE_TABS.find((tab) => pathname === tab.to || pathname.startsWith(`${tab.to}/`) || tab.activePrefixes?.some(prefix => pathname === prefix || pathname.startsWith(`${prefix}/`)));
   const permitted = pathname === "/daily-operations/transferred" || selected && tabs.some((tab) => tab.to === selected.to);
 
   return (

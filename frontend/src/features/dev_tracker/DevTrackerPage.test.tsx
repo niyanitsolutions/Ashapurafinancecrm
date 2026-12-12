@@ -37,12 +37,14 @@ it("renders real summary data and all five independent stage columns", async () 
 it("sends search, developer, status, overdue, dates and pagination without discarding filters", async () => {
   mount("/dev-tracker?search=Portal&page_size=1"); await screen.findByText(task.name);
   expect(mocks.list.mock.calls[0][0]).toContain("search=Portal");
-  fireEvent.change(screen.getByLabelText("Developer"), { target: { value: "dev" } });
+  expect(screen.getByRole("textbox", { name: "Developer" })).not.toHaveAttribute("list");
+  expect(screen.queryByRole("combobox", { name: "Developer" })).not.toBeInTheDocument();
+  fireEvent.change(screen.getByLabelText("Developer"), { target: { value: "vI" } });
   fireEvent.change(screen.getByLabelText("Overall task status"), { target: { value: "In Progress" } });
   fireEvent.click(screen.getByLabelText("Overdue only"));
   await waitFor(() => expect(mocks.list.mock.calls.at(-1)?.[0]).toContain("overdue=true"));
   expect(mocks.list.mock.calls.at(-1)?.[0]).toContain("search=Portal");
-  expect(mocks.list.mock.calls.at(-1)?.[0]).toContain("developer_id=dev");
+  expect(mocks.list.mock.calls.at(-1)?.[0]).toContain("developer_name=vI");
 });
 it("creates one task with five independent initial due dates and a request key", async () => {
   mount(); fireEvent.click(await screen.findByRole("button", { name: "Add Item" }));
@@ -52,6 +54,38 @@ it("creates one task with five independent initial due dates and a request key",
   fireEvent.click(within(form).getByRole("button", { name: "Save task" }));
   await waitFor(() => expect(mocks.save).toHaveBeenCalledWith(expect.objectContaining({ name: "New module", request_key: expect.any(String), due_dates: { development: "2026-12-10" } }), undefined));
   expect(mocks.save).toHaveBeenCalledTimes(1);
+});
+it("resolves a typed full name to its existing ID without a dropdown or suggestions", async () => {
+  mount(); await screen.findByText(task.name);
+  fireEvent.click(screen.getByRole("button", { name: "Add Item" }));
+  const form = screen.getByRole("dialog", { name: "Add development task" });
+  const field = within(form).getByRole("textbox", { name: "Assigned Developer / Responsible Person" });
+  expect(field).not.toHaveAttribute("list");
+  expect(within(form).queryByRole("combobox", { name: "Assigned Developer / Responsible Person" })).not.toBeInTheDocument();
+  fireEvent.change(within(form).getByLabelText("Task Name"), { target: { value: "Typed developer" } });
+  fireEvent.change(field, { target: { value: "  vIjAy  " } });
+  fireEvent.click(within(form).getByRole("button", { name: "Save task" }));
+  await waitFor(() => expect(mocks.save).toHaveBeenCalledWith(expect.objectContaining({ developer_id: "dev" }), undefined));
+  expect(mocks.save.mock.calls[0][0]).not.toHaveProperty("developer_name");
+});
+it.each([false, true])("rejects unsafe typed assignments and preserves the text, ambiguous=%s", async ambiguous => {
+  if (ambiguous) mocks.people.mockResolvedValue([{ id: "dev", name: "Vijay" }, { id: "second", name: "VIJAY" }]);
+  mount(); await screen.findByText(task.name);
+  fireEvent.click(screen.getByRole("button", { name: "Add Item" }));
+  fireEvent.change(screen.getByLabelText("Task Name"), { target: { value: "Safe assignment" } });
+  const field = screen.getByLabelText("Assigned Developer / Responsible Person");
+  const value = ambiguous ? "Vijay" : "Unknown Developer";
+  fireEvent.change(field, { target: { value } });
+  fireEvent.click(screen.getByRole("button", { name: "Save task" }));
+  expect(await screen.findByRole("alert")).toHaveTextContent(ambiguous ? "More than one active employee" : "No active employee matches");
+  expect(field).toHaveValue(value); expect(mocks.save).not.toHaveBeenCalled();
+});
+it("retains a known unchanged assignment when an existing name is ambiguous", async () => {
+  mocks.people.mockResolvedValue([{ id: "dev", name: "Vijay" }, { id: "second", name: "Vijay" }]);
+  mount(); fireEvent.click(await screen.findByRole("button", { name: "Edit task" }));
+  expect(screen.getByLabelText("Assigned Developer / Responsible Person")).toHaveValue("Vijay");
+  fireEvent.click(screen.getByRole("button", { name: "Save task" }));
+  await waitFor(() => expect(mocks.save).toHaveBeenCalledWith(expect.objectContaining({ developer_id: "dev", version: 1 }), "task"));
 });
 it.each(Object.entries(api.stages))("updates only the selected %s stage with its own version", async (type, label) => {
   mount(); fireEvent.click(await screen.findByRole("button", { name: `Edit ${label} for ${task.name}` }));

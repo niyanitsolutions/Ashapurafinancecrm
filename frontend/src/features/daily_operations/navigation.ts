@@ -11,8 +11,8 @@ export const DAILY_UPDATE_TABS: DailyUpdateTab[] = [
     area: area as Area,
     label,
     to: `/daily-operations/${area}`,
+    ...(area === "follow-ups" ? { activePrefixes: ["/daily-operations/rejected"] } : {}),
   })),
-  { area: "follow-ups", label: "Rejected", to: "/daily-operations/rejected" },
   { label: "Import & Export Centre", to: "/daily-operations/transfers" },
 ];
 

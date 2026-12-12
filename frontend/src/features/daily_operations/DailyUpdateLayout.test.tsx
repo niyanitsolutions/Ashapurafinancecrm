@@ -34,6 +34,7 @@ function mount(path: string) {
           <Route path="/" element={<p>Existing dashboard</p>} />
           <Route path="/daily-operations" element={<DailyUpdateLayout />}>
             {Object.keys(areas).map(area => <Route key={area} path={area} element={<DailyOperationsPage key={area} area={area as Area} />} />)}
+            <Route path="rejected" element={<DailyOperationsPage area="follow-ups" rejectedView />} />
             <Route path="transfers" element={<TransferCentre />} />
           </Route>
         </Routes>
@@ -50,14 +51,33 @@ beforeEach(() => {
 });
 
 describe("Daily Update navigation", () => {
-  it("opens the module from a single sidebar entry and keeps the existing tabs plus Rejected outside the sidebar", async () => {
+  it("opens the existing rejected page from the button beside Top-up with the follow-up tab active", async () => {
+    mount("/daily-operations/follow-ups");
+    const rejected = await screen.findByRole("button", { name: "Rejected" });
+    expect(rejected.previousElementSibling).toHaveTextContent("Top-up");
+    expect(rejected.nextElementSibling).toHaveTextContent("Add record");
+    const bar = screen.getByRole("navigation", { name: "Daily Update tabs" });
+    expect(within(bar).queryByRole("link", { name: "Rejected" })).not.toBeInTheDocument();
+    fireEvent.click(rejected);
+    expect(await screen.findByRole("heading", { name: "Rejected" })).toBeVisible();
+    await waitFor(() => expect(mocks.list.mock.calls.at(-1)?.[1]).toContain("workflow=rejected"));
+    expect(within(bar).getByRole("link", { name: "Daily Follow-up Data" })).toHaveAttribute("aria-current", "page");
+  });
+  it("keeps direct rejected URLs under the existing follow-up view permission", async () => {
+    mocks.can.mockImplementation((key, action) => key !== "daily_operations:follow-ups" && action === "view");
+    mount("/daily-operations/rejected");
+    expect(await screen.findByRole("alert")).toHaveTextContent("do not have permission");
+    expect(mocks.list).not.toHaveBeenCalled();
+  });
+  it("opens the module from a single sidebar entry and keeps the existing top tabs without Rejected", async () => {
     mount("/");
     const sidebar = document.querySelector("aside")!;
     expect(within(sidebar).getAllByRole("link", { name: "Daily Update" })).toHaveLength(1);
     expect(within(sidebar).queryByRole("link", { name: "Daily Follow-up Data" })).not.toBeInTheDocument();
     fireEvent.click(within(sidebar).getByRole("link", { name: "Daily Update" }));
     const bar = await screen.findByRole("navigation", { name: "Daily Update tabs" });
-    expect(within(bar).getAllByRole("link").filter(link => link.textContent !== "Transferred")).toHaveLength(6);
+    expect(within(bar).getAllByRole("link").filter(link => link.textContent !== "Transferred")).toHaveLength(5);
+    expect(within(bar).queryByRole("link", { name: "Rejected" })).not.toBeInTheDocument();
     expect(within(bar).getByRole("link", { name: "Transferred" })).toHaveAttribute("href", "/daily-operations/transferred");
     expect(sidebar.contains(bar)).toBe(false);
     expect(bar).toHaveClass("overflow-x-auto");

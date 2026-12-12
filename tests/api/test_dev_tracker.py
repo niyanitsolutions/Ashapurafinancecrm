@@ -787,3 +787,82 @@ async def test_export_spans_pages_with_large_descriptions(tracker_context):
     book = load_workbook(io.BytesIO(response.content), read_only=True)
     assert book.active.max_row == 1502
     assert book.active.max_column == 18
+
+
+async def test_developer_name_filter_is_case_insensitive_literal_and_paginated(
+    tracker_context,
+):
+    client, db, users, headers, _ = tracker_context
+    first = await create(
+        tracker_context,
+        name="Matching first",
+        developer_id=users[1].id,
+        due_dates={"development": "2020-01-01"},
+    )
+    second = await create(
+        tracker_context,
+        name="Matching second",
+        developer_id=users[1].id,
+        due_dates={"development": "2020-01-01"},
+    )
+    await create(tracker_context, name="Other developer", developer_id=users[2].id)
+    before = await db.development_tasks.find({}).sort("_id", 1).to_list(None)
+    for value in ["Developer 1", "developer 1", "dEvElOpEr 1", "VELOPER 1", "1"]:
+        result = await client.get(
+            BASE,
+            headers=headers[0],
+            params={"developer_name": value, "page_size": 1, "page": 1},
+        )
+        assert result.status_code == 200, result.text
+        listing = result.json()["data"]
+        assert listing["total"] == 2 and len(listing["items"]) == 1
+        assert listing["summary"]["total"] == 2
+        next_page = (
+            await client.get(
+                BASE,
+                headers=headers[0],
+                params={"developer_name": value, "page_size": 1, "page": 2},
+            )
+        ).json()["data"]
+        assert {listing["items"][0]["id"], next_page["items"][0]["id"]} == {
+            first["id"],
+            second["id"],
+        }
+    combined = (
+        await client.get(
+            BASE,
+            headers=headers[0],
+            params={
+                "developer_name": "dEvElOpEr 1",
+                "search": "Matching",
+                "status": "Not Started",
+                "overdue": "true",
+                "date_to": "2020-01-02",
+            },
+        )
+    ).json()["data"]
+    assert combined["total"] == 2
+    for value in ["Unknown", ".*", "Developer [1]"]:
+        assert (
+            await client.get(BASE, headers=headers[0], params={"developer_name": value})
+        ).json()["data"]["total"] == 0
+    assert (
+        await client.get(BASE, headers=headers[0], params={"developer_name": "X" * 201})
+    ).status_code == 422
+    legacy = (
+        await client.get(BASE, headers=headers[0], params={"developer_id": users[1].id})
+    ).json()["data"]
+    assert legacy["total"] == 2
+    exported = await client.get(
+        BASE + "/export",
+        headers=headers[0],
+        params={"developer_name": "vElOpEr 1", "format": "xlsx"},
+    )
+    assert exported.status_code == 200
+    book = load_workbook(io.BytesIO(exported.content))
+    assert book.active.max_row == 3
+    assert {book.active.cell(i, 1).value for i in [2, 3]} == {
+        "Matching first",
+        "Matching second",
+    }
+    assert await db.development_tasks.find({}).sort("_id", 1).to_list(None) == before

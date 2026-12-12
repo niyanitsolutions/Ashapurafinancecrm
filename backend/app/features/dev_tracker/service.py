@@ -535,6 +535,11 @@ class Tracker:
         if criteria.developer_id:
             oid(criteria.developer_id)
             query["developer_id"] = criteria.developer_id
+        if criteria.developer_name:
+            query["developer_name"] = {
+                "$regex": re.escape(criteria.developer_name),
+                "$options": "i",
+            }
         if criteria.status:
             query["overall_status"] = criteria.status
         today = day(now_ist().date())

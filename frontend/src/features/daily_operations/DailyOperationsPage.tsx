@@ -3,7 +3,7 @@ import { StaffApplicationDetailsPage } from "@/features/customer/pages/StaffAppl
 import { FollowUpIdentitySearch } from "./FollowUpIdentitySearch";
 import { IdentityReview } from "./IdentityReview";
 import { useEffect, useRef, useState } from "react";
-import { Link, useSearchParams } from "react-router-dom";
+import { Link, useNavigate, useSearchParams } from "react-router-dom";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Button } from "@/components/buttons/Button";
 import { ErrorBanner } from "@/components/forms/ErrorBanner";
@@ -36,6 +36,7 @@ const money = (value: unknown) => value == null ? "—" : Number(value).toLocale
 
 export function DailyOperationsPage({ area, rejectedView = false }: { area: Area; rejectedView?: boolean }) {
   const { userId } = useAuth();
+  const navigate = useNavigate();
   const { can, isOwner, loading } = usePermissions();
   const [viewApplication,setViewApplication]=useState<string | null>(null);
   const statuses = useStatusOptions(area === "follow-ups" && can("daily_operations:follow-ups", "view"), true);
@@ -112,6 +113,7 @@ export function DailyOperationsPage({ area, rejectedView = false }: { area: Area
     {can(`daily_operations:${area}`, "export") && <details ref={exportMenu} className="relative"><summary className="cursor-pointer rounded-lg border border-border bg-card px-4 py-2.5 text-sm">Export</summary><div className="absolute right-0 z-10 mt-1 grid rounded-lg border border-border bg-card shadow-card p-1"><Button variant="ghost" onClick={() => void exportFile("xlsx")}>Excel</Button><Button variant="ghost" onClick={() => void exportFile("csv")}>CSV</Button></div></details>}
     {area === "follow-ups" && allowed && !rejectedView && <Button variant={reeligibleView ? "primary" : "secondary"} aria-pressed={reeligibleView} onClick={() => filter("workflow", "reeligible")}>Re-Eligible</Button>}
     {area === "follow-ups" && allowed && !rejectedView && <>{["disburse", "topup"].map(view => <Button key={view} variant={financialView === view ? "primary" : "secondary"} aria-pressed={financialView === view} onClick={() => filter("workflow", view)}>{view === "disburse" ? "Disburse" : "Top-up"}</Button>)}</>}
+    {area === "follow-ups" && allowed && !rejectedView && <Button variant="secondary" onClick={() => navigate("/daily-operations/rejected")}>Rejected</Button>}
     {(reeligibleView || financialView) && <Button variant="secondary" onClick={() => filter("workflow", "")}>Daily Follow-up Data</Button>}
     {area !== "sessions" && can(`daily_operations:${area}`, "create") && <Button onClick={() => { setNotice(""); setStandaloneIdentity(undefined); if(area === "follow-ups")setIdentitySearch(true);else setEditing(null); }}>+ Add record</Button>}
   </>}>

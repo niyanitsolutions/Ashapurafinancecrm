@@ -50,10 +50,21 @@ try{
   const create=owner.page.getByRole('dialog',{name:'Add development task',exact:true});
   await create.getByLabel('Task Name',{exact:true}).fill(name);
   await create.getByLabel('Description',{exact:true}).fill('Synthetic end-to-end development delivery');
-  await create.getByLabel('Assigned Developer / Responsible Person',{exact:true}).selectOption(seed.userIds[1]);
+  const assigned=create.getByRole('textbox',{name:'Assigned Developer / Responsible Person',exact:true});
+  assert.equal(await assigned.getAttribute('list'),null);
+  assert.equal(await create.getByRole('combobox',{name:'Assigned Developer / Responsible Person',exact:true}).count(),0);
+  await assigned.fill('Unknown developer');await create.getByRole('button',{name:'Save task',exact:true}).click();
+  await create.getByRole('alert').getByText(/No active employee matches/).waitFor();
+  await assigned.fill('dEvElOpEr 1');
   for(const label of Object.values(labels))await create.getByLabel(label+' Due Date',{exact:true}).fill('12/12/2026');
   await create.getByRole('button',{name:'Save task',exact:true}).click();await create.waitFor({state:'hidden'});
   await taskRow(owner.page,name);
+  const developer=owner.page.getByRole('textbox',{name:'Developer',exact:true});
+  assert.equal(await developer.getAttribute('list'),null);
+  await developer.fill('vElOpEr 1');await taskRow(owner.page,name);
+  await developer.fill('No such person');await owner.page.getByText('No development tasks match these filters.',{exact:true}).waitFor();
+  await developer.fill('DEVELOPER');await taskRow(owner.page,name);
+  await developer.fill('');await taskRow(owner.page,name);
   await stage(owner,name,'development','In Progress');
   await comment(owner,name,'development','  Development API and UI integrated\n  ');
   await stage(owner,name,'development','Completed','11/12/2026');
@@ -92,7 +103,52 @@ try{
   assert.equal(await owner.page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),true);assert.deepEqual(owner.errors,[]);
   await owner.page.getByRole('table').evaluate(table=>{table.parentElement.scrollLeft=0;});
   await owner.page.screenshot({path:fileURLToPath(new URL('../frontend/node_modules/.cache/dev-tracker-'+width+'.png',import.meta.url)),fullPage:true});
-  await owner.page.goto(origin+'/daily-operations/follow-ups');await owner.page.getByText('Daily Follow-up Data',{exact:true}).first().waitFor();
+  const bankResponse=await owner.context.request.post(api+'/daily-operations/bank-options',{headers:owner.headers,data:{name:'UI update bank'}});
+  assert.equal(bankResponse.status(),200,await bankResponse.text());const bank=(await bankResponse.json()).data;
+  const dailyName='Rejected navigation '+width;
+  let original;
+  for(let index=0;index<21;index++){
+   const response=await owner.context.request.post(api+'/daily-operations/follow-ups',{headers:owner.headers,data:{date:'2026-12-12',remarks_date:'2026-12-12',customer_name:dailyName+' '+String(index).padStart(2,'0'),customer_number:'9700'+String(width).padStart(4,'0')+String(index).padStart(2,'0'),loan_type:'Personal Loan',banks:[{option_id:bank.id,name:bank.name}],status:index===0?'NEXT FOLLOW UP':'REJECTED',next_action:'Call customer',due_date:index===0?'2026-12-13':null,remarks:index===0?'Original Daily comment':'Other rejected history',rejection_reason:index===0?'':'Preserved rejection reason'}});
+   assert.equal(response.status(),200,await response.text());if(index===0)original=(await response.json()).data;
+  }
+  await owner.page.goto(origin+'/daily-operations/follow-ups');
+  const dailyTabs=owner.page.getByRole('navigation',{name:'Daily Update tabs',exact:true});await dailyTabs.waitFor();
+  assert.equal(await dailyTabs.getByRole('link',{name:'Rejected',exact:true}).count(),0);
+  const rejection=owner.page.getByRole('button',{name:'Rejected',exact:true});
+  assert.match(await rejection.evaluate(node=>node.previousElementSibling.textContent),/Top-up/);
+  assert.match(await rejection.evaluate(node=>node.nextElementSibling.textContent),/Add record/);
+  let dailyRow=await taskRow(owner.page,dailyName+' 00');await dailyRow.getByRole('button',{name:'Edit',exact:true}).click();
+  const edit=owner.page.getByRole('dialog',{name:'Edit record',exact:true});
+  await edit.getByLabel('Follow-up status',{exact:true}).selectOption('REJECTED');
+  await edit.getByLabel('Rejection reason',{exact:true}).fill('Preserved rejection reason');
+  await edit.getByLabel("Today's case status / remarks",{exact:true}).fill('Rejection comment remains in history');
+  await edit.getByRole('button',{name:'Save changes',exact:true}).click();await edit.waitFor({state:'hidden'});
+  await rejection.click();await owner.page.getByRole('heading',{name:'Rejected',exact:true}).waitFor();
+  assert.equal(await dailyTabs.getByRole('link',{name:'Daily Follow-up Data',exact:true}).getAttribute('aria-current'),'page');
+  dailyRow=await taskRow(owner.page,dailyName+' 00');await dailyRow.getByText('Preserved rejection reason',{exact:true}).waitFor();
+  await dailyRow.getByRole('button',{name:'History',exact:true}).click();
+  const dailyHistory=owner.page.getByRole('dialog',{name:'Record history',exact:true});
+  await dailyHistory.getByLabel('Comment History').getByText('Original Daily comment',{exact:true}).waitFor();
+  await dailyHistory.getByLabel('Comment History').getByText('Rejection comment remains in history',{exact:true}).waitFor();
+  await dailyHistory.getByRole('button',{name:'Close',exact:true}).click();
+  await owner.page.getByLabel('Search',{exact:true}).fill('no match in rejected');await owner.page.getByText(/No records match these filters/).waitFor();
+  // Exercise existing phone search; standalone name-search projection has a
+  // separately documented pre-existing backend limitation.
+  const dailyPhonePrefix='9700'+String(width).padStart(4,'0');
+  await owner.page.getByLabel('Search',{exact:true}).fill(dailyPhonePrefix);await taskRow(owner.page,dailyName+' 00');
+  await owner.page.getByText('More filters',{exact:true}).click();
+  await owner.page.getByLabel('Bank / NBFC',{exact:true}).fill(bank.name);
+  await owner.page.getByLabel('Status',{exact:true}).selectOption('REJECTED');
+  await owner.page.getByRole('combobox').filter({has:owner.page.getByRole('option',{name:'200 / page',exact:true})}).selectOption('20');
+  await owner.page.getByText('Showing 1 to 20 of 21 items',{exact:true}).waitFor();
+  await owner.page.getByRole('button',{name:'Next page',exact:true}).click();
+  await owner.page.getByText('Showing 21 to 21 of 21 items',{exact:true}).waitFor();
+  assert.equal(await owner.page.getByLabel('Search',{exact:true}).inputValue(),dailyPhonePrefix);
+  assert.equal(await owner.page.getByLabel('Bank / NBFC',{exact:true}).inputValue(),bank.name);
+  const afterResponse=await owner.context.request.get(api+'/daily-operations/follow-ups/'+original.id,{headers:owner.headers});
+  assert.equal(afterResponse.status(),200);const after=(await afterResponse.json()).data;
+  assert.equal(after.id,original.id);assert.equal(after.rejection_reason,'Preserved rejection reason');assert(after.history.length>original.history.length);
+  assert.equal(await owner.page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),true);
   await owner.context.unrouteAll({behavior:'wait'});await owner.context.close();
   const worker=await login(1,width);await worker.page.goto(origin+'/dev-tracker');await taskRow(worker.page,name);
   assert.equal(await worker.page.getByRole('button',{name:`Edit Developer Approval for ${name}`,exact:true}).count(),0);
@@ -102,6 +158,6 @@ try{
   }
   await worker.page.reload();await taskRow(worker.page,name);assert.equal(await worker.page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),true);
   await worker.context.unrouteAll({behavior:'wait'});await worker.context.close();
-  console.log(`PASS ${width}px: real task + five stages, latest-first comments, separate reviewer/owner approvals, completed dates, refresh/relogin, exports, backend denials, native sidebar and Daily Update`);
+  console.log(`PASS ${width}px: real task + five stages, latest-first comments, separate reviewer/owner approvals, completed dates, refresh/relogin, exports, backend denials, typed names/name filters and existing Rejected workflow/history/search/pagination`);
  }
 }finally{for(const context of contexts)await context.close().catch(()=>{});await browser.close();}
