@@ -80,13 +80,27 @@ export function DevTrackerPage() {
   </SimplePageLayout>;
 }
 
+function TaskDueDate({ label, value, onChange }: { label: string; value: string; onChange: (value: string) => void }) {
+  const container = useRef<HTMLDivElement>(null);
+  return <div ref={container} className="relative">
+    <FormField label={label} type="date" className="pr-14" value={value} onChange={event => onChange(event.target.value)} />
+    <div className="absolute right-1 top-8 flex h-9 w-10 items-center justify-center rounded-md text-primary focus-within:ring-2 focus-within:ring-primary/30">
+      <svg aria-hidden="true" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8"><rect x="3" y="5" width="18" height="16" rx="2" /><path d="M16 3v4M8 3v4M3 11h18" /></svg>
+      <input type="date" aria-label={`Select ${label} from calendar`} title={`Select ${label} from calendar`} value={value} className="absolute inset-0 h-full w-full cursor-pointer opacity-0" onClick={event => event.currentTarget.showPicker?.()} onChange={event => {
+        container.current?.querySelector<HTMLInputElement>('input[type="text"]')?.setCustomValidity("");
+        onChange(event.target.value);
+      }} />
+    </div>
+  </div>;
+}
+
 function TaskForm({ record, onClose, onSaved }: { record?: Task; onClose: () => void; onSaved: () => void }) {
   const [name, setName] = useState(record?.name ?? ""); const [description, setDescription] = useState(record?.description ?? "");
   const [developer, setDeveloper] = useState(record?.developer_name ?? ""); const [dates, setDates] = useState<Record<string, string>>({});
   const [key] = useState(() => crypto.randomUUID()); const [busy, setBusy] = useState(false); const lock = useRef(false); const [error, setError] = useState<string | null>(null);
   async function submit(event: FormEvent) { event.preventDefault(); if (lock.current) return; lock.current = true; setBusy(true); setError(null); try {
     await api.saveTask({ name, description, developer_name: developer, ...(record ? { version: record.version } : { request_key: key, due_dates: Object.fromEntries(Object.entries(dates).map(([type, value]) => [type, value || null])) }) }, record?.id); onSaved(); } catch (caught) { setError(message(caught)); } finally { lock.current = false; setBusy(false); } }
-  return <Modal solid open title={record ? "Edit development task" : "Add development task"} size="lg" onClose={() => { if (!busy) onClose(); }}><form onSubmit={submit}><ErrorBanner message={error} /><FormField label="Task Name" required maxLength={200} value={name} onChange={event => setName(event.target.value)} /><TextareaField label="Description" value={description} maxLength={10000} onChange={event => setDescription(event.target.value)} /><FormField label="Assigned Developer / Responsible Person" type="text" maxLength={200} autoComplete="off" placeholder="Type any developer or responsible person name" value={developer} onChange={event => setDeveloper(event.target.value)} />{!record && <div className="grid gap-x-4 sm:grid-cols-2">{stageEntries.map(([type, label]) => <FormField key={type} label={`${label} Due Date`} type="date" value={dates[type] ?? ""} onChange={event => setDates(old => ({ ...old, [type]: event.target.value }))} />)}</div>}<div className="flex flex-wrap gap-3"><Button variant="secondary" disabled={busy} onClick={onClose}>Cancel</Button><Button type="submit" loading={busy}>Save task</Button></div></form></Modal>;
+  return <Modal solid open title={record ? "Edit development task" : "Add development task"} size="lg" onClose={() => { if (!busy) onClose(); }}><form onSubmit={submit}><ErrorBanner message={error} /><FormField label="Task Name" required maxLength={200} value={name} onChange={event => setName(event.target.value)} /><TextareaField label="Description" value={description} maxLength={10000} onChange={event => setDescription(event.target.value)} /><FormField label="Assigned Developer / Responsible Person" type="text" maxLength={200} autoComplete="off" placeholder="Type any developer or responsible person name" value={developer} onChange={event => setDeveloper(event.target.value)} />{!record && <div className="grid gap-x-4 sm:grid-cols-2">{stageEntries.map(([type, label]) => <TaskDueDate key={type} label={`${label} Due Date`} value={dates[type] ?? ""} onChange={value => setDates(old => ({ ...old, [type]: value }))} />)}</div>}<div className="flex flex-wrap gap-3"><Button variant="secondary" disabled={busy} onClick={onClose}>Cancel</Button><Button type="submit" loading={busy}>Save task</Button></div></form></Modal>;
 }
 
 function StageForm({ task, stage, people, onClose, onSaved }: { task: Task; stage: Stage; people: Person[]; onClose: () => void; onSaved: () => void }) {

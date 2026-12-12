@@ -55,6 +55,26 @@ it("creates one task with five independent initial due dates and a request key",
   await waitFor(() => expect(mocks.save).toHaveBeenCalledWith(expect.objectContaining({ name: "New module", request_key: expect.any(String), due_dates: { development: "2026-12-10" } }), undefined));
   expect(mocks.save).toHaveBeenCalledTimes(1);
 });
+it("offers calendar selection alongside manual entry for every initial due date", async () => {
+  mount(); fireEvent.click(await screen.findByRole("button", { name: "Add Item" }));
+  const form = within(screen.getByRole("dialog", { name: "Add development task" }));
+  fireEvent.change(form.getByLabelText("Task Name"), { target: { value: "Calendar task" } });
+  for (const label of Object.values(api.stages)) {
+    const manual = form.getByLabelText(`${label} Due Date`);
+    const calendar = form.getByLabelText(`Select ${label} Due Date from calendar`);
+    expect(calendar).toHaveAttribute("type", "date");
+    fireEvent.change(manual, { target: { value: "invalid" } });
+    fireEvent.change(calendar, { target: { value: "2026-12-20" } });
+    expect(manual).toHaveValue("20/12/2026");
+    expect(manual).toBeValid();
+  }
+  fireEvent.change(form.getByLabelText("Development Due Date"), { target: { value: "21/12/2026" } });
+  expect(form.getByLabelText("Select Development Due Date from calendar")).toHaveValue("2026-12-21");
+  fireEvent.click(form.getByRole("button", { name: "Save task" }));
+  await waitFor(() => expect(mocks.save).toHaveBeenCalledWith(expect.objectContaining({ due_dates: {
+    development: "2026-12-21", unit_testing: "2026-12-20", developer_approval: "2026-12-20", owner_approval: "2026-12-20", final_result: "2026-12-20",
+  } }), undefined));
+});
 it.each(["Vijay", "External contractor", "  vIjAy  ", ""]) ("saves the exact independent responsible name %j without employee lookup", async value => {
   mocks.people.mockRejectedValue(new Error("Employee directory is unavailable"));
   mount(); await screen.findByText(task.name);
