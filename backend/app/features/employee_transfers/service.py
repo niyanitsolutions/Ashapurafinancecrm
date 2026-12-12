@@ -45,7 +45,6 @@ class Transfers:
                 {
                     "_id": ObjectId(row["user_id"]),
                     "status": "active",
-                    "role": "employee",
                     "is_deleted": False,
                 }
             )
@@ -54,6 +53,14 @@ class Transfers:
         )
         if not row or not user:
             raise ValidationError("Select an active employee account.")
+        from app.core.exceptions import UnauthorizedError
+        from app.features.auth.models import User
+        from app.features.auth.role_context import effective_user
+
+        try:
+            await effective_user(self.db, User.model_validate(user), "employee")
+        except UnauthorizedError as exc:
+            raise ValidationError("Select an active employee account.") from exc
         if touch:
             for collection, document in [(self.db.employees, row), (self.db.users, user)]:
                 changed = await collection.update_one(

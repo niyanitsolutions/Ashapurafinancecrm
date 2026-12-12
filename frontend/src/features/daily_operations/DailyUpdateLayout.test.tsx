@@ -50,14 +50,14 @@ beforeEach(() => {
 });
 
 describe("Daily Update navigation", () => {
-  it("opens the module from a single sidebar entry and keeps all five tabs outside the sidebar", async () => {
+  it("opens the module from a single sidebar entry and keeps the existing tabs plus Rejected outside the sidebar", async () => {
     mount("/");
     const sidebar = document.querySelector("aside")!;
     expect(within(sidebar).getAllByRole("link", { name: "Daily Update" })).toHaveLength(1);
     expect(within(sidebar).queryByRole("link", { name: "Daily Follow-up Data" })).not.toBeInTheDocument();
     fireEvent.click(within(sidebar).getByRole("link", { name: "Daily Update" }));
     const bar = await screen.findByRole("navigation", { name: "Daily Update tabs" });
-    expect(within(bar).getAllByRole("link").filter(link => link.textContent !== "Transferred")).toHaveLength(5);
+    expect(within(bar).getAllByRole("link").filter(link => link.textContent !== "Transferred")).toHaveLength(6);
     expect(within(bar).getByRole("link", { name: "Transferred" })).toHaveAttribute("href", "/daily-operations/transferred");
     expect(sidebar.contains(bar)).toBe(false);
     expect(bar).toHaveClass("overflow-x-auto");

@@ -3,6 +3,7 @@ import { beforeEach, expect, it, vi } from "vitest";
 import { TransferDialog } from "./TransferDialog";
 import { TransferTools, TransferRowAction } from "./TransferTools";
 import { TransferredPage } from "./TransferredPage";
+vi.mock("@/features/access_control/usePermissions", () => ({ usePermissions: () => ({can: () => true}) }));
 const mocks = vi.hoisted(() => ({ request: vi.fn() }));
 vi.mock("@/shared/api/client", () => ({ apiRequest: mocks.request }));
 vi.mock("@/features/daily_operations/RecordForm", () => ({ RecordForm: () => <p>Existing follow-up form</p> }));

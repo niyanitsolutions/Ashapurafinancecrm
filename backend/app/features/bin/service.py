@@ -1,16 +1,15 @@
 """Owner-only soft-delete, centralized Bin listing, restore, and the 30-day purge.
 
 Every write here is only ever reached through `Depends(require_owner)` (see router) — an
-Employee cannot call any of it. Deletion is ALWAYS soft: the row keeps all its data and
-relationships and simply gains `is_deleted=True` (via `BaseRepository.soft_delete`), so
-it vanishes from every normal list/count for free and can be restored intact. Physical
-removal happens only in `purge_expired`, run daily by the Arq worker, and only for
-records whose 30-day retention has elapsed.
+Employee cannot call any of it. Initial deletion is soft and can be restored intact.
+Physical removal uses the same transactional cleanup for confirmed Owner requests
+and the daily retention worker. Financial/compliance and shared dependencies are guarded.
 """
 
 from datetime import datetime
 from typing import Any
 
+from bson import ObjectId
 from motor.motor_asyncio import AsyncIOMotorDatabase
 from pydantic import ConfigDict
 from pymongo.errors import DuplicateKeyError
@@ -152,8 +151,29 @@ class BinService:
 
     # ---------------------------------------------------------------- list
 
-    async def list_bin(self, *, resource_key: str | None, search: str | None, skip: int, limit: int) -> tuple[list[BinEntry], int]:
-        return await self._entries.list_active(resource_key=resource_key, search=search, skip=skip, limit=limit)
+    async def list_bin(
+        self, *, resource_key: str | None, search: str | None, skip: int, limit: int
+    ) -> tuple[list[BinEntry], int]:
+        entries, total = await self._entries.list_active(
+            resource_key=resource_key, search=search, skip=skip, limit=limit
+        )
+        for entry in entries:
+            doc = await self._db[entry.target_collection].find_one(
+                {"_id": to_object_id(entry.document_id)}
+            )
+            if doc:
+                name = doc.get("display_name") or doc.get("full_name")
+                if not name and ObjectId.is_valid(doc.get("customer_id")):
+                    customer = await self._db.customers.find_one(
+                        {"_id": to_object_id(doc["customer_id"])}
+                    )
+                    name = (customer or {}).get("full_name")
+                if not name:
+                    name = (doc.get("pending_profile") or {}).get("full_name")
+                if name:
+                    entry.record_summary = name
+                entry.record_code = entry.record_code or doc.get("customer_code")
+        return entries, total
 
     def resources(self) -> list[dict[str, str]]:
         return [{"key": r.key, "module_label": r.module_label} for r in all_resources()]
@@ -191,33 +211,53 @@ class BinService:
 
     # ---------------------------------------------------------------- 30-day purge
 
+    async def permanent_delete(self, entry_id: str, actor: User):
+        from app.features.bin.permanent import cleanup_files, purge
+        from app.features.leads.auto_assignment import owner_only
+
+        owner_only(actor)
+        result = await purge(self._db, entry_id, actor)
+        await cleanup_files(self._db)
+        result["files_pending"] = await self._db.bin_file_cleanup.count_documents(
+            {"entry_id": entry_id, "done": False}
+        )
+        return result
+
     async def purge_expired(self, now: datetime) -> dict[str, int]:
+        from app.features.bin.permanent import cleanup_files, purge
+
         due = await self._entries.find_due_for_purge(now)
-        purged = 0
-        failed = 0
+        due.sort(
+            key=lambda e: {"applications": 0, "leads": 1, "customers": 2, "employees": 3}.get(
+                e.resource_key, 0
+            )
+        )
+        purged = failed = 0
         for entry in due:
             try:
-                if entry.resource_key in {"customers", "applications"}:
-                    continue  # Shared identity, documents and application facts require explicit retention review.
-                resource = get_resource(entry.resource_key)
-                if resource.purge_guard is not None:
-                    doc = await self._db[entry.target_collection].find_one({"_id": to_object_id(entry.document_id)})
-                    if doc is not None:
-                        await resource.purge_guard(dict(doc), self._db)
-                child_counts: dict[str, int] = {}
-                for child_collection, fk in resource.child_collections:
-                    result = await self._db[child_collection].delete_many({fk: entry.document_id})
-                    child_counts[child_collection] = result.deleted_count
-                await self._db[entry.target_collection].delete_one({"_id": to_object_id(entry.document_id)})
-                await self._entries.update(entry.require_id(), {"purged_at": now})
-                await write_audit_log(
-                    self._db, event_type=BinAuditEvent.RECORD_PURGED, user_id=None,
-                    metadata={
-                        "resource_key": entry.resource_key, "collection": entry.target_collection,
-                        "document_id": entry.document_id, "record_code": entry.record_code, "child_counts": child_counts,
-                    },
-                )
+                await purge(self._db, entry.require_id(), now=now)
                 purged += 1
-            except Exception:  # noqa: BLE001 — one bad entry must never stall the batch
+            except Exception:  # noqa: BLE001 -- each retained/failed item remains retryable
                 failed += 1
-        return {"purged": purged, "failed": failed, "considered": len(due)}
+                try:
+                    await write_audit_log(
+                        self._db,
+                        event_type="bin_purge_deferred",
+                        metadata={
+                            "bin_entry_id": entry.require_id(),
+                            "reason": "Dependency, retention or transaction review required",
+                        },
+                    )
+                except Exception:  # noqa: BLE001 -- logging failure cannot stall independent entries
+                    import logging
+
+                    logging.getLogger(__name__).warning(
+                        "Bin purge deferred; audit storage unavailable."
+                    )
+        await cleanup_files(self._db)
+        return {
+            "purged": purged,
+            "failed": failed,
+            "considered": len(due),
+            "files_pending": await self._db.bin_file_cleanup.count_documents({"done": False}),
+        }

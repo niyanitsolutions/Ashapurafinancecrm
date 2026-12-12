@@ -204,7 +204,7 @@ async def test_foreign_options_permissions(client, mock_db, staff, employee_head
     ).status_code == 403
 
 
-async def test_disburse_no_automatic_links_or_financial_side_effects(
+async def test_independent_closed_record_has_no_automatic_links_or_financial_side_effects(
     client, mock_db, staff, monkeypatch
 ):
     from app.features.leads.service import LeadService
@@ -234,7 +234,9 @@ async def test_disburse_no_automatic_links_or_financial_side_effects(
         BASE + "/follow-ups",
         headers=staff[1],
         json=follow(
-            banks=[{"option_id": a["id"]}], bank="", status="DISBURSE", due_date=None
+            banks=[{"option_id": a["id"]}],
+            bank="", status="CASE ON HOLD WITH REASON",
+            due_date=None
         ),
     )
     assert rejected.status_code == 409 and "Owner" in rejected.text
@@ -245,7 +247,7 @@ async def test_disburse_no_automatic_links_or_financial_side_effects(
         follow(
             banks=[{"option_id": a["id"]}],
             bank="",
-            status="DISBURSE",
+            status="CASE ON HOLD WITH REASON",
             due_date=None,
             customer_number="9000000001",
         ),
@@ -253,7 +255,7 @@ async def test_disburse_no_automatic_links_or_financial_side_effects(
     assert (
         record["lead_id"] is None
         and record["case_id"] is None
-        and record["status"] == "DISBURSE"
+        and record["status"] == "CASE ON HOLD WITH REASON"
     )
     saved = await client.patch(
         BASE + "/follow-ups/" + record["id"],
@@ -262,7 +264,7 @@ async def test_disburse_no_automatic_links_or_financial_side_effects(
             customer_number="9000000001",
             banks=record["banks"],
             bank="",
-            status="DISBURSE",
+            status="CASE ON HOLD WITH REASON",
             due_date=None,
             version=1,
             remarks="Independent edit",

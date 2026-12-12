@@ -1,3 +1,4 @@
+import { permanentlyDeleteRecord } from "../api";
 import { useEffect, useMemo, useState } from "react";
 import { Button } from "@/components/buttons/Button";
 import { ErrorBanner } from "@/components/forms/ErrorBanner";
@@ -32,6 +33,8 @@ export function BinPage() {
   const [search, setSearch] = useState("");
   const [isLoading, setIsLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
+  const [purging, setPurging] = useState<BinEntry | null>(null);
+  const [purgingBusy, setPurgingBusy] = useState(false);
   const [restoring, setRestoring] = useState<BinEntry | null>(null);
 
   useEffect(() => {
@@ -147,8 +150,8 @@ export function BinPage() {
               {entries.map((e) => (
                 <TableRow key={e.id}>
                   <Td>
-                    <div className="font-medium text-text">{e.record_code ?? e.record_summary ?? e.document_id}</div>
-                    {e.record_code && e.record_summary && <div className="text-xs text-textSecondary">{e.record_summary}</div>}
+                    <div className="font-medium text-text">{e.record_summary ?? e.record_code ?? "Deleted record"}</div>
+                    {e.record_code && e.record_summary && <div className="text-xs text-textSecondary">{e.record_code}</div>}
                   </Td>
                   <Td>{moduleLabels.get(e.resource_key) ?? e.module_label}</Td>
                   <Td>{e.stage_label ?? "—"}</Td>
@@ -159,6 +162,7 @@ export function BinPage() {
                     <Button size="sm" variant="secondary" onClick={() => setRestoring(e)}>
                       Restore
                     </Button>
+                    <Button size="sm" variant="danger" className="ml-2" onClick={() => setPurging(e)}>Permanently Delete</Button>
                   </Td>
                 </TableRow>
               ))}
@@ -180,6 +184,13 @@ export function BinPage() {
         }}
       />
 
+      <ConfirmDialog open={purging !== null} title="Permanently delete this record?" message={`${purging?.record_summary ?? purging?.record_code ?? "This record"}: this cannot be undone. Protected financial or shared dependencies may require review.`} confirmLabel="Permanently Delete" confirmVariant="danger" onClose={() => { if (!purgingBusy) setPurging(null); }} onConfirm={async () => {
+        if (!purging || purgingBusy) return;
+        setPurgingBusy(true);
+        try { const result = await permanentlyDeleteRecord(purging.id); setPurging(null); load(); if (result.files_pending) setError("Record removed. File cleanup is pending a safe retry."); }
+        catch (err) { setError(getErrorMessage(err)); }
+        finally { setPurgingBusy(false); }
+      }} />
       <ConfirmDialog
         open={restoring !== null}
         title="Restore this record?"

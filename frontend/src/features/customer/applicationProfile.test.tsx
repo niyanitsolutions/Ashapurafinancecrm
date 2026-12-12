@@ -1,24 +1,20 @@
-import { render, screen } from "@testing-library/react";
-import { expect, it, vi } from "vitest";
+import { render,screen } from "@testing-library/react";
+import { expect,it } from "vitest";
 import { ApplicationProfileFields } from "./applicationProfile";
 import type { FormDefinition } from "./api";
-
-it("reuses visible configured identity fields and retains optional profile fields",()=>{
- const schema={fields:[{key:"full_name_as_per_pan_card",label:"Applicant",field_type:"text"}]} as FormDefinition;
- render(<ApplicationProfileFields schema={schema} data={{}} values={{email:"saved@example.com",has_pan_number:true}} onChange={vi.fn()}/>);
- expect(screen.queryByLabelText("Full Name")).not.toBeInTheDocument();
- expect(screen.getByLabelText("Email")).toHaveValue("saved@example.com");
- expect(screen.getByLabelText("PAN Number")).toHaveAttribute("placeholder","Saved securely; leave blank to keep");
- expect(screen.getByLabelText("Date of Birth")).not.toBeRequired();
-});
-it("collects a required name when a schema hides its own name field",()=>{
- const schema={fields:[{key:"full_name",hidden:true,field_type:"text"}]} as FormDefinition;
- render(<ApplicationProfileFields schema={schema} data={{}} values={{}} onChange={vi.fn()}/>);
+it("removes the duplicate profile section but keeps the required name fallback",()=>{
+ render(<ApplicationProfileFields schema={{fields:[]} as unknown as FormDefinition} data={{}} values={{full_name:"Existing Name",aadhaar_number:"historical"}} onChange={()=>{}} />);
+ expect(screen.getByLabelText("Full Name")).toHaveValue("Existing Name");
  expect(screen.getByLabelText("Full Name")).toBeRequired();
+ expect(screen.queryByText("Your Details")).not.toBeInTheDocument();
+ for(const label of ["Aadhaar Number","Address Line 2","City","State","Pincode","Country"])expect(screen.queryByLabelText(label)).not.toBeInTheDocument();
 });
-it("reuses the shipped PAN, Aadhaar, email and residential-address fields",()=>{
- const schema={fields:["pan_card_number","aadhaar_card_number","email_id","current_residential_address_with_pin_code"].map(key=>({key,field_type:"text"}))} as FormDefinition;
- render(<ApplicationProfileFields schema={schema} data={{}} values={{}} onChange={vi.fn()}/>);
- for(const label of ["PAN Number","Aadhaar Number","Email","Address Line 1"]) expect(screen.queryByLabelText(label)).not.toBeInTheDocument();
- expect(screen.getByLabelText("City")).not.toBeRequired();
+it.each(["full_name","full_name_as_per_pan_card","applicant_name_as_per_pan_card","applicant_name"])("does not duplicate the product identity alias %s",key=>{
+ render(<ApplicationProfileFields schema={{fields:[{key,label:"Product Applicant",field_type:"text"}]} as unknown as FormDefinition} data={{}} values={{}} onChange={()=>{}} />);
+ expect(screen.queryByLabelText("Full Name")).not.toBeInTheDocument();
+});
+
+it("keeps the required name fallback when the product name field is hidden",()=>{
+ render(<ApplicationProfileFields schema={{fields:[{key:"full_name",hidden:true,field_type:"text"}]} as unknown as FormDefinition} data={{}} values={{}} onChange={()=>{}} />);
+ expect(screen.getByLabelText("Full Name")).toBeRequired();
 });

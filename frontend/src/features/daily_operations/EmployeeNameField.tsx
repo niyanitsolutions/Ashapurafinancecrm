@@ -7,8 +7,8 @@ export function EmployeeNameField({ value, onChange, options, disabled = false, 
 }) {
   const listId = useId();
   return <>
-    <FormField label={label} value={value} list={listId} maxLength={200} disabled={disabled}
-      placeholder="Choose or type a name" autoComplete="off" onChange={event => onChange(event.target.value)} />
+    <FormField id={`${listId}-employee`} label={label} value={value} list={listId} maxLength={200} disabled={disabled}
+      placeholder="Choose or type a name" name="daily_record_employee_label" autoComplete="off" data-lpignore="true" data-1p-ignore="true" spellCheck={false} onChange={event => onChange(event.target.value)} />
     <datalist id={listId}>{options.map(employee => <option key={employee.id} value={employee.name} />)}</datalist>
   </>;
 }

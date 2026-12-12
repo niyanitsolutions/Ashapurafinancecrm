@@ -70,3 +70,14 @@ async def bulk_delete_records(
 async def restore_record(bin_entry_id: str, service: ServiceDep, owner: OwnerDep) -> ApiResponse[BinEntryResponse]:
     entry = await service.restore(bin_entry_id, owner)
     return ApiResponse[BinEntryResponse].ok(_entry_response(entry))
+
+
+@router.post("/{bin_entry_id}/permanent-delete")
+async def permanent_delete(
+    bin_entry_id: str, payload: dict, service: ServiceDep, owner: OwnerDep
+) -> ApiResponse:
+    from app.core.exceptions import ValidationError
+
+    if payload != {"confirm": True} or payload.get("confirm") is not True:
+        raise ValidationError("Explicit permanent deletion confirmation is required.")
+    return ApiResponse.ok(await service.permanent_delete(bin_entry_id, owner))

@@ -5,11 +5,19 @@
 from datetime import timedelta
 
 import pytest
-
+import test_partner_account_creation_mongo as mongo_fixtures
 from app.features.bin.service import BinService
 from app.utils.datetime import utc_now
 from app.utils.helpers import to_object_id
 from app.worker.tasks.bin_cleanup import purge_expired_bin_entries
+
+partner_replica_db = mongo_fixtures.partner_replica_db
+
+
+@pytest.fixture
+async def mock_db(partner_replica_db):
+    """Purge now requires real transactions; never emulate destructive integrity."""
+    return partner_replica_db
 
 
 @pytest.fixture(autouse=True)

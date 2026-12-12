@@ -27,6 +27,7 @@ INITIAL = [
     ("REJECTED WITH REASON", "#FFE0E0"),
     ("CASE ON HOLD WITH REASON", "#F3E8FF"),
     ("Re-Eligible", "#E0F2FE"),
+    ("REJECTED", "#FFE0E0"),
 ]
 BUILTINS = {name for name, _color in INITIAL}
 

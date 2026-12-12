@@ -82,6 +82,7 @@ export const NAV_SECTIONS: NavSection[] = [
       matchKey: ["daily_follow-ups", "daily_progress", "daily_sessions", "daily_issues"],
     }],
   },
+  { label: null, items: [{ label: "Dev Tracker", to: "/dev-tracker", icon: "tasks", matchKey: "dev_tracker" }] },
   { label: "Finance / Billing", items: [{ label: "Invoices", to: "/invoices", icon: "reports", matchKey: "invoices" }] },
   { label: null, items: [{ label: "AI Voice Assistant", to: "/voice-assistant", icon: "reports", matchKey: "voice_assistant" }] },
   {

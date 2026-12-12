@@ -12,6 +12,7 @@ export const DAILY_UPDATE_TABS: DailyUpdateTab[] = [
     label,
     to: `/daily-operations/${area}`,
   })),
+  { area: "follow-ups", label: "Rejected", to: "/daily-operations/rejected" },
   { label: "Import & Export Centre", to: "/daily-operations/transfers" },
 ];
 

@@ -46,8 +46,6 @@ def prepare(payload: Any, data: dict[str, Any], old: dict[str, Any] | None) -> N
         if supplied and any(data.get(k) != previous.get(k) for k in supplied):
             raise ValidationError("Disbursement settings require DISBURSE status.")
         return
-    if not supplied and not previous.get("approved_amount"):
-        return
     if (
         not previous.get("application_id")
         or previous.get("working_key") != f"application:{previous.get('application_id')}"
@@ -55,6 +53,8 @@ def prepare(payload: Any, data: dict[str, Any], old: dict[str, Any] | None) -> N
         raise ValidationError(
             "Open the original application Daily Follow-up to save a disbursement."
         )
+    if not {"topup_enabled", "topup_period"}.issubset(payload.model_fields_set):
+        raise ValidationError("Choose Top-up Eligibility explicitly for DISBURSE.")
     approved, paid = data.get("approved_amount"), data.get("disbursed_amount")
     if (
         not data.get("approved_bank_name")

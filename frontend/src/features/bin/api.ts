@@ -52,3 +52,7 @@ export function bulkDeleteRecords(resourceKey: string, documentIds: string[]) {
 export function restoreRecord(binEntryId: string) {
   return apiRequest<BinEntry>(`/bin/${binEntryId}/restore`, { method: "POST" });
 }
+
+export function permanentlyDeleteRecord(binEntryId: string) {
+  return apiRequest<{purged:boolean;files_pending:number}>(`/bin/${binEntryId}/permanent-delete`, { method: "POST", body: JSON.stringify({confirm:true}) });
+}

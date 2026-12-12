@@ -53,7 +53,9 @@ class Filters(BaseModel):
     date_from: date | None = None
     date_to: date | None = None
     overdue: bool = False
-    workflow: Literal["normal", "reeligible", "disburse", "topup", "topup_upcoming"] = "normal"
+    workflow: Literal["normal", "rejected", "reeligible", "disburse", "topup", "topup_upcoming"] = (
+        "normal"
+    )
     sort: str = "-date"
     old_days: int = 0
     month: str | None = None
@@ -71,7 +73,9 @@ def filters(
     date_from: date | None = None,
     date_to: date | None = None,
     overdue: bool = False,
-    workflow: Literal["normal", "reeligible", "disburse", "topup", "topup_upcoming"] = "normal",
+    workflow: Literal[
+        "normal", "rejected", "reeligible", "disburse", "topup", "topup_upcoming"
+    ] = "normal",
     sort: Annotated[str, Query(max_length=30)] = "-date",
     old_days: Annotated[int, Query(ge=0, le=36500)] = 0,
     month: Annotated[str | None, Query(pattern=r"^[0-9]{4}-(0[1-9]|1[0-2])$")] = None,
@@ -322,6 +326,8 @@ async def export(
         },
     }
     columns = {**transfers.COLUMNS[kind], **extra[kind]}
+    if kind == "follow-ups" and criteria.workflow == "rejected":
+        columns["rejection_reason"] = "REJECTION REASON"
     items = result["items"]
     if kind == "follow-ups":
         items = [{**item, "status": item.get("status_display") or item["status"]} for item in items]

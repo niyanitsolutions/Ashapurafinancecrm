@@ -72,11 +72,9 @@ class FollowUpInput(BaseModel):
             not self.due_date or not self.next_action
         ):
             raise ValueError("Open follow-ups require FOLLOW PENDING and a next action.")
-        if self.status == "REJECTED WITH REASON" and not self.rejection_reason:
+        if self.status in {"REJECTED", "REJECTED WITH REASON"} and not self.rejection_reason:
             raise ValueError("REJECTED WITH REASON requires a rejection reason.")
-        if self.status != "REJECTED WITH REASON" and self.rejection_reason:
-            raise ValueError("Rejection reason is only valid for REJECTED WITH REASON.")
-        if self.status in {"DISBURSE", "REJECTED WITH REASON"} and self.due_date:
+        if self.status in {"DISBURSE", "REJECTED", "REJECTED WITH REASON"} and self.due_date:
             raise ValueError("Resolved follow-ups cannot have a pending due date.")
         if (
             not self.lead_id

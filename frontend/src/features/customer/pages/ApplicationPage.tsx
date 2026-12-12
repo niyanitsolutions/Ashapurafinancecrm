@@ -7,7 +7,6 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useBlocker, useNavigate, useParams } from "react-router-dom";
 import { ErrorBanner } from "@/components/forms/ErrorBanner";
 import { applicationDobErrors, computeProgress, validateFormData } from "@/components/forms/fieldValidation";
-import { FormField } from "@/components/forms/FormField";
 import { ProductSchemaForm, RepeatableGroupsForm, groupBySection } from "@/components/forms/ProductSchemaForm";
 import { SubmitButton } from "@/components/forms/SubmitButton";
 import { ConfirmDialog } from "@/components/overlays/ConfirmDialog";
@@ -31,11 +30,6 @@ import { useApplicationTabLock } from "@/features/customer/useApplicationTabLock
 import { Icon } from "@/theme/icons";
 
 // Existing secure-link fallback; direct PIN onboarding uses the complete inline profile.
-const PENDING_PROFILE_FIELDS: { key: string; label: string }[] = [
-  { key: "full_name", label: "Full Name" },
-  { key: "email", label: "Email" },
-];
-
 const AUTOSAVE_DEBOUNCE_MS = 1500;
 
 type SaveState = "idle" | "unsaved" | "saving" | "saved" | "error";
@@ -436,21 +430,7 @@ export function ApplicationPage() {
       <ErrorBanner message={error} />
 
       {integratedProfile && !isSubmitted && stepIndex === 0 && <ApplicationProfileFields schema={formDef} data={formData} values={pendingProfile} onChange={onProfileChange} />}
-      {needsProfile && !integratedProfile && !isSubmitted && stepIndex === 0 && (
-        <div className="bg-card border border-border rounded-card shadow-card p-6 mb-6">
-          <h2 className="text-sm font-semibold text-text/70 mb-3">Your Details</h2>
-          <div className="grid grid-cols-1 md:grid-cols-2 gap-x-6">
-            {PENDING_PROFILE_FIELDS.map((f) => (
-              <FormField
-                key={f.key}
-                label={f.label}
-                value={(pendingProfile[f.key] as string) ?? ""}
-                onChange={(e) => onProfileChange(f.key, e.target.value)}
-              />
-            ))}
-          </div>
-        </div>
-      )}
+      {needsProfile && !integratedProfile && !isSubmitted && stepIndex === 0 && <ApplicationProfileFields schema={formDef} data={formData} values={pendingProfile} onChange={onProfileChange} />}
 
       {isSubmitted ? (
         <>

@@ -1,3 +1,4 @@
+import { CommentHistory } from "./CommentHistory";
 import { eligibilityPreview } from "./topupDates";
 import {useStatusOptions} from "./statusOptions";
 import {LoanTypeField} from "./LoanTypeField";
@@ -53,6 +54,7 @@ export function RecordForm({ area, record, onSaved, onCancel, onSavingChange, in
   const employees = lookup.data?.employees ?? [];
   const defaultName = lookup.data?.self_name ?? employees.find(employee => employee.id === lookup.data?.self_id)?.name ?? (isOwner ? "Owner" : "");
   const selectedName = values.employee_name ?? employees.find(employee => employee.id === values.assigned_to)?.name ?? defaultName;
+  const [fieldErrors, setFieldErrors] = useState<Record<string,string>>({});
   const [error, setError] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
   const savingLock = useRef(false);
@@ -62,7 +64,7 @@ export function RecordForm({ area, record, onSaved, onCancel, onSavingChange, in
     ...(key === "date" && old.remarks_date === old.date ? { remarks_date: value } : {}),
   }));
   const field = (key: string, label: string, required = false, type = "text", disabled = false) => (
-    <FormField key={key} label={label} type={type} required={required} disabled={disabled}
+    <FormField key={key} label={label} type={type} required={required} disabled={disabled} error={fieldErrors[key]}
       value={values[key] ?? ""} maxLength={1000} min={type === "number" ? 0 : key === "due_date" ? values.date : undefined}
       step={type === "number" ? "0.01" : undefined} onChange={event => change(key, event.target.value)} />
   );
@@ -70,11 +72,12 @@ export function RecordForm({ area, record, onSaved, onCancel, onSavingChange, in
   const crmProgress = area === "progress" && !!values.case_id;
   const openFollowUp = followStatuses.slice(0, 2).includes(values.status);
   const statusLabel = statusOptions.data?.find(option => option.value === values.status)?.name ?? (values.status === record?.status ? String(record.status_display ?? values.status) : values.status);
+  const rejected = ["REJECTED", "REJECTED WITH REASON"].includes(statusLabel);
   const reeligible = statusLabel.trim().toLowerCase().replaceAll("-", " ") === "re eligible";
-  const showFollowUpDate = !reeligible && (openFollowUp || !followStatuses.includes(values.status));
+  const showFollowUpDate = !reeligible && !rejected && (openFollowUp || !followStatuses.includes(values.status));
 
   async function submit(event: FormEvent) {
-    event.preventDefault(); if(savingLock.current) return; savingLock.current = true; setSaving(true);onSavingChange?.(true); setError(null);
+    event.preventDefault(); if(savingLock.current) return; savingLock.current = true; setSaving(true);onSavingChange?.(true); setError(null); setFieldErrors({});
     try {
       if (area === "sessions") {
         await apiRequest(`${base}/sessions/${record?.id}/correction`, {
@@ -93,6 +96,7 @@ export function RecordForm({ area, record, onSaved, onCancel, onSavingChange, in
         } else if (area === "follow-ups") {
           if(!banks.length)throw new Error("Select at least one Bank / NBFC.");
           if(reeligible && !values.reeligible_date)throw new Error("Re-Eligible Date is required.");
+          if (rejected && !values.rejection_reason?.trim()) throw new Error("Rejection reason is required.");
           payload = { ...payload, banks,
             customer_name: values.customer_name ?? "", customer_number: values.customer_number ?? "",
             loan_type: values.loan_type ?? "", status: values.status,
@@ -100,8 +104,15 @@ export function RecordForm({ area, record, onSaved, onCancel, onSavingChange, in
             remarks: values.remarks ?? "", remarks_date: values.remarks_date || values.date,
             next_action: values.next_action || values.remarks || "Follow up with customer",
             due_date: showFollowUpDate ? values.due_date || values.date : null,
-            rejection_reason: values.status === "REJECTED WITH REASON" ? values.rejection_reason : "" };
-          if (values.status === "DISBURSE" && (values.approved_amount || values.disbursed_amount || values.approved_bank_name)) {
+            rejection_reason: rejected ? values.rejection_reason : "" };
+          if (values.status === "DISBURSE") {
+            const errors: Record<string,string> = {};
+            if (!values.approved_bank_name || !banks.some(bank => bank.name === values.approved_bank_name)) errors.approved_bank_name = "Choose an approved bank from selected Bank / NBFC options.";
+            for (const key of ["approved_amount", "disbursed_amount"]) if (!values[key] || !Number.isFinite(Number(values[key])) || Number(values[key]) <= 0) errors[key] = "Enter a positive monetary amount.";
+            const parsedDate = new Date(`${values.disbursed_at}T12:00:00Z`);
+            if (!values.disbursed_at || Number.isNaN(parsedDate.getTime()) || parsedDate.toISOString().slice(0,10) !== values.disbursed_at) errors.disbursed_at = "Enter a valid Disbursement Date.";
+            if (!values.topup_enabled) errors.topup_enabled = "Choose Top-up Eligibility.";
+            if (Object.keys(errors).length) { setFieldErrors(errors); throw new Error("Complete the required disbursement details."); }
             const approved = Number(values.approved_amount);
             const disbursed = Number(values.disbursed_amount);
             if (!Number.isFinite(approved) || !Number.isFinite(disbursed) || approved <= 0 || disbursed <= 0) throw new Error("Approved and disbursed amounts must be positive monetary values.");
@@ -148,7 +159,7 @@ export function RecordForm({ area, record, onSaved, onCancel, onSavingChange, in
       bank: selected && "bank" in selected ? String(selected.bank) : old.bank ?? "" }));
   }
 
-  return <form onSubmit={submit}>
+  return <div className={area === "follow-ups" ? "grid min-w-0 gap-5 lg:grid-cols-[minmax(0,2fr)_minmax(0,1fr)]" : "min-w-0"}><form className="min-w-0" onSubmit={submit} autoComplete="off">
     <ErrorBanner message={error} />
     {Boolean(record?.identity_warning) && <p role="alert" className="mb-3 text-sm text-orange-700">{String(record?.identity_warning)}</p>}
     {area === "follow-ups" && !record && <details className="mb-4 rounded-lg border border-border p-3"><summary>Duplicate and identity review</summary>
@@ -187,11 +198,11 @@ export function RecordForm({ area, record, onSaved, onCancel, onSavingChange, in
           {values.status === "DISBURSE" && <fieldset className="mb-4 rounded-lg border border-border p-4"><legend className="font-semibold">Disbursement details</legend>
             {!record?.application_id && !record?.case_id && <p className="mb-3 text-sm text-warning">Open the original application's Daily Follow-up to record linked disbursement details.</p>}
             <div className="grid sm:grid-cols-2 gap-x-4">
-              <SelectField label="Approved Bank Name" required={Boolean(record?.application_id)} value={values.approved_bank_name ?? ""} placeholder="Choose approved bank" options={banks.map(bank => ({value: bank.name, label: bank.name}))} onChange={event => change("approved_bank_name", event.target.value)} />
-              {field("approved_amount", "Approved Amount", Boolean(record?.application_id), "number")}{field("disbursed_amount", "Disbursed Amount", Boolean(record?.application_id), "number")}{field("disbursed_at", "Disbursement Date", Boolean(record?.application_id), "date")}
+              <SelectField label="Approved Bank Name" error={fieldErrors.approved_bank_name} required value={values.approved_bank_name ?? ""} placeholder="Choose approved bank" options={banks.map(bank => ({value: bank.name, label: bank.name}))} onChange={event => change("approved_bank_name", event.target.value)} />
+              {field("approved_amount", "Approved Amount", true, "number")}{field("disbursed_amount", "Disbursed Amount", true, "number")}{field("disbursed_at", "Disbursement Date", true, "date")}
             </div>
             <h3 className="my-3 font-semibold">Top-up Eligibility</h3>
-            <SelectField label="Enable Top-up" value={values.topup_enabled ?? "false"} options={[{value:"false",label:"No"},{value:"true",label:"Yes"}]} onChange={event => change("topup_enabled", event.target.value)} />
+            <SelectField label="Enable Top-up" error={fieldErrors.topup_enabled} required placeholder="Choose Top-up Eligibility" value={values.topup_enabled ?? ""} options={[{value:"false",label:"No"},{value:"true",label:"Yes"}]} onChange={event => change("topup_enabled", event.target.value)} />
             {values.topup_enabled === "true" && <>
               <p className="mb-3 text-sm">Customer Name: {values.customer_name} · Loan Type: {values.loan_type}</p>
               <SelectField label="Next Eligibility" value={values.topup_period ?? "no"} options={[...["3","4","6","12"].map(value => ({value,label:`${value} Months`})),{value:"no",label:"No Top-up"},{value:"custom",label:"Custom"}]} onChange={event => change("topup_period", event.target.value)} />
@@ -199,7 +210,7 @@ export function RecordForm({ area, record, onSaved, onCancel, onSavingChange, in
               {field("topup_remarks", "Top-up Remarks")}
             </>}
           </fieldset>}
-          {values.status === "REJECTED WITH REASON" && field("rejection_reason", "Rejection reason", true)}
+          {rejected && field("rejection_reason", "Rejection reason", true)}
         </> : <>
           {field("status", "Today's case stage", true)}
           <div className="grid sm:grid-cols-2 gap-x-4">{field("next_action", "What's next?")}{field("due_date", "Next follow-up date", false, "date")}</div>
@@ -229,5 +240,5 @@ export function RecordForm({ area, record, onSaved, onCancel, onSavingChange, in
       <Button variant="secondary" onClick={onCancel}>Cancel</Button>
       <Button type="submit" loading={saving}>{record ? "Save changes" : "Save record"}</Button>
     </div>
-  </form>;
+  </form>{area === "follow-ups" && <CommentHistory record={record} />}</div>;
 }

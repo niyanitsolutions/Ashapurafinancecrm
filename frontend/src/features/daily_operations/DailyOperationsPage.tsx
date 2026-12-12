@@ -1,3 +1,4 @@
+import { CommentHistory } from "./CommentHistory";
 import { StaffApplicationDetailsPage } from "@/features/customer/pages/StaffApplicationDetailsPage";
 import { FollowUpIdentitySearch } from "./FollowUpIdentitySearch";
 import { IdentityReview } from "./IdentityReview";
@@ -33,7 +34,7 @@ const columns: Record<Area, [string, string][]> = {
 const pretty = (value: unknown) => text(value).replaceAll("_", " ").replace(/\b\w/g, letter => letter.toUpperCase());
 const money = (value: unknown) => value == null ? "—" : Number(value).toLocaleString("en-IN", { style: "currency", currency: "INR" });
 
-export function DailyOperationsPage({ area }: { area: Area }) {
+export function DailyOperationsPage({ area, rejectedView = false }: { area: Area; rejectedView?: boolean }) {
   const { userId } = useAuth();
   const { can, isOwner, loading } = usePermissions();
   const [viewApplication,setViewApplication]=useState<string | null>(null);
@@ -47,7 +48,7 @@ export function DailyOperationsPage({ area }: { area: Area }) {
   const filters: Record<string, string> = { sort: "-date", ...Object.fromEntries(FILTER_KEYS.filter(key => area === "sessions" || key !== "month").filter(key => searchParams.has(key)).map(key => [key, searchParams.get(key)!])) };
   const reeligibleView = area === "follow-ups" && searchParams.get("workflow") === "reeligible";
   const financialView = area === "follow-ups" && ["disburse", "topup"].includes(searchParams.get("workflow") ?? "") ? searchParams.get("workflow")! : "";
-  if (area === "follow-ups") filters.workflow = financialView || (reeligibleView ? "reeligible" : "normal");
+  if (area === "follow-ups") filters.workflow = rejectedView ? "rejected" : financialView || (reeligibleView ? "reeligible" : "normal");
   const requestedPage = Number(searchParams.get("page") ?? "1");
   const page = Number.isInteger(requestedPage) && requestedPage > 0 && requestedPage <= 100000 ? requestedPage : 1;
   const requestedSize = Number(searchParams.get("page_size") ?? (area === "follow-ups" ? "200" : "20"));
@@ -95,7 +96,7 @@ export function DailyOperationsPage({ area }: { area: Area }) {
     catch (err) { setError(err instanceof Error ? err.message : "Export failed."); }
   }
   const financialColumns = [["customer_name", "Customer Name"], ["customer_number", "Customer Number"], ["application_id", "Application ID"], ["loan_type", "Loan Type"], ["approved_bank_name", "Approved Bank Name"], ["approved_amount", "Approved Amount"], ["disbursed_amount", "Disbursed Amount"], ["disbursed_at", "Disbursement Date"], ...(financialView === "topup" ? [["topup_eligibility_date", "Next Eligibility Date"]] : []), ["employee_name", "Assigned Employee"], ["remarks", "Remarks"], ["topup_remarks", "Top-up Remarks"]];
-  const visibleColumns = [...(financialView ? financialColumns : reeligibleView ? columns["follow-ups"].filter(([key]) => !["remarks_date", "status", "due_date", "reeligible_date", "employee_name"].includes(key)).concat([["reeligible_date", "RE-ELIGIBLE DATE"], ["employee_name", "EMPLOYEE NAME"]]) : columns[area]), ...(area === "progress" && extraColumns ? [["login_date", "DATE OF LOGIN"], ["age_days", "AGE (DAYS)"], ["disbursed_at", "DATE OF DISBURSE"], ["disbursed_amount", "DISBURSED AMOUNT"], ["updated_at", "UPDATE DATE"]] : [])];
+  const visibleColumns = [...(rejectedView ? [["rejection_reason", "Rejection reason"]] : []), ...(financialView ? financialColumns : reeligibleView ? columns["follow-ups"].filter(([key]) => !["remarks_date", "status", "due_date", "reeligible_date", "employee_name"].includes(key)).concat([["reeligible_date", "RE-ELIGIBLE DATE"], ["employee_name", "EMPLOYEE NAME"]]) : columns[area]), ...(area === "progress" && extraColumns ? [["login_date", "DATE OF LOGIN"], ["age_days", "AGE (DAYS)"], ["disbursed_at", "DATE OF DISBURSE"], ["disbursed_amount", "DISBURSED AMOUNT"], ["updated_at", "UPDATE DATE"]] : [])];
   function cell(key: string, value: unknown) {
     if (key === "banks") return Array.isArray(value)?value.map(bank=>String((bank as {name:string}).name)).join(", "):text(value);
     if (key === "bank" && Array.isArray(value)) return value.map(bank=>String((bank as {name:string}).name)).join(", ");
@@ -107,10 +108,10 @@ export function DailyOperationsPage({ area }: { area: Area }) {
     if (key === "status" || key === "priority") return pretty(value);
     return text(value);
   }
-  return <SimplePageLayout title={financialView ? financialView === "disburse" ? "Disburse" : "Top-up" : reeligibleView ? "Re-Eligible" : areas[area]} subtitle={area === "sessions" ? "Login and logout are recorded automatically. Request a correction if something is missing." : "Add a row, update it as work progresses, and keep your daily notes together."} actions={<>
+  return <SimplePageLayout title={rejectedView ? "Rejected" : financialView ? financialView === "disburse" ? "Disburse" : "Top-up" : reeligibleView ? "Re-Eligible" : areas[area]} subtitle={area === "sessions" ? "Login and logout are recorded automatically. Request a correction if something is missing." : "Add a row, update it as work progresses, and keep your daily notes together."} actions={<>
     {can(`daily_operations:${area}`, "export") && <details ref={exportMenu} className="relative"><summary className="cursor-pointer rounded-lg border border-border bg-card px-4 py-2.5 text-sm">Export</summary><div className="absolute right-0 z-10 mt-1 grid rounded-lg border border-border bg-card shadow-card p-1"><Button variant="ghost" onClick={() => void exportFile("xlsx")}>Excel</Button><Button variant="ghost" onClick={() => void exportFile("csv")}>CSV</Button></div></details>}
-    {area === "follow-ups" && allowed && <Button variant={reeligibleView ? "primary" : "secondary"} aria-pressed={reeligibleView} onClick={() => filter("workflow", "reeligible")}>Re-Eligible</Button>}
-    {area === "follow-ups" && allowed && <>{["disburse", "topup"].map(view => <Button key={view} variant={financialView === view ? "primary" : "secondary"} aria-pressed={financialView === view} onClick={() => filter("workflow", view)}>{view === "disburse" ? "Disburse" : "Top-up"}</Button>)}</>}
+    {area === "follow-ups" && allowed && !rejectedView && <Button variant={reeligibleView ? "primary" : "secondary"} aria-pressed={reeligibleView} onClick={() => filter("workflow", "reeligible")}>Re-Eligible</Button>}
+    {area === "follow-ups" && allowed && !rejectedView && <>{["disburse", "topup"].map(view => <Button key={view} variant={financialView === view ? "primary" : "secondary"} aria-pressed={financialView === view} onClick={() => filter("workflow", view)}>{view === "disburse" ? "Disburse" : "Top-up"}</Button>)}</>}
     {(reeligibleView || financialView) && <Button variant="secondary" onClick={() => filter("workflow", "")}>Daily Follow-up Data</Button>}
     {area !== "sessions" && can(`daily_operations:${area}`, "create") && <Button onClick={() => { setNotice(""); setStandaloneIdentity(undefined); if(area === "follow-ups")setIdentitySearch(true);else setEditing(null); }}>+ Add record</Button>}
   </>}>
@@ -169,6 +170,7 @@ export function DailyOperationsPage({ area }: { area: Area }) {
         <p>{cell("recorded_seconds", session.recorded_seconds)} ? {pretty(session.status)} ? {pretty(session.end_reason)}</p>
         {isOwner && can("daily_operations:sessions", "edit") && <Button variant="ghost" size="sm" onClick={() => { setEditing(session); setHistory(null); }}>Correct session</Button>}
       </div>)}</div>}
+      {area === "follow-ups" && <CommentHistory record={history ?? undefined} />}
       <ol className="space-y-4">{(history?.history as { at: string; source?: string; before?: Record<string, unknown>; after?: Record<string, unknown> }[] ?? []).map((event, index) => <li key={index} className="border-b border-border pb-3"><p className="text-sm font-medium">{businessTime(event.at)}{event.source === "automatic" && " - Automatic transition"}</p><dl className="mt-2 text-sm">{Object.entries(event.after ?? {}).filter(([key, value]) => !["lead_id", "case_id", "assigned_to", "source", "status_label", "customer_interest_option_id", "customer_interest_status_snapshot"].includes(key) && value !== event.before?.[key]).map(([key, value]) => <div key={key} className="grid grid-cols-2 gap-3"><dt className="text-textSecondary">{pretty(key)}</dt><dd className="break-words">{event.before ? `${text(key==="status"?(event.before.status_label||event.before[key]):event.before[key])} → ` : ""}{cell(key, key==="status"?(event.after?.status_label||value):value)}</dd></div>)}</dl></li>)}</ol>
     </Modal>
     <ConfirmDialog open={!!removing} title="Delete this daily record?" message="This removes the row from Daily Update and keeps its history. Linked loans and original sign-in records are retained." confirmLabel="Delete record" confirmVariant="danger" onClose={() => setRemoving(null)} onConfirm={async () => {

@@ -34,6 +34,8 @@ from app.features.daily_operations.router import router as daily_operations_rout
 from app.features.daily_operations.upload_limits import DailyUploadLimitsMiddleware
 from app.features.dashboard.indexes import ensure_dashboard_indexes
 from app.features.dashboard.router import router as dashboard_router
+from app.features.dev_tracker.catalog import install as install_dev_tracker
+from app.features.dev_tracker.router import router as dev_tracker_router
 from app.features.employee.indexes import ensure_employee_indexes
 from app.features.employee.router import master_data_router
 from app.features.employee.router import router as employee_router
@@ -109,6 +111,7 @@ async def lifespan(_app: FastAPI) -> AsyncIterator[None]:
     # Installing them here prevents a normal release from silently hiding the module
     # when an environment has not separately run the manual seed/migration script.
     await install_daily_operations_catalog(get_database())
+    await install_dev_tracker(get_database())
     await ensure_invoice_indexes(get_database())
     await initialize_voice_module(get_database())
     await ensure_lead_indexes(get_database())
@@ -155,6 +158,7 @@ def create_app() -> FastAPI:
     app.add_exception_handler(RequestValidationError, validation_exception_handler)
     app.add_exception_handler(Exception, unhandled_exception_handler)
 
+    app.include_router(dev_tracker_router, prefix=settings.api_v1_prefix)
     app.include_router(health_router, prefix=settings.api_v1_prefix)
     app.include_router(invoices_router, prefix=settings.api_v1_prefix)
     app.include_router(voice_assistant_router, prefix=settings.api_v1_prefix)

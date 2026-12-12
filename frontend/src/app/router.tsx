@@ -1,3 +1,4 @@
+import { DevTrackerPage } from "@/features/dev_tracker/DevTrackerPage";
 import { TransferredPage } from "@/features/employee_transfers/TransferredPage";
 import { LegacyCustomerListRedirect } from "./LegacyCustomerListRedirect";
 import { PortalNotificationsPage } from "@/features/customer/pages/PortalNotificationsPage";
@@ -383,11 +384,13 @@ export const router = createBrowserRouter([
           // Module 6D — Tasks permission-gated server-side (require_permission
           // "reminders"/"tasks"), Notifications self-service (require_staff only, no
           // permission needed — each user reads only their own inbox).
+          { element: <RequirePermission module="dev_tracker" resource="tasks" action="view" redirectTo="/" />, children: [{ path: "/dev-tracker", element: <DevTrackerPage /> }] },
           {
             path: "/daily-operations",
             element: <DailyUpdateLayout />,
             children: [
               { path: "follow-ups", element: <DailyOperationsPage key="daily-follow-ups" area="follow-ups" /> },
+              { path: "rejected", element: <DailyOperationsPage key="daily-rejected" area="follow-ups" rejectedView /> },
               { path: "progress", element: <DailyOperationsPage key="daily-progress" area="progress" /> },
               { path: "sessions", element: <DailyOperationsPage key="daily-sessions" area="sessions" /> },
               { path: "issues", element: <DailyOperationsPage key="daily-issues" area="issues" /> },

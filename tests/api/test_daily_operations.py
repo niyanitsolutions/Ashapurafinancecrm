@@ -345,12 +345,17 @@ async def test_sparse_workbook_and_formula_injection(
 
 
 async def test_sessions_group_rotations_and_preserve_original_correction(
-    client, mock_db, owner_headers, master_data
+    client, mock_db, owner_headers, master_data, monkeypatch
 ):
     await install_catalog(mock_db)
     employee = await _create_employee(client, owner_headers, master_data)
     user_id = employee["user_id"]
-    now = utc_now()
+    # Keep this two-hour interval within one IST day; grouping across midnight
+    # correctly splits durations and made the old wall-clock assertion unstable.
+    from datetime import datetime, timezone
+    now = datetime(2026, 12, 10, 9, tzinfo=timezone.utc)
+    for module in ["app.utils.datetime", "app.features.daily_operations.service", "app.features.daily_operations.attendance"]:
+        monkeypatch.setattr(module + ".utc_now", lambda: now)
     family = "isolated-test-family"
     for status in ["rotated", "logged_out"]:
         await mock_db.sessions.insert_one(
@@ -516,8 +521,9 @@ async def test_disburse_is_independent_and_new_links_are_rejected(
     case_id = await seed_case(mock_db, str((await mock_db.leads.find_one({}))["_id"]))
     before = await mock_db.application_workflows.find_one({"_id": ObjectId(case_id)})
     payload = {**follow_payload, "status": "DISBURSE", "due_date": None}
-    saved = await create(client, owner_headers, "follow-ups", payload)
-    assert saved["status"] == "DISBURSE" and saved["case_id"] is None
+    response = await client.post(f"{BASE}/follow-ups", headers=owner_headers, json=payload)
+    assert response.status_code == 422
+    assert "disbursement" in response.text.lower() or "DISBURSE" in response.text
     assert (
         await client.post(
             f"{BASE}/follow-ups",
@@ -803,7 +809,7 @@ async def test_report_financial_totals_ignore_follow_up_disburse_labels(
         client,
         owner_headers,
         "follow-ups",
-        {**follow_payload, "status": "DISBURSE", "due_date": None},
+        {**follow_payload, "status": "NEXT FOLLOW UP"},
     )
     await create(
         client,
@@ -811,12 +817,13 @@ async def test_report_financial_totals_ignore_follow_up_disburse_labels(
         "follow-ups",
         {
             **follow_payload,
-            "status": "DISBURSE",
-            "due_date": None,
+            "status": "NEXT FOLLOW UP",
             "idempotency_key": "report-separate-activity",
             "separate_activity_reason": "Independent follow-up for financial totals regression",
         },
     )
+    # Historical empty DISBURSE labels remain readable but new writes require details.
+    await mock_db.daily_follow_ups.update_many({}, {"$set": {"status": "DISBURSE", "due_date": None}})
     result = (await client.get(f"{BASE}/progress", headers=owner_headers)).json()[
         "data"
     ]

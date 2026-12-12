@@ -355,6 +355,16 @@ class DailyOperationsService:
             from app.features.daily_operations.status_options import StatusOptions
 
             data.update(await StatusOptions(self).record_value(payload.status, old))
+            if (data.get("status_label") or data["status"]) in {
+                "REJECTED",
+                "REJECTED WITH REASON",
+            } and not payload.rejection_reason:
+                raise ValidationError("Rejection reason is required for REJECTED status.")
+            if (data.get("status_label") or data["status"]) not in {
+                "REJECTED",
+                "REJECTED WITH REASON",
+            } and payload.rejection_reason:
+                raise ValidationError("Rejection reason is only valid for a rejected status.")
             from app.features.daily_operations.disbursement import prepare as prepare_disbursement
 
             prepare_disbursement(payload, data, old)
@@ -613,7 +623,24 @@ class DailyOperationsService:
                 from app.features.daily_operations.disbursement import workflow_filter
 
                 query.setdefault("$and", []).append(workflow_filter(workflow, now))
+            elif workflow == "rejected":
+                query.setdefault("$and", []).append(
+                    {
+                        "$or": [
+                            {"status": {"$in": ["REJECTED", "REJECTED WITH REASON"]}},
+                            {"status_label": {"$in": ["REJECTED", "REJECTED WITH REASON"]}},
+                        ]
+                    }
+                )
             else:
+                query.setdefault("$and", []).append(
+                    {
+                        "$nor": [
+                            {"status": {"$in": ["REJECTED", "REJECTED WITH REASON"]}},
+                            {"status_label": {"$in": ["REJECTED", "REJECTED WITH REASON"]}},
+                        ]
+                    }
+                )
                 query["reeligible_state"] = "ready" if workflow == "reeligible" else {"$ne": "ready"}
             from app.features.daily_operations.follow_status import status_stage
 

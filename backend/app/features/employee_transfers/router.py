@@ -1,6 +1,5 @@
 from typing import Annotated, Literal
 
-from bson import ObjectId
 from fastapi import APIRouter, Depends, Query
 
 from app.config.database import get_database
@@ -37,16 +36,14 @@ async def employees(actor: Actor, db: Db, search: str = Query(default="", max_le
         ]
     result = []
     async for row in db.employees.find(query).sort([("display_name", 1), ("_id", 1)]):
-        user = await db.users.find_one(
-            {
-                "_id": ObjectId(row["user_id"]),
-                "role": "employee",
-                "status": "active",
-                "is_deleted": False,
-            },
-            {"_id": 1},
-        )
-        if user:
+        from app.core.exceptions import ValidationError
+
+        try:
+            await Transfers(db).destination(str(row["_id"]))
+            valid = True
+        except ValidationError:
+            valid = False
+        if valid:
             result.append(
                 {
                     "id": str(row["_id"]),

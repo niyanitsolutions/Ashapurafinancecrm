@@ -86,7 +86,7 @@ async def test_actual_worker_midnight_overdue_idempotence_and_resume(
     changed = await client.patch(
         BASE + "/follow-ups/" + row["id"],
         headers=headers,
-        json=follow(status="DISBURSE", due_date=None, version=raw["version"]),
+        json=follow(status="CASE ON HOLD WITH REASON", due_date=None, version=raw["version"]),
     )
     assert changed.status_code == 200, changed.text
     assert changed.json()["data"]["reeligible_date"] == "2026-11-20"
@@ -127,7 +127,7 @@ async def test_future_boundary_concurrent_transition_and_stale_edit(
     changed = await client.patch(
         BASE + "/follow-ups/" + row["id"],
         headers=staff[1],
-        json=follow(status="DISBURSE", due_date=None, version=row["version"]),
+        json=follow(status="CASE ON HOLD WITH REASON", due_date=None, version=row["version"]),
     )
     assert changed.status_code == 409
 
@@ -175,7 +175,9 @@ async def test_status_priority_precedes_pagination_and_search(
         )
         assert response.status_code == 200, response.text
         result.extend(item["status"] for item in response.json()["data"]["items"])
-    assert result == list(reversed(statuses))
+    assert result == [status for status in reversed(statuses) if status != "REJECTED WITH REASON"]
+    rejected = (await client.get(BASE + "/follow-ups?workflow=rejected", headers=owner_headers)).json()["data"]
+    assert [row["status"] for row in rejected["items"]] == ["REJECTED WITH REASON"]
     foreign = await client.get(
         BASE + "/follow-ups?workflow=reeligible", headers=staff[3]
     )

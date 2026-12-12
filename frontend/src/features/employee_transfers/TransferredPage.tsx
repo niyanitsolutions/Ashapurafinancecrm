@@ -1,3 +1,5 @@
+import { StaffApplicationDetailsPage } from "@/features/customer/pages/StaffApplicationDetailsPage";
+import { usePermissions } from "@/features/access_control/usePermissions";
 import { useEffect, useRef, useState } from "react";
 import { Button } from "@/components/buttons/Button";
 import { ErrorBanner } from "@/components/forms/ErrorBanner";
@@ -14,6 +16,7 @@ const labels: Record<string, string> = { pending: "Pending Acceptance", accepted
 export function TransferredPage({ daily = false }: {
     daily?: boolean;
 }) {
+    const { can } = usePermissions();
     const [rows, setRows] = useState<Transfer[]>([]);
     const [total, setTotal] = useState(0);
     const [page, setPage] = useState(1);
@@ -63,7 +66,7 @@ export function TransferredPage({ daily = false }: {
  <Pagination page={page} pageSize={25} totalItems={total} totalPages={Math.max(1, Math.ceil(total / 25))} onPageChange={setPage}/>
  {history && <Modal solid open title="Transfer History" onClose={() => setHistory(null)}>{history.map(row => <article key={row.id} className="my-3 rounded-lg border border-border p-3 text-sm"><h2 className="font-semibold">Transfer {row.sequence}: {row.sender_name} to {row.recipient_name}</h2><p>{formatISTDateTime(row.created_at)} - {labels[row.status]}</p><p className="whitespace-pre-wrap">{row.reason}</p>{row.events?.map((event, index) => <p key={index} className="mt-2">{event.event.replaceAll("_", " ")} - {formatISTDateTime(event.created_at)}</p>)}</article>)}</Modal>}
  {work && <Modal solid open size="lg" title={work.transfer.status === "pending" ? "Accept Transfer - Daily Follow-up" : "Update Transferred Follow-up"} onClose={() => { if (!saving)
-        setWork(null); }}><RecordForm area="follow-ups" record={work.record} transferId={work.transfer.id} onSavingChange={setSaving} onCancel={() => setWork(null)} onSaved={() => { setWork(null); setNotice("Follow-up saved. Transfer accepted and available in Daily Update - Transferred."); setRevision(value => value + 1); }}/></Modal>}
+        setWork(null); }}><RecordForm area="follow-ups" record={work.record} transferId={work.transfer.id} onSavingChange={setSaving} onCancel={() => setWork(null)} onSaved={() => { setWork(null); setNotice("Follow-up saved. Transfer accepted and available in Daily Update - Transferred."); setRevision(value => value + 1); }}/>{work.record.application_id && can("customer:customers", "view") ? <section className="mt-6 border-t border-border pt-4"><h2 className="font-semibold">Original application details and documents</h2><StaffApplicationDetailsPage workspaceAction={false} applicationIdOverride={String(work.record.application_id)} /></section> : null}</Modal>}
  {dialog && <TransferDialog records={dialog} onClose={() => setDialog(null)} onDone={count => { setDialog(null); setNotice(`${count} records transferred successfully.`); setRevision(value => value + 1); }}/>}
  </section>;
 }
