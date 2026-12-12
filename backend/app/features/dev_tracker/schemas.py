@@ -1,8 +1,8 @@
 from datetime import date
-from typing import Literal
+from typing import Annotated, Literal
 from uuid import UUID
 
-from pydantic import BaseModel, ConfigDict, Field, field_validator
+from pydantic import BaseModel, ConfigDict, Field, StringConstraints, field_validator
 
 StageType = Literal[
     "development", "unit_testing", "developer_approval", "owner_approval", "final_result"
@@ -41,9 +41,13 @@ class Input(BaseModel):
     model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
 
 
+DeveloperName = Annotated[str, StringConstraints(strip_whitespace=False, max_length=200)]
+
+
 class TaskCreate(Input):
     name: str = Field(min_length=1, max_length=200)
     description: str = Field(default="", max_length=10000)
+    developer_name: DeveloperName | None = None
     developer_id: str | None = Field(default=None, pattern=r"^[a-fA-F0-9]{24}$")
     due_dates: dict[StageType, date | None] = Field(default_factory=dict)
     request_key: UUID
@@ -52,6 +56,7 @@ class TaskCreate(Input):
 class TaskEdit(Input):
     name: str = Field(min_length=1, max_length=200)
     description: str = Field(default="", max_length=10000)
+    developer_name: DeveloperName | None = None
     developer_id: str | None = Field(default=None, pattern=r"^[a-fA-F0-9]{24}$")
     version: int = Field(ge=1)
 

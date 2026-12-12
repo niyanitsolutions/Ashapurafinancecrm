@@ -866,3 +866,121 @@ async def test_developer_name_filter_is_case_insensitive_literal_and_paginated(
         "Matching second",
     }
     assert await db.development_tasks.find({}).sort("_id", 1).to_list(None) == before
+
+
+async def test_plain_names_do_not_resolve_employees_and_preserve_exact_text(
+    tracker_context, monkeypatch
+):
+    from app.features.dev_tracker.service import Tracker
+
+    client, db, _, headers, _ = tracker_context
+    employees = await db.employees.find({}).sort("_id", 1).to_list(None)
+    grants = await db.role_permissions.find({}).sort("_id", 1).to_list(None)
+
+    async def forbidden(*args, **kwargs):
+        raise AssertionError("Plain names must not resolve CRM employee references")
+
+    monkeypatch.setattr(Tracker, "reference", forbidden)
+    for value in [
+        "Vijay",
+        "External contractor",
+        "  Vijay  ",
+        "",
+        "   ",
+        "Contractor \u03a9",
+    ]:
+        task = await create(tracker_context, developer_name=value)
+        assert task["developer_name"] == value and task["developer_id"] is None
+        assert all(stage["responsible_id"] is None for stage in task["stages"])
+        stored = await db.development_tasks.find_one({"_id": ObjectId(task["id"])})
+        assert stored["developer_name"] == value
+        reread = await client.get(BASE + "/" + task["id"], headers=headers[0])
+        assert reread.json()["data"]["developer_name"] == value
+    assert (
+        await client.get(BASE, headers=headers[0], params={"developer_name": "vIj"})
+    ).json()["data"]["total"] == 2
+    assert (
+        await client.get(
+            BASE, headers=headers[0], params={"developer_name": "CONTRACTOR"}
+        )
+    ).json()["data"]["total"] == 2
+    export = await client.get(
+        BASE + "/export?format=xlsx&developer_name=vij", headers=headers[0]
+    )
+    assert export.status_code == 200
+    book = load_workbook(io.BytesIO(export.content))
+    assert {book.active.cell(row, 3).value for row in [2, 3]} == {"Vijay", "  Vijay  "}
+    assert await db.employees.find({}).sort("_id", 1).to_list(None) == employees
+    assert await db.role_permissions.find({}).sort("_id", 1).to_list(None) == grants
+
+
+async def test_legacy_links_and_request_keys_remain_compatible(
+    tracker_context, monkeypatch
+):
+    import hashlib
+    import json
+
+    from app.features.dev_tracker.service import Tracker
+
+    client, db, users, headers, _ = tracker_context
+    key = str(uuid4())
+    task = await create(tracker_context, developer_id=users[1].id, request_key=key)
+    stored = await db.development_tasks.find_one({"_id": ObjectId(task["id"])})
+    # This is the pre-change fingerprint, without the new optional request field.
+    legacy_payload = {
+        "name": task["name"],
+        "description": "",
+        "developer_id": users[1].id,
+        "due_dates": {},
+    }
+    assert (
+        stored["fingerprint"]
+        == hashlib.sha256(
+            json.dumps(legacy_payload, sort_keys=True).encode()
+        ).hexdigest()
+    )
+    repeated = await create(tracker_context, developer_id=users[1].id, request_key=key)
+    assert repeated["id"] == task["id"]
+
+    async def forbidden(*args, **kwargs):
+        raise AssertionError(
+            "Editing a stored display name must not require an employee lookup"
+        )
+
+    monkeypatch.setattr(Tracker, "reference", forbidden)
+    saved = await client.patch(
+        BASE + "/" + task["id"],
+        headers=headers[0],
+        json={
+            "name": task["name"],
+            "description": "Metadata edit",
+            "developer_name": task["developer_name"],
+            "version": task["version"],
+        },
+    )
+    assert saved.status_code == 200, saved.text
+    unchanged = saved.json()["data"]
+    assert (
+        unchanged["developer_id"] == users[1].id
+        and unchanged["stages"] == task["stages"]
+    )
+    changed = await client.patch(
+        BASE + "/" + task["id"],
+        headers=headers[0],
+        json={
+            "name": task["name"],
+            "developer_name": "  External Vijay  ",
+            "version": unchanged["version"],
+        },
+    )
+    assert changed.status_code == 200, changed.text
+    independent = changed.json()["data"]
+    assert (
+        independent["developer_id"] is None
+        and independent["developer_name"] == "  External Vijay  "
+    )
+    assert independent["stages"] == task["stages"]
+    events = await db.development_activity_logs.find(
+        {"task_id": task["id"], "action": "developer_name_changed"}
+    ).to_list(None)
+    assert events[-1]["after"] == "  External Vijay  "

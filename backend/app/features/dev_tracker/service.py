@@ -53,11 +53,11 @@ def public(row):
 
 
 def fingerprint(payload):
-    return hashlib.sha256(
-        json.dumps(
-            payload.model_dump(mode="json", exclude={"request_key"}), sort_keys=True
-        ).encode()
-    ).hexdigest()
+    values = payload.model_dump(mode="json", exclude={"request_key"})
+    # Keep pre-name-field idempotency keys valid for legacy ID-only callers.
+    if values.get("developer_name") is None:
+        values.pop("developer_name", None)
+    return hashlib.sha256(json.dumps(values, sort_keys=True).encode()).hexdigest()
 
 
 class Tracker:
@@ -197,7 +197,12 @@ class Tracker:
 
     async def create(self, data, actor):
         await self.allow(actor, action="create")
-        developer_name = await self.reference(data.developer_id)
+        if data.developer_name is not None:
+            developer_name, developer_id = data.developer_name, None
+        else:
+            # Backward compatibility for existing ID-based API callers only.
+            developer_id = data.developer_id
+            developer_name = await self.reference(developer_id)
         name = await self.name(actor)
         key = {
             "scope_id": self.scope,
@@ -222,7 +227,7 @@ class Tracker:
                     "fingerprint": signature,
                     "name": data.name,
                     "description": data.description,
-                    "developer_id": data.developer_id,
+                    "developer_id": developer_id,
                     "developer_name": developer_name,
                     "overall_status": "Not Started",
                 }
@@ -239,7 +244,7 @@ class Tracker:
                         else "Pending",
                         "due_date": day(data.due_dates.get(stage_type)),
                         "completed_date": None,
-                        "responsible_id": data.developer_id
+                        "responsible_id": developer_id
                         if stage_type in {"development", "unit_testing"}
                         else None,
                         "comment_count": 0,
@@ -258,7 +263,11 @@ class Tracker:
                 actor,
                 name,
                 "task_created",
-                after={"name": data.name, "developer_id": data.developer_id},
+                after={
+                    "name": data.name,
+                    "developer_id": developer_id,
+                    "developer_name": developer_name,
+                },
             )
             return task_id
 
@@ -273,8 +282,22 @@ class Tracker:
 
     async def edit(self, task_id, data, actor):
         await self.allow(actor, action="edit")
-        await self.task(task_id, actor)
-        developer_name = await self.reference(data.developer_id)
+        current = await self.task(task_id, actor)
+        if data.developer_name is not None:
+            developer_name = data.developer_name
+            developer_id = (
+                current.get("developer_id")
+                if developer_name == current.get("developer_name", "")
+                else None
+            )
+        elif "developer_id" not in data.model_fields_set or data.developer_id == current.get(
+            "developer_id"
+        ):
+            developer_id = current.get("developer_id")
+            developer_name = current.get("developer_name", "")
+        else:
+            developer_id = data.developer_id
+            developer_name = await self.reference(developer_id)
         name = await self.name(actor)
 
         async def apply(db):
@@ -286,7 +309,7 @@ class Tracker:
             changes = {
                 "name": data.name,
                 "description": data.description,
-                "developer_id": data.developer_id,
+                "developer_id": developer_id,
                 "developer_name": developer_name,
             }
             await db.development_tasks.update_one(
@@ -296,7 +319,7 @@ class Tracker:
                     "$inc": {"version": 1},
                 },
             )
-            for field in ["name", "description", "developer_id"]:
+            for field in ["name", "description", "developer_id", "developer_name"]:
                 if old.get(field) != changes[field]:
                     await self.event(
                         db,
@@ -306,6 +329,7 @@ class Tracker:
                         {
                             "name": "task_name_changed",
                             "developer_id": "developer_changed",
+                            "developer_name": "developer_name_changed",
                             "description": "description_changed",
                         }[field],
                         old.get(field),
