@@ -684,3 +684,7 @@ async def edit_customer_profile(customer_id: str, payload: "StaffProfileUpdate",
 from app.features.customer.staff_intake import router as staff_intake_router
 
 router.include_router(staff_intake_router)
+
+from app.features.customer.account_deletion import router as account_deletion_router
+
+router.include_router(account_deletion_router)

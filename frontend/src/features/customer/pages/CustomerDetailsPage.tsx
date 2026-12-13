@@ -1,3 +1,4 @@
+import { OwnerAccountDeletion } from "../components/AccountDeletion";
 import { useEffect, useState } from "react";
 import { Link, useParams } from "react-router-dom";
 import { Badge } from "@/components/badges/Badge";
@@ -173,6 +174,7 @@ export function CustomerDetailsPage() {
         </div>
       }
     >
+      <OwnerAccountDeletion customerId={customerId} onDone={() => { getCustomerStaff(customerId).then(setCustomer).catch(err => setError(getErrorMessage(err))); }} />
       {message && <p className="mb-4 text-sm text-success">{message}</p>}
       <div className="max-w-2xl bg-card border border-border rounded-card shadow-card p-6 grid grid-cols-1 gap-x-4 gap-y-3 sm:grid-cols-2">
         <Field label="Mobile" value={customer.mobile} />

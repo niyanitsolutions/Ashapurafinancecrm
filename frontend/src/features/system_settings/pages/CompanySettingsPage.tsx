@@ -1,3 +1,4 @@
+import { CustomerDeletionSettings } from "@/features/customer/components/AccountDeletion";
 import { useEffect, useState } from "react";
 import { Button } from "@/components/buttons/Button";
 import { CheckboxField } from "@/components/forms/CheckboxField";
@@ -122,6 +123,7 @@ export function CompanySettingsPage() {
     <SimplePageLayout title="Company Settings" subtitle="Manage company profile and business hours.">
       <ErrorBanner message={error} />
 
+      <CustomerDeletionSettings />
       <form onSubmit={onSave} className="max-w-2xl space-y-6">
         <div className="bg-card border border-border rounded-card shadow-card p-6">
           <FormField label="Company Name" value={companyName} onChange={(e) => setCompanyName(e.target.value)} />

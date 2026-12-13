@@ -124,6 +124,9 @@ export function SecureLinkLandingPage() {
   if (!secureCode) return null;
 
   const loginPath = `/login?return=${encodeURIComponent(`/apply/${secureCode}`)}`;
+  const newApplicationAction = accessToken && role === "customer" && !isBootstrapping
+    ? { label: "Start a new application", onClick: () => navigate("/portal/applications/new") }
+    : undefined;
 
   const onContinue = async () => {
     if (!application) return;
@@ -147,12 +150,13 @@ export function SecureLinkLandingPage() {
         <StatusScreen
           title="Link Invalid"
           message="This application link is invalid or no longer available. Please contact your relationship manager for a new link."
+          action={newApplicationAction}
         />
       );
     case "expired": {
       const hasRmContact = resolution.relationship_manager_name || resolution.relationship_manager_mobile || resolution.relationship_manager_email;
       return (
-        <StatusScreen title="Application Link Expired" message="Contact your Relationship Manager for a new link.">
+        <StatusScreen title="Application Link Expired" message="Contact your Relationship Manager for a new link." action={newApplicationAction}>
           {hasRmContact && (
             <div className="mt-4 rounded-lg border border-border p-3 text-center text-sm">
               {resolution.relationship_manager_name && <p className="font-medium text-text mb-1">{resolution.relationship_manager_name}</p>}

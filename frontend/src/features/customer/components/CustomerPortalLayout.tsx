@@ -1,3 +1,4 @@
+import { PortalDeletionSettingsLink } from "./AccountDeletion";
 import { useState, type ReactNode } from "react";
 import { Link, NavLink, Outlet } from "react-router-dom";
 import { useAuth } from "@/features/auth/useAuth";
@@ -33,11 +34,11 @@ export function CustomerPortalLayout({ children }: { children?: ReactNode }) {
           aria-controls="portal-mobile-navigation" onClick={() => setOpen(value => !value)}><Icon name="grid" className="h-5 w-5" /></button>
       </div>
     </header>
-    <nav id="portal-mobile-navigation" className="portal-mobile-nav" data-open={open} aria-label="Customer mobile navigation">{links}
+    <nav id="portal-mobile-navigation" className="portal-mobile-nav" data-open={open} aria-label="Customer mobile navigation">{links}<PortalDeletionSettingsLink />
       <button type="button" className="portal-nav-link" onClick={() => void logout()}>Sign out</button>
     </nav>
     <div className="portal-shell-grid">
-      <aside className="portal-sidebar"><nav aria-label="Customer navigation">{links}</nav>
+      <aside className="portal-sidebar"><nav aria-label="Customer navigation">{links}<PortalDeletionSettingsLink /></nav>
         <div className="portal-sidebar-help"><p>We're here to help with your application.</p><Link to="/portal/support">Contact support</Link>
           <button type="button" className="block" onClick={() => void logout()}>Sign out</button></div>
       </aside>

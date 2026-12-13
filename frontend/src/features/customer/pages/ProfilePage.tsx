@@ -1,5 +1,6 @@
+import { PortalAccountDeletion } from "../components/AccountDeletion";
 import { useEffect, useState } from "react";
-import { Link, useNavigate } from "react-router-dom";
+import { Link, useNavigate, useSearchParams } from "react-router-dom";
 import { ErrorBanner } from "@/components/forms/ErrorBanner";
 import { FormField } from "@/components/forms/FormField";
 import { SelectField } from "@/components/forms/SelectField";
@@ -28,6 +29,9 @@ function Section({ title, children }: { title: string; children: React.ReactNode
 
 export function ProfilePage() {
   const navigate = useNavigate();
+  const [params] = useSearchParams();
+  const accountSettings = params.get("account-settings") === "1";
+  const [profilePending, setProfilePending] = useState(false);
   const [customer, setCustomer] = useState<Customer | null>(null);
   const [fullName, setFullName] = useState("");
   const [email, setEmail] = useState("");
@@ -44,7 +48,8 @@ export function ProfilePage() {
       .then(async (c) => {
         setCustomer(c);
         if (!c && (await getOwnDashboard()).application_profile_pending) {
-          navigate("/portal/applications/new", {replace:true});
+          if (accountSettings) setProfilePending(true);
+          else navigate("/portal/applications/new", {replace:true});
           return;
         }
         if (c) {
@@ -58,7 +63,7 @@ export function ProfilePage() {
       .catch((err) => setError(getErrorMessage(err)));
   };
 
-  useEffect(load, [navigate]);
+  useEffect(load, [navigate, accountSettings]);
 
   if (error && !customer) {
     return (
@@ -69,6 +74,9 @@ export function ProfilePage() {
         </button>
       </SimplePageLayout>
     );
+  }
+  if (!customer && profilePending && accountSettings) {
+    return <SimplePageLayout title="Account Settings" backTo="/portal/applications/new"><PortalAccountDeletion /></SimplePageLayout>;
   }
   if (!customer) {
     return (
@@ -116,6 +124,7 @@ export function ProfilePage() {
         </Link>
       }
     >
+      <PortalAccountDeletion />
       <form onSubmit={onSubmit} noValidate className="max-w-2xl">
         <ErrorBanner message={error} />
         {message && <p className="mb-4 text-sm text-success">{message}</p>}

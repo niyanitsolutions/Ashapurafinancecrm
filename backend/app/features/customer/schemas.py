@@ -423,6 +423,7 @@ class SchemaAuditEntryResponse(BaseModel):
 
 
 class StartApplicationRequest(BaseModel):
+    resume_draft: bool = False
     product_category: str
     product_id: str
     request_key: str | None = Field(default=None, pattern=r"^[a-f0-9-]{36}$")

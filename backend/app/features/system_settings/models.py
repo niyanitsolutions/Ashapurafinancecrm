@@ -101,6 +101,8 @@ class CompanySettings(BaseDocument):
     calls. See CompanySettingsRepository.get_or_create."""
 
     singleton_key: str = "default"
+    # Changed only through the dedicated Owner-only account deletion setting.
+    allow_customer_deletion_requests: bool = False
     # Owner-managed billing configuration; deliberately excluded from the general
     # company-settings response. Invoice endpoints expose it only to authorized staff.
     invoice_config: dict[str, Any] = Field(default_factory=dict)

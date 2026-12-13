@@ -12,12 +12,9 @@ import {
 import { getErrorMessage } from "@/features/customer/errors";
 import type { NamedMasterData } from "@/features/system_settings/api";
 
-// An existing application for Product A must never block starting a fresh one for
-// Product B — a customer can have any number of independent applications across
-// different products. The one thing worth special-casing per product is a Draft
-// application for THAT SAME product: continuing it beats silently creating a duplicate.
-// There is no backend rule preventing a second same-product application either (none
-// exists today) — this is a UX nicety, not an enforced restriction.
+// The backend resolves the authenticated customer's draft for the selected product.
+// History is only a label hint; it cannot block starting or supply a trusted draft ID.
+// Existing API callers may still explicitly create independent same-product requests.
 //
 // Insurance Policy Leads redesign — Apply for Insurance is a two-step flow: pick an
 // InsuranceCategory first, then a product within it. Loan stays one step.
@@ -31,16 +28,14 @@ export function ProductSelectionPage({onStaffSelect}: {onStaffSelect?:(id:string
   const [selectedCategoryId, setSelectedCategoryId] = useState<string | null>(null);
   const [products, setProducts] = useState<NamedMasterData[]>([]);
   const [ownApplications, setOwnApplications] = useState<ApplicationListItem[]>([]);
-  const [applicationsLoaded, setApplicationsLoaded] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [isStarting, setIsStarting] = useState<string | null>(null);
 
   useEffect(() => {
     setSelectedCategoryId(null);
     setProducts([]);
-    setApplicationsLoaded(false);
-    if(onStaffSelect) {setApplicationsLoaded(true);apiRequest<NamedMasterData[]>("/staff-customer-intake/products").then(setProducts).catch(err=>setError(getErrorMessage(err)));return;}
-    listOwnApplications().then(rows => { setOwnApplications(rows); setApplicationsLoaded(true); }).catch(err => setError(getErrorMessage(err)));
+    if(onStaffSelect) {apiRequest<NamedMasterData[]>("/staff-customer-intake/products").then(setProducts).catch(err=>setError(getErrorMessage(err)));return;}
+    listOwnApplications().then(setOwnApplications).catch(err => setError(getErrorMessage(err)));
     if (category === "insurance") {
       listPortalInsuranceCategories()
         .then(setInsuranceCategories)
@@ -60,7 +55,7 @@ export function ProductSelectionPage({onStaffSelect}: {onStaffSelect?:(id:string
   const requestKeys = useRef<Record<string, string>>({});
   const starting = useRef(false);
   const onSelect = async (productId: string) => {
-    if (starting.current || !applicationsLoaded) return;
+    if (starting.current) return;
     starting.current = true;
     const key = `${category}:${productId}`;
     requestKeys.current[key] ??= crypto.randomUUID();
@@ -92,8 +87,8 @@ export function ProductSelectionPage({onStaffSelect}: {onStaffSelect?:(id:string
           <button
             key={product.id}
             type="button"
-            disabled={!!isStarting || !applicationsLoaded}
-            onClick={() => onStaffSelect ? onStaffSelect(product.id) : (draft ? navigate(`/portal/applications/${draft.id}`) : onSelect(product.id))}
+            disabled={!!isStarting}
+            onClick={() => onStaffSelect ? onStaffSelect(product.id) : onSelect(product.id)}
             aria-busy={isStarting === product.id}
             className={category === "loan" ? `w-full min-w-0 rounded-xl border p-5 text-left flex flex-col items-start gap-4 sm:flex-row sm:items-center sm:justify-between bg-primary/5 hover:bg-primary/10 focus-visible:outline focus-visible:outline-2 focus-visible:outline-primary disabled:opacity-50 ${isStarting === product.id ? "border-primary ring-2 ring-primary/30" : "border-border"}` : "w-full text-left px-4 py-3 hover:bg-background disabled:opacity-50 flex items-center justify-between gap-3"}
           >

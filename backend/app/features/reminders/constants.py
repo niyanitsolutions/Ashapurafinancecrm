@@ -54,6 +54,7 @@ class ReminderTargetType:
 
 
 class NotificationType:
+    CUSTOMER_ACCOUNT_DELETION = "customer_account_deletion"
     PARTNER_EVENT = "partner_event"
     EMPLOYEE_HR = "employee_hr_event"
     DAILY_FOLLOW_UP_DUE = "daily_follow_up_due"
@@ -77,7 +78,7 @@ class NotificationType:
     DOCUMENT_REJECTED = "document_rejected"
 
     ALL = (
-        PARTNER_EVENT,
+        CUSTOMER_ACCOUNT_DELETION, PARTNER_EVENT,
         EMPLOYEE_HR, DAILY_FOLLOW_UP_DUE, OPERATIONAL_ISSUE_ASSIGNED,
         LEAD_ASSIGNED, ASSIGNMENT_ATTENTION, DOCUMENT_UPLOADED, TASK_ASSIGNED, TASK_DUE, TASK_ESCALATION, TASK_OWNER_ESCALATION,
         REMINDER_TRIGGERED, SUPPORT_REQUEST_RAISED, DOCUMENT_REJECTED,
@@ -108,6 +109,7 @@ class NotificationCategory:
 # creation (RemindersService.create_notification), never chosen by the caller, so a
 # type can never drift to a different category on different calls.
 CATEGORY_BY_NOTIFICATION_TYPE: dict[str, str] = {
+    NotificationType.CUSTOMER_ACCOUNT_DELETION: NotificationCategory.SECURITY,
     NotificationType.PARTNER_EVENT: NotificationCategory.SYSTEM,
     NotificationType.EMPLOYEE_HR: NotificationCategory.SYSTEM,
     NotificationType.DAILY_FOLLOW_UP_DUE: NotificationCategory.REMINDER,

@@ -722,10 +722,22 @@ class CustomerService:
             registration = await self._db.users.find_one({"_id": to_object_id(actor.require_id()), "registration_method": "mobile_pin", "is_mobile_verified": True, "status": "active", "is_deleted": False})
             if not registration or payload.product_category != "loan":
                 raise ValidationError("Complete your profile before starting an application.")
-            # One resumable new-customer draft per product, including concurrent refresh.
-            from uuid import NAMESPACE_URL, uuid5
-            payload = payload.model_copy(update={"request_key": str(uuid5(NAMESPACE_URL, f"afs-onboarding:{actor.require_id()}:{payload.product_id}"))})
         form_def = await self._get_or_error_form_definition(payload.product_category, payload.product_id)
+        if customer is None or payload.resume_draft:
+            # Resume only this authenticated customer's draft for this exact product.
+            scope = {"user_id": actor.require_id(), "product_category": payload.product_category,
+                     "product_id": payload.product_id}
+            draft = await self._applications.find_many(scope | {"status": ApplicationStatus.DRAFT}, limit=1, sort=[("created_at", -1)])
+            if draft:
+                return await self._resume_application(draft[0], actor)
+            # A deleted/submitted generation must not reserve the next draft forever.
+            # Including its opaque ID keeps simultaneous starts idempotent without
+            # altering historical keys, documents, or the existing unique index.
+            from uuid import NAMESPACE_URL, uuid5
+            previous = await self._db.applications.find_one(scope | {"$or": [{"status": {"$ne": "draft"}}, {"is_deleted": True}]}, {"_id": 1}, sort=[("created_at", -1), ("_id", -1)])
+            generation = str(previous["_id"]) if previous else "initial"
+            payload = payload.model_copy(update={"request_key": str(uuid5(NAMESPACE_URL,
+                f"afs-portal-draft:{actor.require_id()}:{payload.product_category}:{payload.product_id}:{generation}"))})
         # Every direct application must inherit only exact account relationships.
         # A same-mobile historical lead must not steal its Document Collection turn.
         initial_assigned_to = None
@@ -872,6 +884,14 @@ class CustomerService:
                 return lead.assigned_to
         return None
 
+    async def _resume_application(self, application: Application, actor: User, *, defer_assignment: bool = False) -> Application:
+        # Keep the existing keyed-retry recovery behavior when resuming a draft.
+        if not defer_assignment and application.auto_assignment_eligible and application.assignment_pending and not application.assigned_to:
+            from app.features.leads.auto_assignment import AutoAssignment
+
+            await AutoAssignment(self._db).assign("applications", application.require_id(), actor, source="retry")
+        return await self._applications.find_by_id(application.require_id()) or application
+
     async def _create_application(
         self, *, user_id: str, customer_id: str | None, lead_id: str | None, product_category: str, product_id: str,
         form_definition: ApplicationFormDefinition, actor: User, initial_assigned_to: str | None = None,
@@ -906,9 +926,7 @@ class CustomerService:
         if creation_key:
             existing = await self._applications.find_many({"creation_key": creation_key}, limit=1)
             if existing:
-                if not _defer_auto_assignment and existing[0].auto_assignment_eligible and existing[0].assignment_pending and not existing[0].assigned_to:
-                    await AutoAssignment(self._db).assign("applications", existing[0].require_id(), actor, source="retry")
-                return await self._applications.find_by_id(existing[0].require_id()) or existing[0]
+                return await self._resume_application(existing[0], actor, defer_assignment=_defer_auto_assignment)
         code = await generate_id(self._db, IdPrefix.APPLICATION)
         application = Application(
             partner_attribution=partner_attribution,
@@ -2176,8 +2194,9 @@ class CustomerService:
             customer_ids = {a.customer_id for a in assigned_apps if a.customer_id}
             if not customer_ids:
                 return [], 0
-            customers = await self._customers.find_many({"_id": {"$in": [to_object_id(c) for c in customer_ids]}}, limit=limit, skip=skip)
-            return customers, len(customer_ids)
+            scope = {"_id": {"$in": [to_object_id(c) for c in customer_ids]}, "account_deleted_at": None}
+            customers = await self._customers.find_many(scope, limit=limit, skip=skip)
+            return customers, await self._customers.count(scope)
         return await self._customers.search_and_filter(search=search, skip=skip, limit=limit, sort=sort)
 
     async def get_customer_for_staff(self, customer_id: str, actor: User) -> Customer:

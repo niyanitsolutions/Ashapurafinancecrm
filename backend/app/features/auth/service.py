@@ -69,6 +69,7 @@ from app.security.password import hash_password, verify_password
 from app.services.geoip.client import GeoLocation, NotConfiguredGeoIpClient
 from app.shared.audit_log import write_audit_log
 from app.utils.datetime import utc_now
+from app.utils.helpers import to_object_id
 from app.utils.user_agent import parse_user_agent
 
 
@@ -217,14 +218,16 @@ class AuthService:
 
         if user.role == "customer" and user.pin_hash:
             raise ForbiddenError("This account uses a PIN. Use Forgot PIN to recover access.")
-        await self._users.update(
-            user.require_id(),
-            {
-                "password_hash": hash_password(new_password),
-                "status": ACCOUNT_STATUS_ACTIVE,
-                "is_mobile_verified": True,
-            },
+        # Permanent customer closure cannot be undone by an earlier OTP ticket.
+        # The predicate and activation write are atomic, including closure races.
+        result = await self._users.collection.update_one(
+            {"_id": to_object_id(user.require_id()), "is_deleted": False, "account_deleted_at": None},
+            {"$set": {"password_hash": hash_password(new_password), "status": ACCOUNT_STATUS_ACTIVE,
+                      "is_mobile_verified": True, "updated_at": utc_now(), "updated_by": None},
+             "$inc": {"version": 1}},
         )
+        if not result.matched_count:
+            raise InvalidTicketError("Account is no longer available.")
         # A password reset must invalidate every session/refresh token issued under the
         # OLD password — otherwise anyone holding a stolen refresh token (the whole
         # reason a user might reset their password) simply keeps their access. No-op for

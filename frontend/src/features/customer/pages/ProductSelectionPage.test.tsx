@@ -1,10 +1,11 @@
-import { render, screen, waitFor } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { MemoryRouter, Route, Routes } from "react-router-dom";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { ProductSelectionPage } from "./ProductSelectionPage";
 import type { NamedMasterData } from "@/features/system_settings/api";
 
+const startApplication = vi.fn();
 const listPortalProducts = vi.fn();
 const listPortalInsuranceCategories = vi.fn();
 const listOwnApplications = vi.fn(() => Promise.resolve([]));
@@ -13,6 +14,7 @@ vi.mock("@/features/customer/api", async () => {
   const actual = await vi.importActual<typeof import("@/features/customer/api")>("@/features/customer/api");
   return {
     ...actual,
+    startApplication: (...a: unknown[]) => startApplication(...a),
     listPortalProducts: (...a: unknown[]) => listPortalProducts(...(a as [])),
     listPortalInsuranceCategories: (...a: unknown[]) => listPortalInsuranceCategories(...(a as [])),
     listOwnApplications: () => listOwnApplications(),
@@ -40,6 +42,7 @@ function renderAt(path: string) {
 
 describe("ProductSelectionPage", () => {
   beforeEach(() => {
+    startApplication.mockReset();
     listPortalProducts.mockReset();
     listPortalInsuranceCategories.mockReset();
     listOwnApplications.mockReset().mockResolvedValue([]);
@@ -84,4 +87,25 @@ it("orders the ten existing loans and highlights the credit card subtitle", asyn
   names.forEach((name, index) => expect(buttons[index]).toHaveTextContent(name));
   expect(screen.getByText("For CIBIL Score Improvement")).toBeVisible();
   expect(screen.getByText("Personal Loan")).toHaveClass("font-bold");
+});
+
+it("resolves a cached draft through the backend instead of trusting a stale application URL", async () => {
+  listPortalProducts.mockResolvedValue([cat("loan", "Personal Loan")]);
+  listOwnApplications.mockResolvedValue([{ id: "stale", product_category: "loan", product_id: "loan", status: "draft" }] as never);
+  startApplication.mockRejectedValue(new Error("Controlled backend error"));
+  renderAt("/portal/applications/new");
+  fireEvent.click(await screen.findByText("Personal Loan"));
+  await waitFor(() => expect(startApplication).toHaveBeenCalledWith("loan", "loan", expect.any(String)));
+  expect(await screen.findByRole("alert")).toBeVisible();
+});
+
+it("can start a product while the optional application-history request is still pending", async () => {
+  listPortalProducts.mockResolvedValue([cat("loan", "Personal Loan")]);
+  listOwnApplications.mockReturnValue(new Promise(() => {}));
+  startApplication.mockRejectedValue(new Error("Controlled backend error"));
+  renderAt("/portal/applications/new");
+  const product = await screen.findByRole("button", { name: /Personal Loan/ });
+  expect(product).toBeEnabled();
+  fireEvent.click(product);
+  await waitFor(() => expect(startApplication).toHaveBeenCalledWith("loan", "loan", expect.any(String)));
 });

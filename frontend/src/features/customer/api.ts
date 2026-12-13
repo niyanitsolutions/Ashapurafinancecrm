@@ -535,7 +535,7 @@ export function getProductSchemaAudit(productCategory: string, productId: string
 // ---- applications (customer self-service) ----
 
 export function startApplication(productCategory: string, productId: string, requestKey?: string) {
-  return apiRequest<ApplicationDetail>("/applications", { method: "POST", body: JSON.stringify({ product_category: productCategory, product_id: productId, request_key: requestKey }) });
+  return apiRequest<ApplicationDetail>("/applications", { method: "POST", body: JSON.stringify({ resume_draft: true, product_category: productCategory, product_id: productId, request_key: requestKey }) });
 }
 
 export function listOwnApplications(status?: string) {
