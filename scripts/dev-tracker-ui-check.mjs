@@ -6,6 +6,7 @@ const origin='http://127.0.0.1:18802',api='http://127.0.0.1:18801/api/v1';
 const labels={development:'Development',unit_testing:'Unit Testing',developer_approval:'Developer Approval',owner_approval:'Owner Approval',final_result:'Final Result'};
 const browser=await chromium.launch({executablePath:'C:/Program Files/Google/Chrome/Application/chrome.exe',headless:true});
 const contexts=new Set();
+const calendarVisits=new Set();
 async function login(index,width){
  const context=await browser.newContext({viewport:{width,height:1000},acceptDownloads:true});contexts.add(context);
  await context.route('**/api/v1/**',route=>{const url=new URL(route.request().url());return route.continue({url:'http://127.0.0.1:18801'+url.pathname+url.search});});
@@ -20,11 +21,40 @@ async function stage(session,name,type,status,completed,responsible){
  const {page}=session;const row=await taskRow(page,name);
  await row.getByRole('button',{name:`Edit ${labels[type]} for ${name}`,exact:true}).click();
  const modal=page.getByRole('dialog',{name:'Edit '+labels[type],exact:true});await modal.waitFor();
+ if(!calendarVisits.has(type)){
+  calendarVisits.add(type);
+  const originalStatus=await modal.getByLabel('Status',{exact:true}).inputValue();
+  await page.evaluate(()=>{if(!window.devCalendarWrapped){const original=HTMLInputElement.prototype.showPicker;HTMLInputElement.prototype.showPicker=function(){original.call(this);window.devCalendarOpens=(window.devCalendarOpens||0)+1;};window.devCalendarWrapped=true;}});
+  for(const label of ['Due Date','Completed Date']){
+   const before=await page.evaluate(()=>window.devCalendarOpens||0);
+   const manual=modal.getByLabel(label,{exact:true});const original=await manual.inputValue();
+   await manual.click();
+   assert.equal(await page.evaluate(()=>window.devCalendarOpens),before+1,`${type} ${label} popup`);
+   await page.keyboard.press('Escape');await modal.waitFor();
+   const native=modal.getByLabel('Select '+label+' from calendar',{exact:true});
+   await native.fill('2028-02-29');
+   await page.waitForFunction(id=>document.getElementById(id)?.value==='29/02/2028',await manual.getAttribute('id'));
+   assert.equal(await manual.inputValue(),'29/02/2028');
+   assert.equal(await modal.getByLabel('Status',{exact:true}).inputValue(),originalStatus);
+   await native.fill(original?original.split('/').reverse().join('-'):'');
+   await page.waitForFunction(({id,value})=>document.getElementById(id)?.value===value,{id:await manual.getAttribute('id'),value:original});
+   assert.equal(await manual.inputValue(),original);
+  }
+ }
  await modal.getByLabel('Status',{exact:true}).selectOption(status);
  if(completed)await modal.getByLabel('Completed Date',{exact:true}).fill(completed);
  if(responsible)await modal.getByLabel('Responsible Person',{exact:true}).selectOption(responsible);
  await modal.getByRole('button',{name:'Save stage',exact:true}).click();await modal.waitFor({state:'hidden'});
  await (await taskRow(page,name)).getByText(status,{exact:true}).first().waitFor();
+ if(completed){
+  const savedRow=await taskRow(page,name);
+  await savedRow.getByRole('cell').nth(Object.keys(labels).indexOf(type)+2).getByText(status,{exact:true}).waitFor();
+  await savedRow.getByRole('button',{name:`Edit ${labels[type]} for ${name}`,exact:true}).click();
+  const reopened=page.getByRole('dialog',{name:'Edit '+labels[type],exact:true});
+  assert.equal(await reopened.getByLabel('Due Date',{exact:true}).inputValue(),'12/12/2026');
+  assert.equal(await reopened.getByLabel('Completed Date',{exact:true}).inputValue(),completed);
+  await reopened.getByRole('button',{name:'Close',exact:true}).click();await reopened.waitFor({state:'hidden'});
+ }
 }
 async function comment(session,name,type,text){
  const row=await taskRow(session.page,name);
@@ -40,7 +70,16 @@ try{
  for(const width of seed.widths ?? [390,768,1366]){
   const name='Customer Portal Development '+width;
   let owner=await login(0,width);await owner.page.goto(origin+'/dev-tracker');
-  await owner.page.getByRole('heading',{name:'Dev Tracker',exact:true}).waitFor();
+  await owner.page.getByRole('button',{name:'Add Item',exact:true}).waitFor();
+  assert.equal(await owner.page.getByRole('heading',{name:'Dev Tracker',exact:true}).count(),0);
+  assert.equal(await owner.page.getByText('Track development tasks, testing, approvals and final delivery.',{exact:true}).count(),0);
+  const views=owner.page.getByLabel('Task views',{exact:true});
+  assert.deepEqual((await views.getByRole('button').allTextContents()).map(text=>text.split(' (')[0]),['All','In Progress','Completed','Pending']);
+  if(width>=1200){
+   const inputs=await Promise.all(['Search task name','Developer','Overall task status','Due date from','Due date to'].map(label=>owner.page.getByLabel(label,{exact:true}).boundingBox()));
+   assert(inputs.every(box=>Math.abs(box.y-inputs[0].y)<2),'desktop filters must share one row');
+  }
+  calendarVisits.clear();
   if(width<1024)await owner.page.getByRole('button',{name:'Open menu',exact:true}).click();
   const nav=owner.page.getByRole('navigation');
   const active=nav.getByRole('link',{name:'Dev Tracker',exact:true});await active.waitFor();assert.equal(await active.getAttribute('aria-current'),'page');
@@ -85,6 +124,7 @@ try{
   await stage(owner,name,'owner_approval','Approved','12/12/2026');
   await stage(owner,name,'final_result','Completed','12/12/2026');
   await owner.page.reload();const completed=await taskRow(owner.page,name);
+  if(width>=1200){assert.equal(await owner.page.getByRole('table').evaluate(table=>table.parentElement.scrollWidth<=table.parentElement.clientWidth),true,'all desktop columns fit');const height=(await completed.boundingBox()).height;assert(height<=110,'task rows should be substantially shorter than the previous 154px');console.log('Compact desktop row height:',height);}
   await completed.getByRole('cell').nth(1).getByText('Completed',{exact:true}).waitFor();
   const details=await owner.context.request.get(api+'/dev-tracker/'+saved.id,{headers:owner.headers});assert.equal(details.status(),200);saved=(await details.json()).data;
   assert.equal(saved.developer_name,'  Vijay - external contractor  ');assert.equal(saved.developer_id,null);
@@ -102,6 +142,33 @@ try{
   assert.equal(await owner.page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),true);assert.deepEqual(owner.errors,[]);
   await owner.page.getByRole('table').evaluate(table=>{table.parentElement.scrollLeft=0;});
   await owner.page.screenshot({path:fileURLToPath(new URL('../frontend/node_modules/.cache/dev-tracker-'+width+'.png',import.meta.url)),fullPage:true});
+  // Display-only multi-row fixtures: do not create or alter stored tasks.
+  const densityRoute=url=>url.pathname==='/api/v1/dev-tracker';
+  await owner.page.route(densityRoute,async route=>{
+   const response=await route.fetch({url:api+'/dev-tracker'});const body=await response.json();
+   body.data.items=Array.from({length:4},(_,index)=>({...saved,id:'layout-'+index,name:'Compact task with five stages '+(index+1),developer_name:'External developer',stages:saved.stages.map((stage,i)=>({...stage,comment_count:i+1}))}));
+   body.data.total=4;await route.fulfill({response,json:body});
+  });
+  await owner.page.reload();await owner.page.locator('tbody tr').nth(3).waitFor();
+  const geometry=await owner.page.locator('tbody').evaluate(body=>{
+   const rows=[...body.querySelectorAll('tr')];
+   return rows.map((row,index)=>{
+    const bounds=row.getBoundingClientRect();const next=rows[index+1]?.getBoundingClientRect();
+    const cells=[...row.querySelectorAll('td')];
+    const fits=cells.every(cell=>[...cell.querySelectorAll('button,p,span')].every(node=>{
+     const box=node.getBoundingClientRect();const parent=cell.getBoundingClientRect();
+     return box.top>=parent.top&&box.bottom<=parent.bottom&&box.left>=parent.left&&box.right<=parent.right&&node.scrollWidth<=node.clientWidth+1;
+    }));
+    return {height:bounds.height,nonoverlapping:!next||bounds.bottom<=next.top,fits};
+   });
+  });
+  assert.equal(geometry.length,4);assert(geometry.every(row=>row.height<=110&&row.nonoverlapping&&row.fits),JSON.stringify(geometry));
+  assert.equal(await owner.page.getByRole('button',{name:/comments for Compact task/}).count(),20);
+  assert.equal(await owner.page.getByRole('button',{name:/Edit .* for Compact task/}).count(),20);
+  await owner.page.getByRole('table').evaluate(table=>{table.parentElement.scrollLeft=0;});
+  await owner.page.screenshot({path:fileURLToPath(new URL('../frontend/node_modules/.cache/dev-tracker-density-'+width+'.png',import.meta.url)),fullPage:true});
+  console.log('Four full rows at '+width+'px:',JSON.stringify(geometry));
+  await owner.page.unroute(densityRoute);await owner.page.reload();await taskRow(owner.page,name);
   const bankResponse=await owner.context.request.post(api+'/daily-operations/bank-options',{headers:owner.headers,data:{name:'UI update bank'}});
   assert.equal(bankResponse.status(),200,await bankResponse.text());const bank=(await bankResponse.json()).data;
   const dailyName='Rejected navigation '+width;

@@ -1,0 +1,24 @@
+.dev-tracker-toolbar { display:flex; flex-wrap:wrap; align-items:center; justify-content:space-between; gap:12px; margin-bottom:12px; }
+.dev-tracker-summary { display:grid; grid-template-columns:repeat(5,minmax(0,1fr)); gap:8px; }
+.dev-tracker-filters { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); align-items:end; gap:10px; }
+.dev-tracker-filters > div { min-width:0; margin-bottom:0; }
+.dev-tracker-filters input:not([type="checkbox"]), .dev-tracker-filters select { min-width:0; padding-left:10px; padding-right:10px; }
+/* Compact content determines row height; no fixed/minimum row or control heights. */
+.dev-tracker-table th { padding-left:8px; padding-right:8px; }
+.dev-tracker-table tbody td { padding:4px 8px; }
+.dev-tracker-stage { display:flex; flex-direction:column; align-items:flex-start; gap:2px; }
+.dev-tracker-stage-dates { font-size:12px; line-height:14px; }
+.dev-tracker-stage-dates p { margin:0; }
+.dev-tracker-stage-actions { display:flex; align-items:center; gap:3px; }
+.dev-tracker .dev-tracker-compact-button,
+.dev-tracker .dev-tracker-comment-button { min-height:0; height:auto; padding:2px 4px; font-size:11px; line-height:16px; border-radius:5px; white-space:nowrap; }
+.dev-tracker-task-title { font-size:13px; line-height:18px; }
+.dev-tracker-developer { margin:1px 0 2px; line-height:14px; overflow-wrap:anywhere; }
+.dev-tracker-row-actions > button { display:flex; margin:0 0 3px; }
+@media (min-width:1200px) {
+  .dev-tracker-filters { grid-template-columns:minmax(130px,1.3fr) minmax(110px,1fr) minmax(130px,1fr) minmax(110px,.85fr) minmax(110px,.85fr) auto; }
+}
+@media (max-width:639px) {
+  .dev-tracker-summary { grid-template-columns:repeat(2,minmax(0,1fr)); }
+  .dev-tracker-filters { grid-template-columns:minmax(0,1fr); }
+}

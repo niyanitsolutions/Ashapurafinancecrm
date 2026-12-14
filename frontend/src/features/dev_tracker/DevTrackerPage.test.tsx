@@ -158,3 +158,58 @@ it("shows list errors and an empty state with a contained scrollable table", asy
   expect(await screen.findByText("No development tasks match these filters.")).toBeVisible();
   expect(screen.getByRole("table").parentElement).toHaveClass("overflow-x-auto", "max-w-full");
 });
+
+it("replaces the content heading with ordered live-count tabs while retaining filters and actions", async () => {
+  mount("/dev-tracker?search=Portal&page=2"); await screen.findByText(task.name);
+  expect(screen.queryByRole("heading", { name: "Dev Tracker" })).not.toBeInTheDocument();
+  expect(screen.queryByText("Track development tasks, testing, approvals and final delivery.")).not.toBeInTheDocument();
+  const views = screen.getByLabelText("Task views");
+  expect(within(views).getAllByRole("button").map(button => button.textContent)).toEqual(["All (1)", "In Progress (1)", "Completed (0)", "Pending (0)"]);
+  expect(within(views).getByRole("button", { name: "All (1)" })).toHaveAttribute("aria-pressed", "true");
+  for (const [label, tab] of [["In Progress (1)", "in_progress"], ["Completed (0)", "completed"], ["Pending (0)", "pending"], ["All (1)", "all"]]) {
+    fireEvent.click(within(views).getByRole("button", { name: label }));
+    await waitFor(() => expect(mocks.list.mock.calls.at(-1)?.[0]).toContain(`tab=${tab}`));
+    expect(mocks.list.mock.calls.at(-1)?.[0]).toContain("search=Portal");
+  }
+  for (const label of ["Search task name", "Developer", "Overall task status", "Due date from", "Due date to", "Overdue only"]) expect(screen.getByLabelText(label)).toBeVisible();
+  for (const label of ["Export Excel", "Export PDF", "Add Item", "Clear filters"]) expect(screen.getByRole("button", { name: label })).toBeVisible();
+});
+it.each(Object.entries(api.stages))("offers both calendars in %s without changing status or date payload format", async (type, label) => {
+  const original = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "showPicker");
+  const show = vi.fn(); Object.defineProperty(HTMLInputElement.prototype, "showPicker", { configurable: true, value: show });
+  try {
+    mount(); fireEvent.click(await screen.findByRole("button", { name: `Edit ${label} for ${task.name}` }));
+    const form = within(screen.getByRole("dialog", { name: `Edit ${label}` }));
+    fireEvent.click(form.getByLabelText("Due Date"));
+    expect(show).toHaveBeenCalledTimes(1);
+    fireEvent.change(form.getByLabelText("Select Due Date from calendar"), { target: { value: "2028-02-29" } });
+    expect(form.getByLabelText("Due Date")).toHaveValue("29/02/2028");
+    fireEvent.click(form.getByLabelText("Completed Date"));
+    expect(show).toHaveBeenCalledTimes(2);
+    fireEvent.change(form.getByLabelText("Select Completed Date from calendar"), { target: { value: "2028-03-01" } });
+    expect(form.getByLabelText("Completed Date")).toHaveValue("01/03/2028");
+    expect(form.getByLabelText("Status")).toHaveValue(task.stages.find(stage => stage.type === type)!.status);
+    fireEvent.change(form.getByLabelText("Completed Date"), { target: { value: "" } });
+    fireEvent.click(form.getByRole("button", { name: "Save stage" }));
+    await waitFor(() => expect(mocks.stage).toHaveBeenCalledWith(task.id, type, expect.objectContaining({ due_date: "2028-02-29", completed_date: null, status: task.stages.find(stage => stage.type === type)!.status })));
+  } finally {
+    if (original) Object.defineProperty(HTMLInputElement.prototype, "showPicker", original);
+    else Reflect.deleteProperty(HTMLInputElement.prototype, "showPicker");
+  }
+});
+
+it("keeps every stage date, comment count and action visible in fully populated compact rows", async () => {
+  task.overall_status = "Completed";
+  task.stages = task.stages.map((stage, index) => ({ ...stage, status: "Completed", completed_date: "2026-12-12T00:00:00Z", comment_count: index + 1 }));
+  mount(); await screen.findByText(task.name);
+  const row = within(screen.getByRole("row", { name: new RegExp(task.name) }));
+  expect(row.getAllByText("Due: 12/12/2026")).toHaveLength(5);
+  expect(row.getAllByText("Done: 12/12/2026")).toHaveLength(5);
+  for (const [index, label] of Object.values(api.stages).entries()) {
+    expect(row.getByRole("button", { name: `${label} comments for ${task.name}` })).toHaveTextContent(`Comments: ${index + 1}`);
+    expect(row.getByRole("button", { name: `Edit ${label} for ${task.name}` })).toBeVisible();
+  }
+  expect(row.getByRole("button", { name: "Activity" })).toBeVisible();
+  expect(row.getByRole("button", { name: "Edit task" })).toBeVisible();
+  expect(row.getByText(task.developer_name)).toBeVisible();
+});
