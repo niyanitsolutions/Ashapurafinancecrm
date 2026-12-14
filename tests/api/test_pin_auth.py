@@ -237,15 +237,18 @@ async def test_lockout_and_expired_lock_recovery(client, mock_db, pin_account):
     ).status_code == 200
 
 
-async def test_unknown_account_no_sms_and_validation_no_secret_echo(
+async def test_unknown_recovery_uses_cover_sms_without_disclosing_account_or_secrets(
     client, pin_account
 ):
     _, sent = pin_account
     result = await client.post(
         BASE + "/start", json={"mobile": "9000000088", "purpose": "FORGOT_PIN"}
     )
-    assert result.status_code == 200 and not sent
-    assert "eligible" in result.json()["data"]["message"]
+    assert result.status_code == 200 and len(sent) == 1
+    assert result.json()["data"]["message"] == "OTP request accepted; delivery may take a short time."
+    denied = await client.post(BASE + "/verify", json={"mobile":"9000000088", "purpose":"FORGOT_PIN", "challenge_id":result.json()["data"]["challenge_id"], "otp":sent[-1][1]})
+    assert denied.status_code == 422
+    assert denied.json().get("data") is None
     for bad in ["12345", "abcd", "１２３４"]:
         result = await client.post(BASE + "/login", json={"mobile": MOBILE, "pin": bad})
         assert result.status_code == 422 and bad not in result.text
@@ -380,7 +383,9 @@ async def test_internal_roles_keep_password_and_cannot_use_pin(
             BASE + "/start", json={"mobile": mobile, "purpose": purpose}
         )
         assert r.status_code == 200  # Generic response; no role/account disclosure.
-    assert not sent
+    assert len(sent) == 1  # Recovery cover challenge grants no non-customer authorization.
+    denied = await client.post(BASE + "/verify", json={"mobile":mobile,"purpose":"FORGOT_PIN","challenge_id":r.json()["data"]["challenge_id"],"otp":sent[-1][1]})
+    assert denied.status_code == 422
     assert (await mock_db.users.find_one({"_id": uid}))["failed_pin_attempts"] == 0
 
 
@@ -408,3 +413,28 @@ async def test_legacy_bcrypt_pin_upgrades_without_password_or_session_cutover(cl
     assert row["pin_hash"].startswith("$argon2id$") and verify_pin("0472", row["pin_hash"])
     assert row["password_hash"] and row.get("pin_epoch", 0) == 0
     assert not sent
+
+
+@pytest.mark.parametrize("provider", ["accepted", "rejected", "unknown", "unavailable", "unconfigured"])
+@pytest.mark.parametrize("known", [True, False])
+async def test_recovery_confirms_transport_without_enumeration(client, mock_db, pin_account, monkeypatch, provider, known):
+    uid, _ = pin_account
+    from app.security.pin import hash_pin
+    await mock_db.users.update_one({"_id":uid},{"$set":{"pin_hash":hash_pin("0472")}})
+    mobile = MOBILE if known else "9000000088"
+    async def result(*args):
+        if provider == "unavailable":
+            raise RuntimeError("sensitive provider exception must not be exposed")
+        return {"success":provider=="accepted","status":provider}
+    monkeypatch.setattr(pin_service,"submit",result)
+    if provider=="unconfigured":
+        await mock_db.integration_configs.delete_many({})
+    response=await client.post(BASE+"/start",json={"mobile":mobile,"purpose":"FORGOT_PIN"})
+    assert response.status_code==(200 if provider=="accepted" else 422), response.text
+    assert "sensitive" not in response.text and "8621" not in response.text
+    challenge=await mock_db.auth_pin_challenges.find_one({"mobile":mobile})
+    assert challenge["state"]==("issued" if provider=="accepted" else "failed")
+    assert "otp" not in challenge and "pin" not in challenge
+    if provider!="accepted":
+        denied=await client.post(BASE+"/verify",json={"mobile":mobile,"purpose":"FORGOT_PIN","challenge_id":challenge["challenge_id"],"otp":"8621"})
+        assert denied.status_code==422

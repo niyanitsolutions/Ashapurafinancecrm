@@ -7,6 +7,7 @@ historical referrals. Claim rows are concurrency fences, not customer records.
 
 import asyncio
 import hashlib
+import logging
 import secrets
 from datetime import timedelta
 from typing import Any, Literal
@@ -14,6 +15,7 @@ from uuid import UUID, uuid4
 
 from pydantic import BaseModel, ConfigDict, EmailStr, Field, field_validator
 from pymongo import ReturnDocument
+from pymongo.errors import OperationFailure, PyMongoError
 
 from app.config.storage import get_storage_config
 from app.core.exceptions import ConflictError, ForbiddenError, NotFoundError, ValidationError
@@ -33,7 +35,6 @@ from app.features.referral_partner_management.kyc import (
     audit,
     notify,
     public_row,
-    validate_file,
 )
 from app.features.referral_partner_management.session_db import PartnerSessionDB
 from app.security.password import hash_password
@@ -271,6 +272,9 @@ class PartnerPortalService:
             request_key=request_key, partner_attribution=attribution,
         )
         application = await customer_service.update_application(application.require_id(), UpdateApplicationRequest(form_data=data), actor, _authorized_application=application)
+        # Draft intake uses the existing allocator; referral review/status is unchanged.
+        await db.applications.update_one({"_id": to_object_id(application.require_id())}, {"$set": {"auto_assignment_eligible": True, "assignment_pending": await AutoAssignment(db).pending_on_intake()}})
+        await AutoAssignment(db).assign("applications", application.require_id(), actor)
         session = db.session if isinstance(db, PartnerSessionDB) else None
         await audit(db, session, actor, "partner_referral_created", partner_id=partner_id, application_id=application.require_id(), referral_id=attribution["referral_id"], origin=attribution["origin"], submission_mode=attribution["submission_mode"])
         row = await db.applications.find_one({"_id": to_object_id(application.require_id())})
@@ -438,6 +442,7 @@ class PartnerPortalService:
         names = await canonical.resolve_document_type_name_map({item.document_type_id for item in form.required_documents})
         product = await self.db.loan_products.find_one({"_id": to_object_id(application.product_id), "is_deleted": False})
         result = partner_application_view(application.model_dump(by_alias=True), include_form=True)
+        result["product_name"] = product["name"] if product else "Unavailable product"
         result["form"] = mappers.form_definition_to_response(form, names, product["name"] if product else "Unavailable product").model_dump()
         result["validation_errors"] = validate_form_data(form.fields, application.form_data)
         for group in form.repeatable_groups:
@@ -447,46 +452,74 @@ class PartnerPortalService:
             for block in blocks:
                 result["validation_errors"].extend(validate_form_data(group.fields, block))
         result["missing_documents"] = [names.get(item.document_type_id, item.document_type_id) for item in form.required_documents if item.required and not item.hidden and not any(doc.document_type_id == item.document_type_id for doc in documents)]
-        result["documents"] = [mappers.document_to_response(document, names.get(document.document_type_id, "Document"), None).model_dump() for document in documents]
+        result["documents"] = [mappers.document_to_response(document, names.get(document.document_type_id, "Document"), canonical.document_download_url(document)).model_dump() for document in documents]
         return result
 
-    async def upload_document(self, application_id, document_type_id, side, upload, password, actor):
+    async def upload_document(self, application_id, document_type_id, side, upload, password, actor, *, version=None):
         application = await self.own_application(application_id, actor)
         await self.eligible(actor)
+        if version is not None and application.version != version:
+            raise ConflictError("Application changed. Reload before uploading.")
         if application.partner_attribution.get("released_at"):
-            raise ConflictError("Submitted referrals are locked. Request an authorized correction.")
+            existing = await self.db.application_documents.find_one({"application_id": application_id, "document_type_id": document_type_id, "side": side, "is_current": True, "is_deleted": False, "document_status": {"$ne": "not_available"}, "verification_status": {"$ne": "rejected"}})
+            if existing:
+                raise ConflictError("Only missing or rejected documents may be uploaded after submission.")
         canonical = CustomerService(self.db, self.redis)
         form = await canonical.get_form_definition_by_id(application.form_definition_id)
         required = next((item for item in form.required_documents if item.document_type_id == document_type_id and not item.hidden), None)
         if not required:
             raise ValidationError("This document is not in the application's product form.")
-        limit = min(required.max_size_mb or 10, 10) * 1024 * 1024
-        raw = await upload.read(limit + 1)
-        if not raw or len(raw) > limit:
-            raise ValidationError("The document exceeds the product's upload limit.")
-        data, mime = await asyncio.to_thread(validate_file, raw, upload.content_type, password)
-        if len(data) > limit:
-            raise ValidationError("The processed document exceeds the product's upload limit.")
-        file_name = secrets.token_hex(20) + {"application/pdf": ".pdf", "image/png": ".png", "image/jpeg": ".jpg"}[mime]
+        # Product Schema and canonical upload/confirm validation are shared with
+        # the Customer Portal. Application files do not inherit Partner KYC's
+        # separate ten-MB / PDF-page / image-processing rules.
+        limit = required.max_size_mb * 1024 * 1024 if required.max_size_mb is not None else None
+        data = await upload.read(limit + 1 if limit is not None else -1)
+        if not data or (limit is not None and len(data) > limit):
+            raise ValidationError("The document exceeds the product's upload limit or is empty.")
+        from pathlib import PurePath
+        suffix = PurePath(upload.filename or "document").suffix.lower()
+        file_name = secrets.token_hex(20) + suffix
+        mime = upload.content_type or "application/octet-stream"
         _, key = await canonical.get_document_upload_url(application_id, document_type_id, file_name, actor, mime, _authorized_application=application)
-        await asyncio.to_thread(get_s3_client().put_object, Bucket=get_storage_config().bucket_name, Key=key, Body=data, ContentType=mime, ServerSideEncryption="AES256")
         try:
+            await asyncio.to_thread(get_s3_client().put_object, Bucket=get_storage_config().bucket_name, Key=key, Body=data, ContentType=mime, ServerSideEncryption="AES256")
             async with await self.db.client.start_session() as session, session.start_transaction():
                 bound = PartnerSessionDB(self.db, session)
                 fresh = await PartnerPortalService(bound, self.redis).own_application(application_id, actor)
                 await PartnerPortalService(bound, self.redis).eligible(actor)
+                if version is not None and fresh.version != version:
+                    raise ConflictError("Application changed while uploading. Reload the latest application.")
                 if fresh.partner_attribution.get("released_at"):
-                    raise ConflictError("The referral was submitted while uploading.")
-                document = await CustomerService(bound, self.redis).confirm_document(application_id, ConfirmDocumentRequest(document_type_id=document_type_id, file_name=file_name, s3_key=key, content_type=mime, side=side), actor, _authorized_application=fresh)
+                    existing = await bound.application_documents.find_one({"application_id": application_id, "document_type_id": document_type_id, "side": side, "is_current": True, "is_deleted": False, "document_status": {"$ne": "not_available"}, "verification_status": {"$ne": "rejected"}})
+                    if existing:
+                        raise ConflictError("Only missing or rejected documents may be uploaded after submission.")
+                document = await CustomerService(bound, self.redis).confirm_document(application_id, ConfirmDocumentRequest(document_type_id=document_type_id, file_name=file_name, s3_key=key, content_type=mime, side=side, password=password), actor, _authorized_application=fresh)
                 # Serialize concurrent AFS submission against this upload.
-                touched = await bound.applications.update_one({"_id": to_object_id(application_id), "version": fresh.version}, {"$inc": {"version": 1}})
+                touched = await bound.applications.update_one({"_id": to_object_id(application_id), "version": fresh.version}, {"$inc": {"version": 1}, "$set": {"updated_at": utc_now(), "updated_by": actor.require_id()}})
                 if touched.modified_count != 1:
                     raise ConflictError("Referral changed while uploading.")
                 await audit(bound, session, actor, "partner_referral_document_uploaded", partner_id=fresh.partner_attribution["partner_id"], application_id=application_id, document_id=document.require_id())
-        except Exception:
-            await asyncio.to_thread(get_s3_client().delete_object, Bucket=get_storage_config().bucket_name, Key=key)
+        except Exception as exc:
+            if isinstance(exc, PyMongoError) and not exc.has_error_label("TransientTransactionError"):
+                # Network/commit failures may have committed. Keep a durable Owner
+                # review reference when audit storage is available, never erase it.
+                try:
+                    await audit(self.db, None, actor, "partner_referral_upload_unconfirmed", application_id=application_id, s3_key=key)
+                except Exception:  # noqa: BLE001 - a database outage must not trigger destructive cleanup
+                    logging.getLogger(__name__).warning("Unconfirmed application upload retained; audit storage unavailable.")
+                raise ConflictError("Upload confirmation is pending. Reload the application before retrying; no stored document was removed.") from None
+            # An ambiguous commit must never remove a possibly committed document.
+            # If MongoDB cannot establish non-reference, retain the object for review.
+            if await self.db.application_documents.find_one({"s3_key": key}):
+                raise
+            try:
+                await asyncio.to_thread(get_s3_client().delete_object, Bucket=get_storage_config().bucket_name, Key=key)
+            except Exception:  # noqa: BLE001 - durable retry; preserve original failure
+                await self.db.bin_file_cleanup.update_one({"_id": token_digest("partner-upload:" + key)}, {"$setOnInsert": {"key": key, "done": False, "created_at": utc_now(), "error": "Unconfirmed partner upload cleanup pending"}}, upsert=True)
+            if isinstance(exc, OperationFailure) and exc.has_error_label("TransientTransactionError"):
+                raise ConflictError("Application changed while uploading. Reload before retrying.") from None
             raise
-        return public_row(document.model_dump(by_alias=True), exclude={"password_encrypted"})
+        return {**public_row(document.model_dump(by_alias=True), exclude={"password_encrypted"}), "application_version": fresh.version + 1}
 
     async def document_url(self, application_id, document_id, actor):
         application = await self.own_application(application_id, actor)
@@ -497,3 +530,27 @@ class PartnerPortalService:
         async with await self.db.client.start_session() as session, session.start_transaction():
             await audit(self.db, session, actor, "partner_referral_document_accessed", partner_id=application.partner_attribution["partner_id"], application_id=application_id, document_id=document_id)
         return {"url": canonical.document_download_url(document)}
+
+
+    async def document_history(self, application_id, document_type_id, actor):
+        from app.features.customer import mappers
+        application = await self.own_application(application_id, actor)
+        canonical = CustomerService(self.db, self.redis)
+        documents = await canonical.get_document_history(application_id, document_type_id, actor, _authorized_application=application)
+        names = await canonical.resolve_document_type_name_map({document_type_id})
+        return [mappers.document_to_response(doc, names.get(document_type_id, "Document"), canonical.document_download_url(doc)).model_dump() for doc in documents]
+
+    async def not_available(self, application_id, document_type_id, actor, version):
+        from app.features.customer import mappers
+        async with await self.db.client.start_session() as session, session.start_transaction():
+            bound = PartnerSessionDB(self.db, session)
+            application = await PartnerPortalService(bound, self.redis).own_application(application_id, actor)
+            await PartnerPortalService(bound, self.redis).eligible(actor)
+            if application.status != "draft" or application.partner_attribution["state"] != "draft":
+                raise ConflictError("Only draft referrals may be edited.")
+            if version != application.version:
+                raise ConflictError("Application changed. Reload before editing.")
+            canonical = CustomerService(bound, self.redis)
+            document = await canonical.mark_document_not_available(application_id, document_type_id, actor, _authorized_application=application)
+            names = await canonical.resolve_document_type_name_map({document_type_id})
+            return {**mappers.document_to_response(document, names.get(document_type_id, "Document"), None).model_dump(), "application_version": version + 1}

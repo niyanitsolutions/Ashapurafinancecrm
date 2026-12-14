@@ -172,33 +172,39 @@ class PinService:
             except DuplicateKeyError:
                 raise RateLimitedError("Wait 60 seconds before requesting another code.") from None
         delivered = False
-        if eligible:
-            config = await self.db.integration_configs.find_one(
-                {
-                    "integration_type": "sms",
-                    "provider": "airtel_iq",
-                    "is_enabled": True,
-                    "is_active": True,
-                    "is_deleted": False,
-                }
-            )
+        provider_status = "unconfigured"
+        # Recovery sends the same ownership challenge for unknown numbers; only
+        # an eligible existing identity can verify it. Provider failures therefore
+        # cannot become an account-existence oracle.
+        if eligible or body.purpose == "FORGOT_PIN":
+            config = await self.db.integration_configs.find_one({
+                "integration_type": "sms", "provider": "airtel_iq",
+                "is_enabled": True, "is_active": True, "is_deleted": False,
+            })
             if config:
-                values = json.loads(decrypt(config["config_encrypted"]))
-                result = await submit(self.db, values, body.mobile, otp, "otp:" + challenge)
-                delivered = result["success"]
+                try:
+                    values = json.loads(decrypt(config["config_encrypted"]))
+                    result = await submit(self.db, values, body.mobile, otp, "otp:" + challenge)
+                    delivered = result.get("success") is True and (body.purpose != "FORGOT_PIN" or result.get("status") == "accepted")
+                    provider_status = result.get("status", "unknown")
+                except Exception:  # noqa: BLE001 - never expose provider/configuration secrets
+                    provider_status = "unavailable"
         await self.db.auth_pin_challenges.update_one(
             {"_id": slot, "challenge_id": challenge},
             {"$set": {"state": "issued" if delivered else "failed"}},
         )
         if body.purpose == "REGISTRATION" and not delivered:
             raise ValidationError("OTP submission was not confirmed. Wait before trying again; contact support if no code arrives.")
+        if body.purpose == "FORGOT_PIN" and not delivered:
+            message = "OTP provider is not configured. Contact support." if provider_status == "unconfigured" else "OTP provider did not accept the request or is unavailable. Wait before trying again; contact support if needed."
+            raise ValidationError(message)
         # Same shape for unknown/ineligible/undelivered requests. No account enumeration.
         return {
             "challenge_id": challenge,
             "masked_mobile": "******" + body.mobile[-4:],
             "expires_in": 600,
             "resend_after": 60,
-            "message": "OTP submitted. Check your mobile for the code." if body.purpose == "REGISTRATION" else "If the account is eligible and SMS is configured, a code will arrive. If none arrives, contact your administrator.",
+            "message": "OTP request accepted; delivery may take a short time." if body.purpose == "FORGOT_PIN" else "OTP submitted. Check your mobile for the code." if body.purpose == "REGISTRATION" else "If the account is eligible and SMS is configured, a code will arrive. If none arrives, contact your administrator.",
         }
 
     async def verify(self, body: Verify, ctx: Any) -> dict[str, str]:

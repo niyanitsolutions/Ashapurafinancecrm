@@ -148,7 +148,8 @@ async def own_referrals(svc: Portal, actor: Partner, page: Page):
 
 
 @router.get("/referral-partners/me/referrals/{application_id}")
-async def own_referral(application_id: str, svc: Portal, actor: Partner):
+async def own_referral(application_id: str, svc: Portal, actor: Partner, response: Response):
+    response.headers["Cache-Control"] = "no-store"
     return ApiResponse.ok(await svc.detail(application_id, actor))
 
 
@@ -167,8 +168,9 @@ async def upload_referral_document(
     application_id: str, svc: Portal, actor: Partner, file: Annotated[UploadFile, File()],
     document_type_id: Annotated[str, Form()], side: Annotated[str | None, Form()] = None,
     pdf_password: Annotated[str | None, Form()] = None,
+    version: Annotated[int | None, Form(ge=1)] = None,
 ):
-    return ApiResponse.ok(await svc.upload_document(application_id, document_type_id, side, file, pdf_password, actor))
+    return ApiResponse.ok(await svc.upload_document(application_id, document_type_id, side, file, pdf_password, actor, version=version))
 
 
 @router.get("/referral-partners/me/referrals/{application_id}/documents/{document_id}")
@@ -362,3 +364,14 @@ async def owner_document(document_id: str, svc: Service, actor: Owner):
 async def own_document(document_id: str, svc: Service, actor: Partner):
     data, mime = await svc.download(document_id, actor)
     return Response(data, media_type=mime, headers={"Cache-Control": "no-store", "X-Content-Type-Options": "nosniff", "Content-Disposition": "attachment", "Content-Security-Policy": "sandbox"})
+
+
+@router.get("/referral-partners/me/referrals/{application_id}/document-history/{document_type_id}")
+async def referral_document_history(application_id: str, document_type_id: str, svc: Portal, actor: Partner, response: Response):
+    response.headers["Cache-Control"] = "no-store"
+    return ApiResponse.ok(await svc.document_history(application_id, document_type_id, actor))
+
+
+@router.post("/referral-partners/me/referrals/{application_id}/document-not-available/{document_type_id}")
+async def referral_document_not_available(application_id: str, document_type_id: str, payload: dict, svc: Portal, actor: Partner):
+    return ApiResponse.ok(await svc.not_available(application_id, document_type_id, actor, payload.get("version")))

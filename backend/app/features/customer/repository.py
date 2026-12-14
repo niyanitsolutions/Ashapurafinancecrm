@@ -164,8 +164,11 @@ class ApplicationRepository(BaseRepository[Application]):
         limit: int,
         sort: list[tuple[str, int]] | None,
         lead_id_is_none: bool = False,
+        include_partner_drafts: bool = False,
     ) -> tuple[list[Application], int]:
-        query: dict[str, Any] = {"is_deleted": False, "$and": [{"$or": [{"partner_attribution": None}, {"partner_attribution.released_at": {"$ne": None}}]}]}
+        query: dict[str, Any] = {"is_deleted": False}
+        if not include_partner_drafts:
+            query["$and"] = [{"$or": [{"partner_attribution": None}, {"partner_attribution.released_at": {"$ne": None}}]}]
         if customer_id:
             query["customer_id"] = customer_id
         if unassigned_only:

@@ -2,11 +2,13 @@
 
 from uuid import uuid4
 
+import test_partner_kyc as kyc
 from bson import ObjectId
 from test_customer import _seed_product_and_form, _seed_workflow_definitions
-from test_partner_kyc import image_bytes, private_store  # noqa: F401
+from test_partner_kyc import image_bytes
 from test_referral_partner_management import _create_and_approve_partner
 
+private_store = kyc.private_store
 
 async def setup_referral(client, mock_db, owner_headers, private_store, monkeypatch):
     from app.features.referral_partner_management import portal_service
@@ -41,7 +43,7 @@ async def test_manual_requires_review_even_with_direct_mode_and_preserves_identi
     record, payload = await manual_draft(client, headers, product, submission_mode="direct_to_afs")
     assert record["partner_attribution"]["submission_mode"] == "partner_review_required"
     assert record["partner_attribution"]["released_at"] is None
-    assert (await mock_db.applications.find_one({"_id": ObjectId(record["id"])}))["auto_assignment_eligible"] is False
+    assert (await mock_db.applications.find_one({"_id": ObjectId(record["id"])}))["auto_assignment_eligible"] is True  # Draft intake is visible; Partner review remains required.
     assert await mock_db.application_workflows.count_documents({}) == 0
     duplicate = await client.post("/api/v1/referral-partners/me/referrals", headers=headers, json=payload)
     assert duplicate.status_code == 200, duplicate.text

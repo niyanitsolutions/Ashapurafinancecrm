@@ -4,8 +4,8 @@ import { getDocumentHistory, type ApplicationDocument } from "../api";
 import { getErrorMessage } from "../errors";
 import { formatISTDateTime } from "@/shared/dateFormat";
 
-export function CustomerDocumentChecklist({ applicationId, progress, ...props }: ComponentProps<typeof DocumentChecklist> & {
-  applicationId: string; progress?: number | null;
+export function CustomerDocumentChecklist({ applicationId, progress, historyLoader = getDocumentHistory, ...props }: ComponentProps<typeof DocumentChecklist> & {
+  applicationId: string; progress?: number | null; historyLoader?: typeof getDocumentHistory;
 }) {
   const [history, setHistory] = useState<{ name: string; rows: ApplicationDocument[] } | null>(null);
   const [loading, setLoading] = useState<string | null>(null);
@@ -22,7 +22,7 @@ export function CustomerDocumentChecklist({ applicationId, progress, ...props }:
           type="button" disabled={loading === doc.document_type_id} className="text-sm text-primary"
           onClick={async () => {
             setLoading(doc.document_type_id); setError(null);
-            try { setHistory({ name: doc.name_override || doc.document_type_name, rows: await getDocumentHistory(applicationId, doc.document_type_id) }); }
+            try { setHistory({ name: doc.name_override || doc.document_type_name, rows: await historyLoader(applicationId, doc.document_type_id) }); }
             catch (e) { setError(getErrorMessage(e)); } finally { setLoading(null); }
           }}>{loading === doc.document_type_id ? "Loading history…" : `${doc.name_override || doc.document_type_name} · version history`}</button>}
         {!props.disabled && !doc.front_back_upload && !doc.front_back_optional && !doc.supports_password &&

@@ -1822,6 +1822,24 @@ class CustomerService:
         application = _authorized_application or await self._resolve_application_for_actor(application_id, actor)
         if application.require_id() != application_id:
             raise NotFoundError("Application not found.")
+        # Shared partner documents use one transaction and the application's
+        # version fence, so employee uploads and partner replacements serialize.
+        from app.features.referral_partner_management.session_db import PartnerSessionDB
+        if application.partner_attribution and not isinstance(self._db, PartnerSessionDB):
+            from pymongo.errors import OperationFailure
+            try:
+                async with await self._db.client.start_session() as session, session.start_transaction():
+                    bound = PartnerSessionDB(self._db, session)
+                    canonical = CustomerService(bound, self._redis)
+                    fresh = await canonical._resolve_application_for_actor(application_id, actor)
+                    touched = await bound.applications.update_one({"_id": to_object_id(application_id), "version": fresh.version}, {"$inc": {"version": 1}, "$set": {"updated_at": utc_now(), "updated_by": actor.require_id()}})
+                    if not touched.matched_count:
+                        raise ConflictError("Application changed while uploading. Reload before retrying.")
+                    return await canonical.confirm_document(application_id, payload, actor, _authorized_application=fresh)
+            except OperationFailure as exc:
+                if exc.has_error_label("TransientTransactionError"):
+                    raise ConflictError("Application changed while uploading. Reload before retrying.") from None
+                raise
         document_type = await self._document_types.find_by_id(payload.document_type_id)
         if document_type is None:
             raise ValidationError("Unknown document_type_id.")
@@ -1916,8 +1934,10 @@ class CustomerService:
             await self._applications.update(application_id, {"last_customer_activity_at": utc_now()}, updated_by=actor.require_id())
         return await self._documents.find_by_id(document_id) or document
 
-    async def mark_document_not_available(self, application_id: str, document_type_id: str, actor: User) -> ApplicationDocument:
-        application = await self.get_own_application(application_id, actor)  # Customer-only: staff don't declare a document "unavailable" on someone else's behalf.
+    async def mark_document_not_available(self, application_id: str, document_type_id: str, actor: User, *, _authorized_application: Application | None = None) -> ApplicationDocument:
+        application = _authorized_application or await self.get_own_application(application_id, actor)
+        if application.require_id() != application_id:
+            raise NotFoundError("Application not found.")
         if await self._document_types.find_by_id(document_type_id) is None:
             raise ValidationError("Unknown document_type_id.")
         rd = await self._required_document_definition(application, document_type_id)
@@ -1958,7 +1978,7 @@ class CustomerService:
             self._db, event_type=AuditEvent.DOCUMENT_MARKED_UNAVAILABLE, user_id=actor.require_id(),
             metadata={"application_id": application_id, "document_type_id": document_type_id},
         )
-        await self._applications.update(application_id, {"last_customer_activity_at": utc_now()}, updated_by=actor.require_id())
+        await self._applications.update(application_id, {"last_customer_activity_at": utc_now()} if actor.role == CUSTOMER else {"updated_at": utc_now()}, updated_by=actor.require_id())
         return await self._documents.find_by_id(document_id) or document
 
     async def list_own_documents(self, application_id: str, actor: User) -> list[ApplicationDocument]:
@@ -2135,8 +2155,6 @@ class CustomerService:
             employee_id = await self._acting_employee_id(actor)
             if application.assigned_to != employee_id:
                 raise ForbiddenError("This application isn't assigned to you.")
-            if application.partner_attribution and not application.partner_attribution.get("released_at"):
-                raise NotFoundError("Application not found.")
         return application
 
     async def list_applications_for_staff(

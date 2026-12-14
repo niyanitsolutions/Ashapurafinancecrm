@@ -122,3 +122,7 @@ describe("PIN sign in", () => {
     expect(session).not.toHaveBeenCalled();
   });
 });
+
+it("does not open OTP verification when recovery submission is rejected",async()=>{
+ vi.mocked(api.startPin).mockRejectedValue(new ApiError("validation_error","OTP provider did not accept the request or is unavailable."));mount();const user=userEvent.setup();await user.click(screen.getByRole("button",{name:"Forgot PIN"}));await user.type(screen.getByLabelText("Registered mobile number"),"9000000077");await user.click(screen.getByRole("button",{name:"Send verification code"}));await screen.findByText("OTP provider did not accept the request or is unavailable.");expect(screen.queryByLabelText("4-digit OTP")).not.toBeInTheDocument();expect(api.verifyPinOtp).not.toHaveBeenCalled();
+});

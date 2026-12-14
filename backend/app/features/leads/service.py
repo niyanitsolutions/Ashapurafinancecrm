@@ -445,7 +445,7 @@ class LeadService:
             return []
         candidates, _total = await self._applications.search_and_filter(
             search=search, customer_id=None, assigned_to=scoped_assigned_to, unassigned_only=False, status=None,
-            product_category="loan", skip=0, limit=1000, sort=[("created_at", -1)], lead_id_is_none=True,
+            product_category="loan", skip=0, limit=1000, sort=[("created_at", -1)], lead_id_is_none=True, include_partner_drafts=True,
         )
         candidates = [a for a in candidates if a.status in (ApplicationStatus.DRAFT, ApplicationStatus.SUBMITTED) and a.customer_id]
         if product_id:

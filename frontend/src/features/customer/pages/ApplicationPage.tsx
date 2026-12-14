@@ -1,7 +1,7 @@
 import { ApplicationProfileFields } from "../applicationProfile";
 import { displayDob, isDobField } from "@/shared/dob";
 import { formatISTDateTime } from "@/shared/dateFormat";
-import { uploadCustomerDocument } from "@/features/customer/customerUpload";
+import { uploadCustomerDocument as defaultUploadCustomerDocument } from "@/features/customer/customerUpload";
 import { CustomerDocumentChecklist as DocumentChecklist } from "@/features/customer/components/CustomerDocumentChecklist";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useBlocker, useNavigate, useParams } from "react-router-dom";
@@ -13,13 +13,13 @@ import { ConfirmDialog } from "@/components/overlays/ConfirmDialog";
 import { useAuth } from "@/features/auth/useAuth";
 import { documentCompletionSummary } from "@/features/customer/components/DocumentChecklist";
 import {
-  getApplication,
+  getApplication as defaultGetApplication,
   getOwnCustomerProfile,
-  getFormDefinition,
-  listDocuments,
-  markDocumentNotAvailable,
-  updateApplication,
-  submitApplication,
+  getFormDefinition as defaultGetFormDefinition,
+  listDocuments as defaultListDocuments,
+  markDocumentNotAvailable as defaultMarkDocumentNotAvailable,
+  updateApplication as defaultUpdateApplication,
+  submitApplication as defaultSubmitApplication,
   type ApplicationDetail,
   type ApplicationDocument,
   type FormDefinition,
@@ -49,8 +49,24 @@ function SaveStatus({ state, savedSecondsAgo }: { state: SaveState; savedSeconds
   return null;
 }
 
-export function ApplicationPage() {
+export type ApplicationWorkflow = {
+  getApplication: typeof defaultGetApplication; getFormDefinition: typeof defaultGetFormDefinition;
+  listDocuments: typeof defaultListDocuments; updateApplication: typeof defaultUpdateApplication;
+  submitApplication: typeof defaultSubmitApplication; uploadDocument: typeof defaultUploadCustomerDocument;
+  markDocumentNotAvailable: typeof defaultMarkDocumentNotAvailable;
+  getHistory: (id:string,type:string)=>Promise<ApplicationDocument[]>;
+  returnTo: string; submitLabel?:string; confirmationMessage?:string; profileSupported?:boolean; allowSubmittedUploads?:boolean; readOnly?:(application:ApplicationDetail)=>boolean; statusLabel?:(application:ApplicationDetail)=>string;
+};
+export function ApplicationPage({workflow}: {workflow?: ApplicationWorkflow} = {}) {
   const { id } = useParams<{ id: string }>();
+  const getApplication = workflow?.getApplication ?? defaultGetApplication;
+  const getFormDefinition = workflow?.getFormDefinition ?? defaultGetFormDefinition;
+  const listDocuments = workflow?.listDocuments ?? defaultListDocuments;
+  const updateApplication = workflow?.updateApplication ?? defaultUpdateApplication;
+  const submitApplication = workflow?.submitApplication ?? defaultSubmitApplication;
+  const markDocumentNotAvailable = workflow?.markDocumentNotAvailable ?? defaultMarkDocumentNotAvailable;
+  const uploadCustomerDocument = workflow?.uploadDocument ?? defaultUploadCustomerDocument;
+  const returnTo = workflow?.returnTo ?? "/portal/applications";
   const navigate = useNavigate();
   const { registerPreLogoutFlush } = useAuth();
   const [application, setApplication] = useState<ApplicationDetail | null>(null);
@@ -96,7 +112,7 @@ export function ApplicationPage() {
     const pending = saveQueue.current.catch(() => undefined).then(() => updateApplication(id!, payload));
     saveQueue.current = pending;
     return pending;
-  }, [id, formDef]);
+  }, [id, formDef, updateApplication]);
 
 
   const load = () => {
@@ -119,7 +135,7 @@ export function ApplicationPage() {
       .catch((err) => setError(getErrorMessage(err)));
   };
 
-  useEffect(load, [id]);
+  useEffect(load, [id, getApplication, getFormDefinition, listDocuments]);
 
   useEffect(() => {
     if (!id) return;
@@ -131,8 +147,8 @@ export function ApplicationPage() {
     return () => clearInterval(interval);
   }, []);
 
-  const isSubmitted = application?.status === "submitted";
-  const needsProfile = application?.customer_id === null;
+  const isSubmitted = application?.status === "submitted" || !!(application && workflow?.readOnly?.(application));
+  const needsProfile = application?.customer_id === null && workflow?.profileSupported !== false;
   const integratedProfile = needsProfile && application?.submission_source === "customer_portal" && application?.product_category === "loan" && !application?.lead_id;
   const hasUnsavedChanges = saveState === "unsaved" || saveState === "saving";
   const blocker = useBlocker(({ currentLocation, nextLocation }) =>
@@ -239,6 +255,7 @@ export function ApplicationPage() {
     setError(null);
     setUploadingFor(documentTypeId);
     try {
+      if (workflow && !(await onSaveDraft())) return;
       await uploadCustomerDocument(id, documentTypeId, file, password, side, setUploadProgress);
       const docs = await listDocuments(id);
       setDocuments(docs);
@@ -253,6 +270,7 @@ export function ApplicationPage() {
   const onMarkDocumentNotAvailable = async (documentTypeId: string) => {
     setError(null);
     try {
+      if (workflow && !(await onSaveDraft())) return;
       await markDocumentNotAvailable(id, documentTypeId);
       const docs = await listDocuments(id);
       setDocuments(docs);
@@ -277,7 +295,7 @@ export function ApplicationPage() {
     }
   };
 
-  const onBack = () => navigate("/portal/applications");
+  const onBack = () => navigate(returnTo);
 
   const onNext = () => {
     setError(null);
@@ -335,7 +353,7 @@ export function ApplicationPage() {
         ? { full_name: String(pendingProfile.full_name ?? ""), email: (pendingProfile.email as string) || undefined }
         : undefined;
       await submitApplication(id, profile);
-      navigate("/portal/applications");
+      navigate(returnTo);
     } catch (err) {
       setError(getErrorMessage(err));
     } finally {
@@ -346,7 +364,7 @@ export function ApplicationPage() {
 
   const progress = computeProgress(formDef.fields, formData);
   const savedSecondsAgo = savedAt ? Math.floor((nowTick - savedAt.getTime()) / 1000) : null;
-  const statusLabel = application.status === "submitted" ? "Submitted" : "Draft";
+  const statusLabel = workflow?.statusLabel?.(application) ?? (application.status === "submitted" ? "Submitted" : "Draft");
 
   const isStepComplete = (step: WizardStep): boolean => {
     if (step.kind === "fields") return computeProgress(step.fields, formData) === 100;
@@ -357,7 +375,7 @@ export function ApplicationPage() {
   return (
     <div className="max-w-app mx-auto">
       <ConfirmDialog open={confirmSubmit} title="Submit your application?"
-        message="Check your details and documents. After submitting, your relationship manager will review this application."
+        message={workflow?.confirmationMessage ?? "Check your details and documents. After submitting, your relationship manager will review this application."}
         confirmLabel="Confirm submission" onConfirm={() => void onConfirmSubmit()} onClose={() => setConfirmSubmit(false)} />
       <ConfirmDialog
         open={tabLockStatus === "conflict"}
@@ -365,7 +383,7 @@ export function ApplicationPage() {
         message="Application already opened in another tab. Continue here?"
         confirmLabel="Continue"
         onConfirm={takeOverTabLock}
-        onClose={() => navigate("/portal/applications")}
+        onClose={() => navigate(returnTo)}
       />
       <ConfirmDialog
         open={blocker.state === "blocked"}
@@ -376,7 +394,7 @@ export function ApplicationPage() {
         onClose={() => { if (blocker.state === "blocked") blocker.reset(); }}
       />
       <button type="button" onClick={onBack} className="mb-3 text-sm text-primary hover:underline">
-        ← Back to My Applications
+        ← Back to {workflow ? "My Referrals" : "My Applications"}
       </button>
 
       <div className="flex items-center justify-between mb-1">
@@ -427,7 +445,7 @@ export function ApplicationPage() {
         </>
       )}
 
-      <ErrorBanner message={error} />
+      <ErrorBanner message={error} />{workflow && <button type="button" className="my-3 text-primary" onClick={()=>window.location.reload()}>Reload latest application and documents</button>}
 
       {integratedProfile && !isSubmitted && stepIndex === 0 && <ApplicationProfileFields schema={formDef} data={formData} values={pendingProfile} onChange={onProfileChange} />}
       {needsProfile && !integratedProfile && !isSubmitted && stepIndex === 0 && <ApplicationProfileFields schema={formDef} data={formData} values={pendingProfile} onChange={onProfileChange} />}
@@ -441,12 +459,12 @@ export function ApplicationPage() {
           </div>
           <div className="bg-card border border-border rounded-card shadow-card p-6 mb-6">
             <h2 className="text-sm font-semibold text-text/70 mb-4">Documents</h2>
-            <DocumentChecklist applicationId={id} progress={uploadProgress}
+            <DocumentChecklist historyLoader={workflow?.getHistory} applicationId={id} progress={uploadProgress}
               requiredDocuments={formDef.required_documents}
               uploadedDocuments={documents}
               onUpload={onUploadDocument}
               uploadingFor={uploadingFor}
-              disabled
+              disabled={!workflow?.allowSubmittedUploads}
             />
           </div>
         </>
@@ -469,7 +487,7 @@ export function ApplicationPage() {
                   </span>
                 )}
               </div>
-              <DocumentChecklist applicationId={id} progress={uploadProgress}
+              <DocumentChecklist historyLoader={workflow?.getHistory} applicationId={id} progress={uploadProgress}
                 requiredDocuments={formDef.required_documents}
                 uploadedDocuments={documents}
                 onUpload={onUploadDocument}
@@ -513,7 +531,7 @@ export function ApplicationPage() {
               </div>
               <div className="bg-card border border-border rounded-card shadow-card p-6">
                 <h2 className="text-sm font-semibold text-text/70 mb-4">Documents</h2>
-                <DocumentChecklist applicationId={id} progress={uploadProgress}
+                <DocumentChecklist historyLoader={workflow?.getHistory} applicationId={id} progress={uploadProgress}
                   requiredDocuments={formDef.required_documents}
                   uploadedDocuments={documents}
                   onUpload={onUploadDocument}
@@ -536,12 +554,12 @@ export function ApplicationPage() {
               Previous
             </button>
             <div className="flex items-center gap-3">
-              <button type="button" onClick={async () => { if (await onSaveDraft()) { allowNavigation.current = true; navigate("/portal/applications"); } }} className="rounded-lg border border-border text-sm font-medium py-2.5 px-5 text-text/70 hover:bg-background">
+              <button type="button" onClick={async () => { if (await onSaveDraft()) { allowNavigation.current = true; navigate(returnTo); } }} className="rounded-lg border border-border text-sm font-medium py-2.5 px-5 text-text/70 hover:bg-background">
                 Save and continue later
               </button>
               {currentStep.kind === "review" ? (
                 <SubmitButton isSubmitting={isSubmitting} onClick={onSubmit}>
-                  Submit Application
+                  {workflow?.submitLabel ?? "Submit Application"}
                 </SubmitButton>
               ) : (
                 <button type="button" onClick={onNext} className="rounded-xl bg-gradient-to-r from-primary to-primary-dark text-white text-sm font-semibold py-2.5 px-5 shadow-card">

@@ -92,6 +92,7 @@ import { ReferralPartnerDashboardPage } from "@/features/referral_partner_manage
 import { PartnerKycPage } from "@/features/referral_partner_management/pages/PartnerKycPage";
 import { PartnerKycHistoryPage } from "@/features/referral_partner_management/pages/PartnerKycHistoryPage";
 import { PartnerKycAdminPage } from "@/features/referral_partner_management/pages/PartnerKycAdminPage";
+import { PartnerApplicationPage } from "@/features/referral_partner_management/pages/PartnerApplicationPage";
 import { PartnerReferralsPage } from "@/features/referral_partner_management/pages/PartnerReferralsPage";
 import { PartnerLinkPage } from "@/features/referral_partner_management/pages/PartnerLinkPage";
 import { PartnerSettingsPage } from "@/features/referral_partner_management/pages/PartnerSettingsPage";
@@ -596,6 +597,7 @@ export const router = createBrowserRouter([
               { path: "/referral-portal", element: <ReferralPartnerDashboardPage /> },
               { path: "/referral-portal/kyc", element: <PartnerKycPage /> },
               { path: "/referral-portal/kyc-history", element: <PartnerKycHistoryPage /> },
+              { path: "/referral-portal/applications/:id", element: <PartnerApplicationPage /> },
               { path: "/referral-portal/referrals", element: <PartnerReferralsPage /> },
               { path: "/referral-portal/add-customer", element: <PartnerReferralsPage /> },
               { path: "/referral-portal/customer-links", element: <PartnerReferralsPage /> },

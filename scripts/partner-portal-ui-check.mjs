@@ -8,7 +8,7 @@ const width = Number(process.env.AFS_PARTNER_WIDTH);
 const partnerId = process.env.AFS_PARTNER_ID;
 const productId = process.env.AFS_PARTNER_PRODUCT;
 const image = Buffer.from(process.env.AFS_PARTNER_IMAGE, 'base64');
-const output = process.env.AFS_PARTNER_UI_OUTPUT || '.tmp/partner-portal/browser';
+const output = process.env.AFS_PARTNER_UI_OUTPUT || 'frontend/node_modules/.cache/partner-shared-workflow/browser';
 await mkdir(output, {recursive: true});
 const browser = await chromium.launch({executablePath: 'C:/Program Files/Google/Chrome/Application/chrome.exe', headless: true});
 const context = await browser.newContext({viewport: {width, height: 1000}, reducedMotion: 'reduce'});
@@ -98,7 +98,7 @@ try {
   await page.getByRole('button', {name: 'Publish New Form Version'}).click(); assert.equal((await publishedForm).status(), 200); await page.getByText(/^KYC form version \d+ published\.$/).waitFor();
   stage = 'manual-referral'; await login('9700030001', 'PartnerPass1!');
   await page.getByRole('heading',{name:'Partner Dashboard',exact:true}).waitFor();
-  await page.locator('aside').getByRole('link',{name:'Add Customer',exact:true}).waitFor({state:'attached'});
+  await page.locator('aside').getByRole('link',{name:'Add Customer',exact:true,includeHidden:true}).waitFor({state:'attached'});
   await page.getByText('Loading Partner metrics...', {exact:true}).waitFor({state:'hidden'});
   await page.screenshot({path:`${output}/approved-dashboard-${width}.png`,fullPage:true});
   for(const label of ['My Referrals','Commission Rules','My Commissions','Payout History','Profile & Security','Notifications','Complete KYC','Dashboard']) {
@@ -120,15 +120,21 @@ try {
   } else assert.equal(await page.getByRole('navigation',{name:'Partner navigation'}).getByRole('link',{name:'Dashboard',exact:true}).getAttribute('aria-current'),'page');
   await navigate('/referral-portal/add-customer');
   await page.getByLabel('Customer Name', {exact: true}).fill('Browser Synthetic Customer'); await page.getByLabel('Customer Mobile', {exact: true}).fill('9700059900');
-  await page.getByLabel('Loan Product').selectOption(productId); await page.getByLabel(/Loan Amount/).fill('500000');
+  await page.getByLabel('Loan Product').selectOption(productId);
   await page.getByLabel(/I have the customer's authorization/).check(); await page.getByRole('button', {name: 'Save Customer Draft'}).click();
-  await page.getByText(/Draft saved. Review/).waitFor();
+  await page.waitForURL('**/referral-portal/applications/*'); const canonicalPath=new URL(page.url()).pathname;
+  await page.getByLabel(/Loan Amount/).fill('500000');await page.getByRole('button',{name:'Continue',exact:true}).click();
+  assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth>innerWidth),false,'Shared draft documents overflow');
   const uploaded = page.waitForResponse(r => r.request().method() === 'POST' && /\/me\/referrals\/[^/]+\/documents$/.test(new URL(r.url()).pathname));
-  await page.getByLabel('Upload PAN', {exact: true}).setInputFiles({name: 'synthetic-pan.png', mimeType: 'image/png', buffer: image}); assert.equal((await uploaded).status(), 200);
-  await page.getByRole('button', {name: 'Submit for Partner Review'}).click(); await page.getByRole('button', {name: 'Submit to AFS', exact: true}).waitFor();
-  await page.getByRole('button', {name: 'Submit to AFS', exact: true}).click(); const confirm = page.getByRole('dialog'); await confirm.getByRole('button', {name: 'Submit to AFS', exact: true}).click();
-  await page.getByText('Referral submitted to AFS Document Collection.', {exact: true}).waitFor();
-  assert.equal(await page.getByRole('button', {name: 'Save Draft', exact: true}).count(), 0); await page.screenshot({path: `${output}/referral-submitted-${width}.png`, fullPage: true});
+  await page.locator('input[type=file]').first().setInputFiles({name:'synthetic-pan.png',mimeType:'image/png',buffer:image});assert.equal((await uploaded).status(),200);
+  await page.getByText('1 / 1 required documents completed',{exact:true}).waitFor();await page.getByRole('button',{name:'Continue',exact:true}).click();
+  assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth>innerWidth),false,'Shared draft review overflow');
+  await page.getByRole('button',{name:'Submit for Partner Review',exact:true}).click();await page.getByRole('dialog').getByRole('button',{name:'Confirm submission',exact:true}).click();
+  await page.waitForURL('**/referral-portal/referrals');await navigate(canonicalPath);await page.getByRole('button',{name:'Submit to AFS',exact:true}).waitFor();
+  await page.getByRole('button',{name:'Submit to AFS',exact:true}).click();await page.getByRole('dialog').getByRole('button',{name:'Submit to AFS',exact:true}).click();
+  await page.getByText('submitted to afs',{exact:true}).waitFor();
+  const tabWarning=page.getByRole('dialog',{name:'Already Open'});if(await tabWarning.isVisible()){await tabWarning.getByRole('button',{name:'Continue',exact:true}).click();await tabWarning.waitFor({state:'hidden'});}
+  assert.equal(await page.getByRole('button',{name:'Save and continue later',exact:true}).count(),0);await page.screenshot({path:`${output}/referral-submitted-${width}.png`,fullPage:true});
   stage = 'customer-link'; await navigate('/referral-portal/customer-links'); await page.getByLabel('Loan Product').selectOption(productId);
   const generated = page.waitForResponse(r => r.request().method() === 'POST' && new URL(r.url()).pathname.endsWith('/me/customer-links'));
   await page.getByRole('button', {name: 'Generate Link', exact: true}).click(); const link = (await (await generated).json()).data;
