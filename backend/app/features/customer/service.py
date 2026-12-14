@@ -2194,7 +2194,7 @@ class CustomerService:
             customer_ids = {a.customer_id for a in assigned_apps if a.customer_id}
             if not customer_ids:
                 return [], 0
-            scope = {"_id": {"$in": [to_object_id(c) for c in customer_ids]}, "account_deleted_at": None}
+            scope = {"_id": {"$in": [to_object_id(c) for c in customer_ids]}, "account_deleted_at": None, "account_bin_batch": None}
             customers = await self._customers.find_many(scope, limit=limit, skip=skip)
             return customers, await self._customers.count(scope)
         return await self._customers.search_and_filter(search=search, skip=skip, limit=limit, sort=sort)

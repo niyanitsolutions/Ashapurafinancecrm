@@ -115,6 +115,7 @@ async def _guard_advisor_purge(doc: dict[str, Any], db: AsyncIOMotorDatabase[Any
         raise ValidationError("Retain this advisor in Bin while recruitment history references it.")
 
 _RESOURCES: tuple[DeletableResource, ...] = (
+    DeletableResource(key="registered_customers", collection="users", module_label="Registered Customers"),
     DeletableResource(
         key="recruitment_leads", collection="recruitment_leads", module_label="Recruitment Leads",
         stage_field="stage", code_field="recruitment_code", summary_fields=("full_name", "mobile"),

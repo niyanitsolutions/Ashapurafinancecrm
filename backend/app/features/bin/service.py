@@ -85,6 +85,8 @@ class BinService:
     # ---------------------------------------------------------------- delete
 
     async def delete(self, resource_key: str, document_id: str, actor: User) -> BinEntry:
+        if resource_key == "registered_customers":
+            raise ValidationError("Use the confirmed Registered Customers account action.")
         if resource_key == "referral_partners":
             from app.features.referral_partner_management.session_db import PartnerSessionDB
 
@@ -110,6 +112,8 @@ class BinService:
         return found
 
     async def bulk_delete(self, resource_key: str, document_ids: list[str], actor: User) -> dict[str, Any]:
+        if resource_key == "registered_customers":
+            raise ValidationError("Use the confirmed Registered Customers account action.")
         if resource_key == "referral_partners":
             from app.features.referral_partner_management.session_db import PartnerSessionDB
 
@@ -184,6 +188,9 @@ class BinService:
         entry = await self._entries.find_by_id(bin_entry_id)
         if entry is None:
             raise NotFoundError("Bin entry not found.")
+        if entry.resource_key == "registered_customers":
+            from app.features.customer.registered_accounts import restore
+            return BinEntry.model_validate(await restore(self._db, bin_entry_id, actor))
         if entry.restored_at is not None:
             raise ConflictError("This record has already been restored.")
         if entry.purged_at is not None:

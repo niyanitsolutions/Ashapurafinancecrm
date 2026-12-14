@@ -333,6 +333,7 @@ async def submit_request(body: Request, service: Service, actor: Customer):
                     "review_notes": "",
                     "reviewed_at": None,
                 },
+                "$unset": {"bin_entry_id": ""},
                 "$inc": {"version": 1},
                 "$push": {
                     "history": {
@@ -430,7 +431,10 @@ async def review(user_id: str, body: Review, service: Service, actor: Owner):
         if not current or current["status"] != "Pending" or current["version"] != body.version:
             raise ConflictError("This request has already changed. Reload before reviewing.")
         if body.decision == "approve":
-            await close(db, user_id, actor, body.reason)
+            from app.features.customer.registered_accounts import move
+            entry = await move(db, user_id, actor, complete_request=False)
+            await notify(db, user_id, "Account moved to Bin", "Your account and eligible applications are recoverable in Bin for 30 days, subject to existing retention rules.")
+            await db.customer_account_deletion_requests.update_one({"_id": user_id}, {"$set": {"bin_entry_id": str(entry["_id"])}})
         else:
             await account(db, user_id)
             await notify(db, user_id, "Account deletion request rejected", body.reason)

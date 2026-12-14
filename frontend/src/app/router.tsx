@@ -1,3 +1,4 @@
+import { RegisteredCustomersPage } from "@/features/customer/pages/RegisteredCustomersPage";
 import { DevTrackerPage } from "@/features/dev_tracker/DevTrackerPage";
 import { TransferredPage } from "@/features/employee_transfers/TransferredPage";
 import { LegacyCustomerListRedirect } from "./LegacyCustomerListRedirect";
@@ -475,6 +476,7 @@ export const router = createBrowserRouter([
           {
             element: <RequireOwner />,
             children: [
+              { path: "/registered-customers", element: <RegisteredCustomersPage /> },
               // Per-record detail/edit pages.
               { path: "/employees/:employeeId", element: <EmployeeDetailsPage /> },
               { path: "/employees/:employeeId/edit", element: <EditEmployeePage /> },

@@ -314,8 +314,10 @@ async def test_concurrent_requests_rejection_resubmission_approval_and_retention
     user = await db.users.find_one({"_id": ObjectId(users[1].id)})
     assert (
         user["status"] == "disabled"
-        and "password_hash" not in user
-        and user["account_deleted_at"]
+        and user["password_hash"]
+        and user.get("account_deleted_at") is None
+        and user["account_bin_batch"]
+        and user["is_deleted"]
     )
     assert (
         await db.sessions.count_documents({"user_id": users[1].id, "status": "active"})
@@ -348,12 +350,17 @@ async def test_concurrent_requests_rejection_resubmission_approval_and_retention
         )
     ).status_code == 409
     assert (
-        await client.post(
-            BASE + f"/accounts/{users[1].id}", headers=headers[0], json=CONFIRM
-        )
-    ).status_code == 200
+        (
+            await client.post(
+                BASE + f"/accounts/{users[1].id}", headers=headers[0], json=CONFIRM
+            )
+        ).status_code
+        == 404
+    )  # Recoverable Bin is separate from irreversible account closure.
     assert (
-        await db.audit_logs.count_documents({"event_type": "customer_account_deleted"})
+        await db.audit_logs.count_documents(
+            {"event_type": "registered_customer_moved_to_bin"}
+        )
         == 1
     )
     assert (
@@ -547,7 +554,9 @@ async def test_approval_failure_is_retryable_with_original_version(
     )
     assert retry.status_code == 200, retry.text
     assert (
-        await db.audit_logs.count_documents({"event_type": "customer_account_deleted"})
+        await db.audit_logs.count_documents(
+            {"event_type": "registered_customer_moved_to_bin"}
+        )
         == 1
     )
 

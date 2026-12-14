@@ -4,6 +4,9 @@ import { apiRequest, apiRequestRaw, type PaginationMeta } from "@/shared/api/cli
 // the UI additionally hides the affordances (see useListDelete / RequireOwner).
 
 export interface BinEntry {
+  registered_mobile?: string | null;
+  linked_applications?: number | null;
+  retained_applications?: number | null;
   id: string;
   resource_key: string;
   module_label: string;
@@ -53,6 +56,6 @@ export function restoreRecord(binEntryId: string) {
   return apiRequest<BinEntry>(`/bin/${binEntryId}/restore`, { method: "POST" });
 }
 
-export function permanentlyDeleteRecord(binEntryId: string) {
-  return apiRequest<{purged:boolean;files_pending:number}>(`/bin/${binEntryId}/permanent-delete`, { method: "POST", body: JSON.stringify({confirm:true}) });
+export function permanentlyDeleteRecord(binEntryId: string, confirmation?: string) {
+  return apiRequest<{purged:boolean;files_pending:number}>(`/bin/${binEntryId}/permanent-delete`, { method: "POST", body: JSON.stringify({confirm:true,...(confirmation ? {confirmation} : {})}) });
 }

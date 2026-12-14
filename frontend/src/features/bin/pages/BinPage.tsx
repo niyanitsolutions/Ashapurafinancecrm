@@ -1,3 +1,4 @@
+import { FormField } from "@/components/forms/FormField";
 import { permanentlyDeleteRecord } from "../api";
 import { useEffect, useMemo, useState } from "react";
 import { Button } from "@/components/buttons/Button";
@@ -34,6 +35,7 @@ export function BinPage() {
   const [isLoading, setIsLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [purging, setPurging] = useState<BinEntry | null>(null);
+  const [typedDelete, setTypedDelete] = useState("");
   const [purgingBusy, setPurgingBusy] = useState(false);
   const [restoring, setRestoring] = useState<BinEntry | null>(null);
 
@@ -83,7 +85,7 @@ export function BinPage() {
           <div>
             <h1 className="text-lg font-bold text-text">Bin</h1>
             <p className="text-sm text-textSecondary mt-0.5">
-              Deleted records are kept here for 30 days, then permanently removed automatically.
+              Deleted records have 30-day retention. Permanent removal remains subject to financial, compliance and dependency safeguards.
             </p>
           </div>
         </div>
@@ -152,6 +154,7 @@ export function BinPage() {
                   <Td>
                     <div className="font-medium text-text">{e.record_summary ?? e.record_code ?? "Deleted record"}</div>
                     {e.record_code && e.record_summary && <div className="text-xs text-textSecondary">{e.record_code}</div>}
+                    {e.resource_key === "registered_customers" && <><div className="text-xs">{e.registered_mobile}</div><div className="text-xs">Applications in batch: {e.linked_applications ?? 0}; retained: {e.retained_applications ?? 0}</div></>}
                   </Td>
                   <Td>{moduleLabels.get(e.resource_key) ?? e.module_label}</Td>
                   <Td>{e.stage_label ?? "—"}</Td>
@@ -162,7 +165,7 @@ export function BinPage() {
                     <Button size="sm" variant="secondary" onClick={() => setRestoring(e)}>
                       Restore
                     </Button>
-                    <Button size="sm" variant="danger" className="ml-2" onClick={() => setPurging(e)}>Permanently Delete</Button>
+                    <Button size="sm" variant="danger" className="ml-2" onClick={() => { setPurging(e); setTypedDelete(""); setError(null); }}>Permanently Delete</Button>
                   </Td>
                 </TableRow>
               ))}
@@ -184,13 +187,14 @@ export function BinPage() {
         }}
       />
 
-      <ConfirmDialog open={purging !== null} title="Permanently delete this record?" message={`${purging?.record_summary ?? purging?.record_code ?? "This record"}: this cannot be undone. Protected financial or shared dependencies may require review.`} confirmLabel="Permanently Delete" confirmVariant="danger" onClose={() => { if (!purgingBusy) setPurging(null); }} onConfirm={async () => {
+      <ConfirmDialog confirmDisabled={purgingBusy || (purging?.resource_key === "registered_customers" && typedDelete !== "DELETE")} open={purging !== null} title="Permanently delete this record?" message={`${purging?.record_summary ?? purging?.record_code ?? "This record"}: this cannot be undone. Protected financial or shared dependencies may require review.`} confirmLabel="Permanently Delete" confirmVariant="danger" onClose={() => { if (!purgingBusy) setPurging(null); }} onConfirm={async () => {
         if (!purging || purgingBusy) return;
+        if (purging.resource_key === "registered_customers" && typedDelete !== "DELETE") { setError("Type DELETE before confirming permanent account deletion."); return; }
         setPurgingBusy(true);
-        try { const result = await permanentlyDeleteRecord(purging.id); setPurging(null); load(); if (result.files_pending) setError("Record removed. File cleanup is pending a safe retry."); }
+        try { const result = purging.resource_key === "registered_customers" ? await permanentlyDeleteRecord(purging.id, typedDelete) : await permanentlyDeleteRecord(purging.id); setPurging(null); load(); if (result.files_pending) setError("Record removed. File cleanup is pending a safe retry."); }
         catch (err) { setError(getErrorMessage(err)); }
         finally { setPurgingBusy(false); }
-      }} />
+      }}><ErrorBanner message={error} />{purging?.resource_key === "registered_customers" && <><p className="my-3 text-sm">The mobile is released only if every batch member is eligible for erasure. Retention blockers keep the account and reservation intact.</p><FormField label="Type DELETE to permanently delete the registered account" value={typedDelete} autoComplete="off" onChange={event=>setTypedDelete(event.target.value)} /></>}</ConfirmDialog>
       <ConfirmDialog
         open={restoring !== null}
         title="Restore this record?"

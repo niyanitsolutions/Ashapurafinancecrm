@@ -56,6 +56,7 @@ export const NAV_SECTIONS: NavSection[] = [
     label: "CRM",
     items: [
       { label: "Leads", to: "/leads", icon: "leads", matchKey: "leads" },
+      { label: "Registered Customers", to: "/registered-customers", icon: "user", matchKey: "registered_customers" },
       // "Customers" removed from the sidebar (decision 125, Leads workflow redesign
       // Phase 1) — the underlying Customer entity, its routes, and Loan Management's
       // dependency on them are untouched; only the confusing top-level nav entry is

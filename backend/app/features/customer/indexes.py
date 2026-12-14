@@ -5,6 +5,9 @@ from pymongo.errors import OperationFailure
 
 
 async def ensure_customer_indexes(db: AsyncIOMotorDatabase[Any]) -> None:
+    from app.features.customer.registered_accounts import install
+
+    await install(db)
     await db.customer_account_deletion_requests.create_index([("status", 1), ("requested_at", -1)], name="account_deletion_review_queue")
     await db["customers"].create_index("customer_code", unique=True)
     await db.customers.create_index("pan_search_digest", sparse=True)

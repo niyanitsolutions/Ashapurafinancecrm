@@ -32,7 +32,7 @@ class CustomerRepository(BaseRepository[Customer]):
     async def search_and_filter(
         self, *, search: str | None, skip: int, limit: int, sort: list[tuple[str, int]] | None
     ) -> tuple[list[Customer], int]:
-        query: dict[str, Any] = {"is_deleted": False, "account_deleted_at": None}
+        query: dict[str, Any] = {"is_deleted": False, "account_deleted_at": None, "account_bin_batch": None}
         if search:
             pattern = re.compile(re.escape(search), re.IGNORECASE)
             query["$or"] = [{field: pattern} for field in _SEARCH_FIELDS]

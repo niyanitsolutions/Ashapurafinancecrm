@@ -16,6 +16,10 @@ async def purge(db, entry_id, actor=None, now=None):
     if not ObjectId.is_valid(entry_id):
         raise ValidationError("Invalid Bin entry ID.")
     now = now or utc_now()
+    entry = await db.bin_entries.find_one({"_id": ObjectId(entry_id)})
+    if entry and entry.get("resource_key") == "registered_customers":
+        from app.features.customer.registered_accounts import purge as purge_account
+        return await purge_account(db, entry_id, actor, now)
 
     async def apply(session):
         bound = PartnerSessionDB(db, session)

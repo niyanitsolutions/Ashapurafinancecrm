@@ -30,6 +30,7 @@ PageParamsDep = Annotated[PageParams, Depends(page_params)]
 
 def _entry_response(entry: BinEntry) -> BinEntryResponse:
     return BinEntryResponse(
+        registered_mobile=entry.registered_mobile, linked_applications=entry.linked_applications, retained_applications=entry.retained_applications,
         id=entry.require_id(), resource_key=entry.resource_key, module_label=entry.module_label,
         stage_label=entry.stage_label, record_code=entry.record_code, record_summary=entry.record_summary,
         document_id=entry.document_id, deleted_by=entry.deleted_by, deleted_by_name=entry.deleted_by_name,
@@ -78,6 +79,8 @@ async def permanent_delete(
 ) -> ApiResponse:
     from app.core.exceptions import ValidationError
 
-    if payload != {"confirm": True} or payload.get("confirm") is not True:
+    entry = await service._entries.find_by_id(bin_entry_id)
+    expected = {"confirm": True, "confirmation": "DELETE"} if entry and entry.resource_key == "registered_customers" else {"confirm": True}
+    if payload != expected or payload.get("confirm") is not True:
         raise ValidationError("Explicit permanent deletion confirmation is required.")
     return ApiResponse.ok(await service.permanent_delete(bin_entry_id, owner))

@@ -64,8 +64,9 @@ export function OwnerAccountDeletion({ customerId, request, onDone }: { customer
     setBusy(true); setError(null);
     try {
       await apiRequest(request ? `${base}/requests/${request.user_id}/review` : `${base}/accounts/${preview.data.user_id}`, { method: "POST", body: JSON.stringify({ confirmation, reason: notes, ...(request ? { decision, version: request.version } : {}) }) });
-      setNotice(decision === "reject" ? "Request rejected. Customer account remains active." : "Portal access permanently closed. Linked records retained; no files or business records erased.");
+      setNotice(decision === "reject" ? "Request rejected. Customer account remains active." : request ? "Account and eligible applications moved to Bin for 30 days. Protected records are retained." : "Portal access permanently closed. Linked records retained; no files or business records erased.");
       await client.invalidateQueries({ queryKey: ["account-deletion-requests"] });
+      await client.invalidateQueries({ queryKey: ["registered-customers"] });
       await client.invalidateQueries({ queryKey: ["account-deletion-preview"] });
       setOpen(false); onDone?.();
     } catch (caught) { setError(getErrorMessage(caught)); } finally { setBusy(false); }
@@ -74,10 +75,10 @@ export function OwnerAccountDeletion({ customerId, request, onDone }: { customer
     {open && <Modal solid open title={request ? "Review account deletion request" : "Permanently Delete Customer Account"} onClose={() => { if (!busy) setOpen(false); }}>
       <ErrorBanner message={error ?? (preview.isError ? getErrorMessage(preview.error) : null)} />
       {preview.isPending && <p role="status">Loading account impact...</p>}
-      {preview.data && <><p className="mb-3 font-semibold">{preview.data.name} / {preview.data.mobile}</p><p className="mb-4 text-sm">{preview.data.retention_warning}</p><ErrorBanner message={preview.data.closure_blocked_reason ?? null} />
+      {preview.data && <><p className="mb-3 font-semibold">{preview.data.name} / {preview.data.mobile}</p><p className="mb-4 text-sm">{request ? "Approval moves the account and eligible unprocessed applications to the existing Bin for 30 days. Processed financial records are retained internally. This is recoverable deletion, not permanent erasure." : preview.data.retention_warning}</p><ErrorBanner message={preview.data.closure_blocked_reason ?? null} />
         <ul className="mb-4 text-sm">{Object.entries(preview.data.retained_counts).map(([key, count]) => <li key={key}>{key.replaceAll("_", " ")}: {count} retained</li>)}</ul>
         {request && <p className="mb-3 whitespace-pre-wrap">Request reason: {request.reason || "Not provided"}</p>}
-        {preview.data.account_deleted ? <p>This account is already permanently closed.</p> : <><TextareaField label="Review notes / rejection reason" maxLength={2000} value={notes} onChange={event => setNotes(event.target.value)} /><FormField label="Type DELETE to confirm the account action" autoComplete="off" value={confirmation} onChange={event => setConfirmation(event.target.value)} /><div className="flex flex-wrap gap-3"><Button variant="secondary" disabled={busy} onClick={() => setOpen(false)}>Cancel</Button>{request && <Button variant="secondary" disabled={busy || confirmation !== "DELETE" || !notes.trim()} onClick={() => void act("reject")}>Reject request</Button>}<Button loading={busy} disabled={confirmation !== "DELETE" || !!preview.data.closure_blocked_reason} onClick={() => void act("approve")}>{request ? "Approve and close account" : "Permanently close portal account"}</Button></div></>}
+        {preview.data.account_deleted ? <p>This account is already permanently closed.</p> : <><TextareaField label="Review notes / rejection reason" maxLength={2000} value={notes} onChange={event => setNotes(event.target.value)} /><FormField label="Type DELETE to confirm the account action" autoComplete="off" value={confirmation} onChange={event => setConfirmation(event.target.value)} /><div className="flex flex-wrap gap-3"><Button variant="secondary" disabled={busy} onClick={() => setOpen(false)}>Cancel</Button>{request && <Button variant="secondary" disabled={busy || confirmation !== "DELETE" || !notes.trim()} onClick={() => void act("reject")}>Reject request</Button>}<Button loading={busy} disabled={confirmation !== "DELETE" || !!preview.data.closure_blocked_reason} onClick={() => void act("approve")}>{request ? "Approve and move to Bin" : "Permanently close portal account"}</Button></div></>}
       </>}
     </Modal>}
   </div>;

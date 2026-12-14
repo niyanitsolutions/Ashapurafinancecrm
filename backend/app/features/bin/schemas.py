@@ -8,6 +8,9 @@ class BulkDeleteRequest(BaseModel):
 
 
 class BinEntryResponse(BaseModel):
+    registered_mobile: str | None = None
+    linked_applications: int | None = None
+    retained_applications: int | None = None
     id: str
     resource_key: str
     module_label: str

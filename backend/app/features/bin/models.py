@@ -14,6 +14,10 @@ class BinEntry(BaseDocument):
     fields below.
     """
 
+    registered_mobile: str | None = None
+    linked_applications: int | None = None
+    retained_applications: int | None = None
+
     resource_key: str  # DeletableResource.key — "leads", "loan_cases", "customers", ...
     target_collection: str  # the Mongo collection the deleted document lives in
     document_id: str  # _id (as str) of the deleted document

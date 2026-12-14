@@ -688,3 +688,7 @@ router.include_router(staff_intake_router)
 from app.features.customer.account_deletion import router as account_deletion_router
 
 router.include_router(account_deletion_router)
+
+from app.features.customer.registered_accounts import router as registered_accounts_router
+
+router.include_router(registered_accounts_router)

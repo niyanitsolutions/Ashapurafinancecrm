@@ -59,7 +59,7 @@ try{
  stage='approve';currentPage=owner;await owner.reload();await owner.locator('article').filter({hasText:seed.mobile}).getByRole('button',{name:'Review account deletion request',exact:true}).click();
  dialog=owner.getByRole('dialog',{name:'Review account deletion request'});
  await dialog.getByLabel('Type DELETE to confirm the account action').fill('DELETE');
- await noOverflow(owner,dialog);await dialog.getByRole('button',{name:'Approve and close account',exact:true}).click();await dialog.waitFor({state:'hidden'});
+ await noOverflow(owner,dialog);await dialog.getByRole('button',{name:'Approve and move to Bin',exact:true}).click();await dialog.waitFor({state:'hidden'});
  await owner.getByRole('combobox',{name:'Request status'}).selectOption('Completed');await owner.locator('article').filter({hasText:'Completed'}).waitFor();
  stage='revoked access';await customer.reload();await customer.waitForURL(/\/login/);
  stage='direct owner action';await owner.goto(origin+'/customers/'+seed.otherCustomerId);
