@@ -122,6 +122,118 @@ async def impact(db, uid):
     return user, profile, apps, movable, retained
 
 
+async def application_overview(db, user, apps):
+    """Deletion state is independent of business status; include historical Bin rows."""
+    rows = []
+    for app in apps:
+        aid = str(app["_id"])
+        status = app.get("status")
+        if app.get("is_deleted"):
+            historical = await db.bin_entries.find_one(
+                {
+                    "resource_key": "applications",
+                    "document_id": aid,
+                    "restored_at": None,
+                    "purged_at": None,
+                }
+            )
+            if historical:
+                status = historical.get("original_status")
+            elif app.get("account_bin_batch"):
+                parent = await db.bin_entries.find_one({"_id": oid(app["account_bin_batch"])})
+                if parent:
+                    member = next(
+                        (
+                            m
+                            for m in parent.get("account_members", [])
+                            if m["collection"] == "applications" and m["id"] == aid
+                        ),
+                        {},
+                    )
+                    status = member.get("prior", {}).get("status", status)
+        product = (
+            await db.loan_products.find_one({"_id": oid(app["product_id"])})
+            if app.get("product_id")
+            else None
+        )
+        workflow = await db.application_workflows.find_one({"application_id": aid})
+        business_status = str((workflow or {}).get("current_status") or status).lower()
+        reason = None
+        if status != "draft":
+            reason = f"applications/{aid}: status {status} requires processing/retention review"
+        if (
+            app.get("partner_attribution")
+            or app.get("partner_attribution_history")
+            or app.get("pending_profile")
+            or has_kyc(app.get("form_data", {}))
+        ):
+            reason = (
+                f"applications/{aid}: profile, KYC or partner evidence requires retention review"
+            )
+        for collection in (
+            "application_workflows",
+            "loan_disbursements",
+            "loan_repayments",
+            "payments",
+            "invoices",
+            "commission_entries",
+            "application_documents",
+        ):
+            dependency = await db[collection].find_one({"application_id": aid})
+            if dependency:
+                reason = f"{collection}/{dependency['_id']}: linked to applications/{aid}; financial/document retention review required"
+                break
+        rows.append(
+            {
+                "id": aid,
+                "code": app.get("application_code", aid),
+                "product": (product or {}).get("name")
+                or (product or {}).get("product_name")
+                or app.get("product_id")
+                or "Not specified",
+                "status": status,
+                "business_status": business_status,
+                "deleted": bool(app.get("is_deleted")),
+                "protected_reason": reason,
+            }
+        )
+    counts = {
+        "total": len(rows),
+        "active": sum(not r["deleted"] for r in rows),
+        "previously_deleted": sum(r["deleted"] for r in rows),
+        "protected": sum(bool(r["protected_reason"]) for r in rows),
+    }
+    for status in ("draft", "submitted", "rejected", "approved", "disbursed"):
+        counts[status] = sum(r["business_status"] == status for r in rows)
+    return {"applications": rows, "counts": counts}
+
+
+async def permanent_preview(db, entry_id):
+    entry = await db.bin_entries.find_one({"_id": oid(entry_id), "resource_key": KEY})
+    if not entry or entry.get("purged_at") or entry.get("restored_at"):
+        raise ConflictError("Account is no longer available for permanent deletion.")
+    user = await identity(db, entry["document_id"])
+    _, apps = await linked(db, user)
+    overview = await application_overview(db, user, apps)
+    blockers = []
+    try:
+        await prepare_erasure(db, entry, utc_now())
+    except (ValidationError, ConflictError) as error:
+        blockers.extend((error.details or {}).get("protected_records", [error.message]))
+    return {
+        "name": entry.get("record_summary"),
+        "mobile": user["mobile"],
+        **overview,
+        "eligible_applications": sum(not r["protected_reason"] for r in overview["applications"]),
+        "protected_records": blockers,
+        "protected_record_count": len(
+            {reason.split(":", 1)[0].split(" requires", 1)[0] for reason in blockers}
+        ),
+        "mobile_release_permitted": not blockers,
+        "identity_erasure_permitted": not blockers,
+    }
+
+
 async def move_inside(db, uid, actor, *, complete_request=True):
     user = await identity(db, uid)
     if user.get("account_bin_batch"):
@@ -139,6 +251,7 @@ async def move_inside(db, uid, actor, *, complete_request=True):
     if blocked:
         raise ConflictError(blocked)
     user, profile, _apps, movable, retained = await impact(db, uid)
+    overview = await application_overview(db, user, _apps)
     now = utc_now()
     batch = ObjectId()
     bid = str(batch)
@@ -200,6 +313,7 @@ async def move_inside(db, uid, actor, *, complete_request=True):
         "retained_applications": len(retained),
         "retained_application_ids": retained,
         "batch_version": 1,
+        "application_overview": overview,
     }
     await db.bin_entries.insert_one(payload)
     if complete_request:
@@ -299,6 +413,185 @@ async def restore(db, entry_id, actor):
     return await transaction(db, apply)
 
 
+async def prepare_erasure(bound, entry, now):
+    """One read-only eligibility plan, shared by preview and transactional execution."""
+    members = entry["account_members"]
+    uid = entry["document_id"]
+    user = await identity(bound, uid)
+    if reason := await closure_blocker(bound, user):
+        raise ValidationError(f"users/{uid}: {reason}")
+    for name in ("employees", "referral_partners", "owner_profiles"):
+        if shared := await bound[name].find_one({"user_id": uid}, {"_id": 1}):
+            raise ValidationError(
+                f"{name}/{shared['_id']}: historical shared identity requires retention review."
+            )
+    profile, apps = await linked(bound, user)
+    member_keys = {(item["collection"], item["id"]) for item in members}
+    if await bound.customers.count_documents({"user_id": uid}) > 1:
+        raise ValidationError("Conflicting customer profiles require retention review.")
+    if profile and ("customers", str(profile["_id"])) not in member_keys:
+        raise ValidationError(
+            "Profile outside this deletion batch requires separate retention review."
+        )
+    external_entries = []
+    members = list(members)
+    for app in apps:
+        if ("applications", str(app["_id"])) in member_keys:
+            continue
+        aid = str(app["_id"])
+        if not app.get("is_deleted"):
+            raise ValidationError(
+                f"applications/{aid}: active application outside this batch requires review; mobile remains reserved."
+            )
+        previous = await bound.bin_entries.find(
+            {
+                "resource_key": "applications",
+                "document_id": aid,
+                "target_collection": "applications",
+                "restored_at": None,
+                "purged_at": None,
+            }
+        ).to_list(2)
+        if len(previous) != 1 or app.get("account_bin_batch"):
+            raise ValidationError(
+                f"applications/{aid}: missing, ambiguous or conflicting historical Bin ownership; mobile remains reserved."
+            )
+        previous = previous[0]
+        members.append(
+            {
+                "collection": "applications",
+                "id": aid,
+                "prior": {"status": previous.get("original_status")},
+                "expected": {
+                    "is_deleted": True,
+                    "status": app.get("status"),
+                    "account_bin_batch": None,
+                },
+                "external_bin_id": previous["_id"],
+            }
+        )
+        external_entries.append(previous)
+
+    blockers = []
+    refs = [{"user_id": uid}, {"application_id": {"$in": [str(app["_id"]) for app in apps]}}]
+    if profile:
+        refs.append({"customer_id": str(profile["_id"])})
+    # Reuse the existing Bin's conservative dependency boundary. Unknown
+    # account-level document/KYC erasure has no approved policy in this project.
+    for name in (
+        "application_workflows",
+        "leads",
+        "invoices",
+        "payments",
+        "loan_disbursements",
+        "loan_repayments",
+        "commission_entries",
+        "insurance_payment_transactions",
+        "daily_follow_ups",
+        "daily_progress_entries",
+        "partner_kyc_documents",
+        "partner_kyc_submissions",
+        "customer_documents",
+        "customer_kyc_documents",
+        "application_documents",
+    ):
+        for dependency in await bound[name].find({"$or": refs}, {"_id": 1}).to_list(None):
+            blockers.append(
+                f"{name}/{dependency['_id']} requires financial/document retention review; no records erased and mobile remains reserved."
+            )
+    if profile and any(
+        profile.get(key) for key in ("pan_number_encrypted", "aadhaar_number_encrypted")
+    ):
+        blockers.append(
+            f"customers/{profile['_id']}: KYC profile evidence has no approved erasure policy; account retained."
+        )
+    from app.shared.customer_identity import mobile_match_pattern
+
+    phone = {"$regex": mobile_match_pattern(user["mobile"])}
+    for other in await bound.users.find(
+        {"mobile": phone, "_id": {"$ne": user["_id"]}}, {"_id": 1}
+    ).to_list(None):
+        blockers.append(
+            f"users/{other['_id']}: separate same-mobile identity still reserves this number."
+        )
+    for other in await bound.customers.find(
+        {"mobile": phone, "user_id": {"$ne": uid}}, {"_id": 1}
+    ).to_list(None):
+        blockers.append(
+            f"customers/{other['_id']}: separate same-mobile profile still reserves this number."
+        )
+    for lead in await bound.leads.find({"mobile": phone}, {"_id": 1}).to_list(None):
+        blockers.append(
+            f"leads/{lead['_id']}: historical same-mobile lead requires identity/retention review before reuse."
+        )
+    for name in ("communication_history", "communication_queue", "messages", "customer_notes"):
+        query = {
+            "$or": refs
+            + [
+                {
+                    "recipient": {
+                        "$in": [
+                            uid,
+                            user["mobile"],
+                            "91" + user["mobile"],
+                            "+91" + user["mobile"],
+                        ]
+                    }
+                }
+            ]
+        }
+        for other in await bound[name].find(query, {"_id": 1}).to_list(None):
+            blockers.append(
+                f"{name}/{other['_id']}: retention review required before mobile reuse."
+            )
+    for member in members:
+        row = await bound[member["collection"]].find_one({"_id": oid(member["id"])})
+        if not row or any(row.get(k) != v for k, v in member["expected"].items()):
+            raise ConflictError(
+                f"{member['collection']}/{member['id']}: batch integrity changed; no records erased."
+            )
+        if (
+            any(
+                row.get(key)
+                for key in (
+                    "s3_key",
+                    "file_s3_key",
+                    "photo_s3_key",
+                    "converted_from_lead_id",
+                    "lead_id",
+                    "exam_fee_paid",
+                )
+            )
+            or (row.get("loan_details") or {}).get("disbursed_amount")
+            or (row.get("insurance_details") or {}).get("amount_paid")
+        ):
+            blockers.append(
+                f"{member['collection']}/{member['id']}: embedded document/financial/source evidence requires retention review."
+            )
+        if row.get("retention_hold") or (
+            row.get("retention_until") and row["retention_until"] > now
+        ):
+            blockers.append(
+                f"{member['collection']}/{member['id']}: retention hold; mobile remains reserved."
+            )
+        if member["collection"] == "applications" and (
+            row.get("pending_profile")
+            or member["prior"].get("status") != "draft"
+            or row.get("partner_attribution")
+            or row.get("partner_attribution_history")
+            or has_kyc(row.get("form_data", {}))
+        ):
+            blockers.append(
+                f"applications/{member['id']}: original status {member['prior'].get('status')} or profile/attribution evidence requires retention review; mobile remains reserved."
+            )
+    if blockers:
+        raise ValidationError(
+            "Permanent identity erasure blocked: " + "; ".join(blockers),
+            details={"protected_records": blockers},
+        )
+    return members, external_entries, apps
+
+
 async def purge(db, entry_id, actor=None, now=None):
     if actor is not None:
         owner_only(actor)
@@ -314,129 +607,30 @@ async def purge(db, entry_id, actor=None, now=None):
             raise ConflictError("Restored accounts cannot be purged.")
         if actor is None and now < entry["purge_at"]:
             raise ConflictError("Retention has not expired.")
-        members = entry["account_members"]
-        uid = entry["document_id"]
-        user = await identity(bound, uid)
-        if await closure_blocker(bound, user):
-            raise ValidationError("Shared identity must be retained.")
-        for name in ("employees", "referral_partners", "owner_profiles"):
-            if await bound[name].find_one({"user_id": uid}, {"_id": 1}):
-                raise ValidationError("Historical shared identity requires retention review.")
-        profile, apps = await linked(bound, user)
-        member_keys = {(item["collection"], item["id"]) for item in members}
-        if await bound.customers.count_documents({"user_id": uid}) > 1:
-            raise ValidationError("Conflicting customer profiles require retention review.")
-        if profile and ("customers", str(profile["_id"])) not in member_keys:
-            raise ValidationError(
-                "Profile outside this deletion batch requires separate retention review."
-            )
-        if any(("applications", str(app["_id"])) not in member_keys for app in apps):
-            raise ValidationError(
-                "Applications outside this deletion batch require separate retention review; mobile remains reserved."
-            )
-        refs = [{"user_id": uid}, {"application_id": {"$in": [str(app["_id"]) for app in apps]}}]
-        if profile:
-            refs.append({"customer_id": str(profile["_id"])})
-        # Reuse the existing Bin's conservative dependency boundary. Unknown
-        # account-level document/KYC erasure has no approved policy in this project.
-        for name in (
-            "application_workflows",
-            "leads",
-            "invoices",
-            "payments",
-            "loan_disbursements",
-            "loan_repayments",
-            "commission_entries",
-            "insurance_payment_transactions",
-            "daily_follow_ups",
-            "daily_progress_entries",
-            "partner_kyc_documents",
-            "partner_kyc_submissions",
-            "customer_documents",
-            "customer_kyc_documents",
-            "application_documents",
-        ):
-            if await bound[name].find_one({"$or": refs}, {"_id": 1}):
-                raise ValidationError(
-                    f"{name} requires financial/document retention review; no records erased and mobile remains reserved."
-                )
-        if profile and any(
-            profile.get(key) for key in ("pan_number_encrypted", "aadhaar_number_encrypted")
-        ):
-            raise ValidationError(
-                "KYC profile evidence has no approved erasure policy; account retained."
-            )
-        from app.shared.customer_identity import mobile_match_pattern
-
-        phone = {"$regex": mobile_match_pattern(user["mobile"])}
-        if await bound.users.find_one({"mobile": phone, "_id": {"$ne": user["_id"]}}, {"_id": 1}):
-            raise ValidationError("A separate same-mobile identity still reserves this number.")
-        if await bound.customers.find_one({"mobile": phone, "user_id": {"$ne": uid}}, {"_id": 1}):
-            raise ValidationError("A separate same-mobile profile still reserves this number.")
-        if await bound.leads.find_one({"mobile": phone}, {"_id": 1}):
-            raise ValidationError(
-                "Historical same-mobile leads require identity/retention review before reuse."
-            )
-        for name in ("communication_history", "communication_queue", "messages", "customer_notes"):
-            query = {
-                "$or": refs
-                + [
-                    {
-                        "recipient": {
-                            "$in": [
-                                uid,
-                                user["mobile"],
-                                "91" + user["mobile"],
-                                "+91" + user["mobile"],
-                            ]
-                        }
-                    }
-                ]
-            }
-            if await bound[name].find_one(query, {"_id": 1}):
-                raise ValidationError(f"{name} requires retention review before mobile reuse.")
-        for member in members:
-            row = await bound[member["collection"]].find_one({"_id": oid(member["id"])})
-            if not row or any(row.get(k) != v for k, v in member["expected"].items()):
-                raise ConflictError("Batch integrity changed; no records erased.")
-            if (
-                any(
-                    row.get(key)
-                    for key in (
-                        "s3_key",
-                        "file_s3_key",
-                        "photo_s3_key",
-                        "converted_from_lead_id",
-                        "lead_id",
-                        "exam_fee_paid",
-                    )
-                )
-                or (row.get("loan_details") or {}).get("disbursed_amount")
-                or (row.get("insurance_details") or {}).get("amount_paid")
-            ):
-                raise ValidationError(
-                    "Embedded document/financial/source evidence requires retention review."
-                )
-            if row.get("retention_hold") or (
-                row.get("retention_until") and row["retention_until"] > now
-            ):
-                raise ValidationError("A batch member is under retention hold.")
-            if member["collection"] == "applications" and (
-                row.get("pending_profile")
-                or member["prior"].get("status") != "draft"
-                or has_kyc(row.get("form_data", {}))
-            ):
-                raise ValidationError("Application profile evidence requires retention review.")
+        members, external_entries, apps = await prepare_erasure(bound, entry, now)
+        if actor is None and any(previous["purge_at"] > now for previous in external_entries):
+            raise ConflictError("A linked application Bin retention period has not expired.")
         for member in reversed(members):
-            await bound[member["collection"]].delete_one(
-                {"_id": oid(member["id"]), "account_bin_batch": entry_id}
+            removed = await bound[member["collection"]].delete_one(
+                {"_id": oid(member["id"]), **member["expected"]}
             )
+            if removed.deleted_count != 1:
+                raise ConflictError("A linked record changed; nothing was erased.")
+        for previous in external_entries:
+            updated = await bound.bin_entries.update_one(
+                {"_id": previous["_id"], "restored_at": None, "purged_at": None},
+                {"$set": {"purged_at": now, "purged_by_account_batch": entry_id}},
+            )
+            if not updated.matched_count:
+                raise ConflictError("Historical application Bin entry changed; retry.")
         await bound.bin_entries.update_one(
             {"_id": entry["_id"]},
             {
                 "$set": {
                     "purged_at": now,
                     "purge_outcome": "eligible_batch_erased_mobile_released",
+                    "erased_applications": len(apps),
+                    "erased_external_bin_entries": [str(row["_id"]) for row in external_entries],
                 },
                 "$inc": {"batch_version": 1},
             },
@@ -447,8 +641,10 @@ async def purge(db, entry_id, actor=None, now=None):
             user_id=actor.require_id() if actor else None,
             metadata={
                 "bin_entry_id": entry_id,
-                "customer_user_id": uid,
+                "customer_user_id": entry["document_id"],
                 "outcome": "eligible_batch_erased_mobile_released",
+                "erased_applications": len(apps),
+                "external_bin_entries": [str(row["_id"]) for row in external_entries],
             },
         )
 
@@ -473,7 +669,15 @@ async def purge(db, entry_id, actor=None, now=None):
                 "Registered account purge failed; audit storage unavailable."
             )
         raise
-    return {"purged": True, "files_pending": 0, "mobile_released": True}
+    completed = await db.bin_entries.find_one({"_id": oid(entry_id)})
+    return {
+        "purged": True,
+        "files_pending": 0,
+        "mobile_released": True,
+        "identity_erased": True,
+        "erased_applications": completed.get("erased_applications", 0),
+        "protected_records_retained": 0,
+    }
 
 
 @router.get("")
@@ -625,11 +829,18 @@ async def preview(user_id: str, service: Service, actor: Owner):
             "name": profile.get("full_name") if profile else "Profile not submitted",
             "mobile": user["mobile"],
             "customer_code": profile.get("customer_code") if profile else None,
+            **await application_overview(service._db, user, apps),
             "application_count": len(apps),
             "eligible_applications": len(movable),
             "retained_applications": len(retained),
             "blocked_reason": await closure_blocker(service._db, user),
-            "warning": "The account and eligible applications move to Bin for 30 days. Login is disabled until an eligible restoration. Processed, financial and compliance records are retained; permanent erasure requires retention checks.",
+            "warning": (
+                "Move this registered account to Bin for 30 days. Login will be disabled."
+                if not apps
+                else "Move only the customer account to Bin for 30 days. Previously deleted records remain in their existing Bin entries; mobile remains reserved."
+                if all(app.get("is_deleted") for app in apps)
+                else "Move the account and eligible active applications to Bin for 30 days. Previously deleted applications stay in their existing Bin entries. Protected records are retained; permanent erasure requires retention checks."
+            ),
         }
     )
 
@@ -642,5 +853,6 @@ async def delete(user_id: str, body: Confirm, service: Service, actor: Owner):
             "bin_entry_id": str(entry["_id"]),
             "linked_applications": entry["linked_applications"],
             "retained_applications": entry["retained_applications"],
+            "overview": entry.get("application_overview"),
         }
     )

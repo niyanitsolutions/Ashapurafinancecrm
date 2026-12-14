@@ -1,87 +1,124 @@
-# Registered Customers and account Bin implementation
+# Registered Customers ? application-aware Bin deletion and mobile reuse
 
-Implementation and validation: 14 December 2026 (IST). No commit, push, deployment, production restart, production database access, migration or production data change was performed.
+Updated 14 December 2026 (IST). This consolidated report supersedes the earlier requirement that individually deleted applications must be purged separately before account purge.
 
-## Delivered behaviour
+## Confirmed root cause and production evidence boundary
 
-- Owner-only **Registered Customers** navigation and route. Every API endpoint independently enforces the existing Owner policy; no employee grants or role mappings changed.
-- Listing starts from existing registered customer login identities and joins existing profiles. It includes historical registrations, portal registrations and registrations awaiting a profile. It searches name, mobile and Customer ID, paginates, refreshes, and reports total and active application counts. Accounts in Bin and irreversibly closed accounts are excluded.
-- **+ Add Customer** validates name/mobile/email, rejects existing mobile identities, Bin reservations and conflicting historical profiles, and reuses the existing profile service and Customer ID counter. It creates no application and does not link historical same-mobile leads. The pending account uses the existing first-time Create PIN/OTP activation flow; no credentials or OTP are supplied by the Owner form.
-- Explicit typed `DELETE` confirmation moves the account and eligible linked draft applications/documents into a single parent entry in the existing Bin. Original record IDs, credentials, history, assignments, timestamps and relationships remain recoverable. Active sessions are revoked and PIN challenges invalidated. Customer login is blocked while in Bin.
-- Processed applications, workflows and partner-attributed applications remain retained internally. The customer profile remains available to internal retained references, marked `in_bin` and excluded from active customer listings. It is not copied into a new customer store.
-- Bin adds the Registered Customers module and mobile/batch counts. Existing modules, application deletion, file-cleanup queue and 30-day retention duration are unchanged.
-- Restore uses the parent batch manifest and restores only that operation's lifecycle changes. Earlier individually deleted applications remain deleted. Original account status and credentials return; revoked sessions do not. Expired, purged, shared or altered batches fail safely.
-- Permanent deletion requires typed `DELETE`, checks dependencies and retention evidence again inside the transaction, and atomically removes only eligible batch members. A successful eligible purge releases the old mobile identity. Re-registration uses new user/profile IDs and a new Customer ID.
-- The existing customer deletion-request setting remains default OFF. OFF rejects new requests but does not block direct Owner management. ON uses the existing request/review/history implementation; approval now moves to Bin, rejection leaves the account active. Existing direct account closure remains a separate operation.
+The previous `registered_accounts.move_inside` skipped every application with `is_deleted=True`, correctly preserving earlier individual Bin entries. Its permanent purge then rejected **any** associated application absent from the current account manifest, before evaluating that application's deletion state or retention eligibility. Thus one individually deleted draft could prevent deletion of an otherwise eligible identity indefinitely. This code-level cause and the reported zero-moving/one-linked pattern were reproduced on disposable real MongoDB data.
 
-## Consistency and storage
+The specific reported production customer was **not queried**. No approved read-only production connection was available in this session; no credentials were requested. Its actual application/Bin IDs, financial dependencies, deletion state and deployed code version remain unverified. An individually deleted application is a confirmed local reproduction, not a claim about that customer's unseen records. Missing or conflicting historical Bin entries will still require integrity review.
 
-Account creation, deletion, restoration and purge use the existing MongoDB transaction wrapper and session-bound database adapter. Transaction support is required; there is no partial nontransactional fallback. Concurrent writes retry through the existing wrapper. Tests cover concurrent deletion and creation, rollback on audit failures, lifecycle integrity changes, and idempotent retries.
+The mobile reservation is the existing `users.mobile` unique index and existing identity-availability checks, including deleted/legacy-formatted identities. Customer creation also checks existing same-mobile profiles. Application deletion alone never removes this authentication identity. The fix releases the reservation only by successfully deleting the eligible old identity/profile in the same transaction as eligible applications. Registration, OTP and login implementations and indexes are unchanged.
 
-The existing `bin_entries` collection receives an account member manifest containing collection/record IDs and prior/expected lifecycle fields, parent account ID, actor, timestamps, batch version, linked/retained counts and mobile. Password/PIN hashes are not copied into Bin. Recoverable credentials stay in the original disabled user record. Restore/purge timestamps and audit events record the outcome. Purged Bin tombstones and existing audit/session/request evidence remain subject to existing retention; this is not a claim to erase every trace of the customer.
+## Current implementation
 
-The only new index is `one_active_registered_account_bin`: unique `(resource_key, document_id)` for active Registered Customers Bin entries. It is installed through the existing customer index startup path, together with the Owner-only navigation item. It was exercised only on disposable local test databases. No production index operation or backfill ran. Existing documents need no migration; absent optional batch fields preserve existing behaviour.
+The existing Owner-only Registered Customers listing, historical fetch, name/mobile/Customer ID search, pagination, Refresh and Add Customer remain in place. Owner authorization is enforced by the backend. No employee permissions or role mappings changed.
 
-## Retention limitations and blockers
+### Account deletion preview and move
 
-No approved account-level document/KYC storage-erasure policy was found. The implementation therefore does **not** erase application documents, customer KYC evidence or storage objects through this workflow. Document references can move into the recoverable batch and restore, but their presence blocks permanent account purge. Existing unrelated Bin file cleanup is untouched.
+- Inspect all linked applications by existing user/profile foreign keys, without filtering out deleted records. Deletion flags, rather than business status, determine whether an application is already deleted.
+- Show total/active/previously deleted counts, drafts, submitted/rejected/approved/disbursed breakdown, IDs, product names, statuses and protected reasons. Business outcomes come from linked workflow status; the existing application model itself supports draft/submitted states. No new application statuses are introduced.
+- Zero applications, no profile, no email and incomplete registration are valid. Zero-app confirmation contains no application-deletion warning. Accounts whose applications are all already deleted move alone; no duplicate application Bin entries are created.
+- Move eligible active draft applications and recoverable document references with the account, retaining original IDs and lifecycle snapshots. Existing processing/financial/partner policy boundaries remain conservative. Processed applications remain internally retained, rather than being treated as deleted solely because their workflow outcome is rejected/approved/disbursed.
+- Preserve earlier individual Bin entries, actors, deletion dates and restore history. Store the deletion-time overview on the account batch for an accurate result message.
+- Disable login, revoke sessions and invalidate old PIN challenges through the existing account-batch mechanism. Mobile remains reserved.
+- The existing customer deletion-request setting and pending-request completion still use this workflow. Direct irreversible closure stays separate.
 
-Purge also refuses processed/non-draft applications, application workflows, financial/payment/disbursement/repayment/commission records, daily financial/history dependencies, shared identities, historical same-mobile leads or profiles, communication dependencies, embedded financial/document/source evidence, retention holds and unrecognized profile evidence requiring review. It reports the blocker, retains the batch, and reserves the mobile. An application deleted individually before account deletion is outside the batch: it is neither restored nor silently erased, and must be handled separately through existing rules before eligible identity erasure.
+### Permanent preview and execution
 
-Consequently, permanent deletion is supported for dependency-free basic accounts and eligible bare draft batches. Accounts with protected dependencies can move into Bin and restore, but cannot be fully erased or release their mobile until an approved retention decision is implemented. The existing cleanup worker applies the same guards after 30 days; it does not bypass them. Restoring an expired batch is blocked pending review.
+The new Owner-only `GET /bin/{id}/account-erasure-preview` is additive. Existing individual application APIs and their payloads are unchanged.
 
-Registration identities without a submitted profile are listed with their existing user ID and a “profile pending” indication; the implementation does not fabricate or backfill a Customer ID. Orphan customer profiles without a registered login are not represented as registered accounts; Add Customer rejects same-mobile orphan profiles for review rather than creating duplicates.
+A shared read-only eligibility planner is used by preview and again inside the actual purge transaction. It examines current batch members and every associated application. An earlier individually deleted application with one active, unpurged application Bin entry is independently assessed using that entry's **original status**, not its soft-deleted status. A different deletion batch is no longer itself a retention reason.
 
-## Changed files
+Eligible historical applications are included only in the permanent operation; the recoverable account manifest and prior Bin history are not rewritten. Current and earlier application records, the eligible customer profile and authentication identity are deleted together. Consumed individual Bin entries receive `purged_at` and the parent purge reference, preserving their original deletion metadata. They can no longer be restored. The parent audit event records erased application counts and the consumed Bin entry IDs.
 
-Paths below are relative to the repository root.
+The Owner confirmation displays name/mobile, total applications, eligible application count, protected records/reasons and whether mobile release is permitted. The confirmation button requires the completed preview, permitted mobile release and typed `DELETE`. The backend independently rechecks eligibility, including changes since preview. Protected business records are not partially erased when identity erasure is blocked.
+
+The completed response confirms identity erasure, erased application count and mobile release. The UI shows success only when both identity erasure and mobile release are explicitly confirmed. Failure remains visible in the modal; it never displays a full-success message for an unconfirmed release.
+
+### Transaction, retries and restoration
+
+MongoDB transactions and the existing retry wrapper cover all identity/application deletes, parent and individual Bin finalization, and the success audit. Every delete checks the expected deletion state and affected count. A failed audit rolls back both batches and identity. Repeated successful purge returns the recorded result. Existing account move/restore idempotency and uniqueness remain unchanged.
+
+A competing individual application restore writes the same application and Bin entry as purge. Transaction conflict/revalidation prevents an erased identity with a restored orphan application. Existing account restore still restores only its own manifest, leaving earlier individual deletions untouched.
+
+The 30-day policy is unchanged. Manual Owner purge uses existing explicit early-confirmation semantics. Scheduled account purge additionally refuses to consume an earlier application entry whose own retention deadline has not elapsed. No production index, schema migration, backfill or data operation is needed for this fix; new fields are optional batch outcome metadata.
+
+## Remaining retention and integrity blockers
+
+There is no approved account-level KYC/document storage-erasure or processed-application anonymization policy in the repository. These protections were not bypassed:
+
+- Financial/repayment/disbursement/payment/commission dependencies, application workflows and required daily history.
+- KYC/profile evidence, customer/application documents, embedded storage objects and source/partner attribution evidence.
+- Retention holds/deadlines, shared identities, conflicting profiles, historical same-mobile leads and communication dependencies requiring policy review.
+- Active applications outside the recoverable batch, missing/ambiguous original Bin ownership, altered lifecycle snapshots or conflicting account-batch ownership.
+
+Known protected dependencies are reported with collection and record ID and retention reason. Several reasons for the same record can be shown. Mandatory business/audit information is preserved. No identifiers on retained financial records are anonymized without an approved rule, and no new account is attached to them. Where identity erasure is blocked, the complete account purge is deferred and the mobile remains reserved.
+
+Document-bearing account purges stop **before storage deletion**. No new S3 deletion path or unsafe partial-storage fallback is introduced. The storage-unavailable scenario verifies that protected documents, identity and mobile remain intact without calling storage. It is not a claim that document erasure is now policy-approved or that an account-level storage retry workflow was implemented. The existing independent Bin cleanup queue and its failure regression tests remain unchanged.
+
+Historical Bin tombstones, audit records, revoked sessions and deletion-request history remain under existing retention by old identifiers; successful deletion does not claim erasure of all system evidence. Successful mobile reuse is restricted to accounts whose business dependencies permit identity erasure. Ambiguous historical account-batch ownership still needs review rather than speculative repair.
+
+## Exact files changed for this fix
 
 | File | Reason |
 |---|---|
-| `backend/app/features/customer/registered_accounts.py` | Owner APIs, list/create, batch lifecycle, retention guards, audit, navigation/index installer |
-| `backend/app/features/customer/router.py` | Mount new Owner endpoints |
-| `backend/app/features/customer/indexes.py` | Register new index/navigation through existing startup |
-| `backend/app/features/customer/repository.py` | Exclude account batches from active customer search |
-| `backend/app/features/customer/service.py` | Exclude account batches from employee-scoped active customer listing |
-| `backend/app/features/customer/account_deletion.py` | Route request approval to recoverable Bin and correlate request history |
-| `backend/app/features/bin/registry.py` | Register Registered Customers module |
-| `backend/app/features/bin/models.py` | Optional account batch display metadata |
-| `backend/app/features/bin/schemas.py` | Serialize optional account metadata |
-| `backend/app/features/bin/router.py` | Display metadata; require typed account purge confirmation |
-| `backend/app/features/bin/service.py` | Specialized account restore; reject unconfirmed generic account deletion |
-| `backend/app/features/bin/permanent.py` | Dispatch only account batches to guarded transactional purge |
-| `frontend/src/features/customer/pages/RegisteredCustomersPage.tsx` | Owner list/search/refresh/add/details/delete UI |
-| `frontend/src/app/router.tsx` | Add route inside existing Owner guard |
-| `frontend/src/components/layout/navConfig.ts` | Add Owner-only sidebar item |
-| `frontend/src/features/customer/components/AccountDeletion.tsx` | Truthful request-approval label/message and refresh |
-| `frontend/src/features/bin/api.ts` | Optional batch metadata and typed account confirmation |
-| `frontend/src/features/bin/pages/BinPage.tsx` | Account metadata, confirmation and visible retention errors |
-| `frontend/src/features/customer/pages/RegisteredCustomersPage.test.tsx` | Listing, pagination, role access, create and confirmation tests |
-| `frontend/src/features/bin/pages/BinPage.test.tsx` | Account metadata, cancel, typed purge, retention errors and ordinary purge regression |
-| `tests/api/test_registered_customer_bin.py` | Disposable real-Mongo lifecycle, authorization, concurrency, OTP/mobile reuse and browser integration |
-| `tests/api/test_customer_account_deletion.py` | Update two approval assertions to the required recoverable Bin contract; preserve separate closure coverage |
-| `scripts/registered-customers-ui-check.mjs` | Real browser journeys at three widths |
-| `scripts/customer-account-deletion-ui-check.mjs` | Existing browser selector follows new approval label |
-| `docs/REGISTERED_CUSTOMERS_BIN_IMPLEMENTATION_REPORT.md` | Consolidated implementation and validation report |
+| `backend/app/features/customer/registered_accounts.py` | Full-state overview, shared erasure planner, eligible cross-Bin purge, exact blockers, atomic outcome/audit metadata and worker deadline guard |
+| `backend/app/features/bin/router.py` | Add Owner-only account-erasure preview endpoint |
+| `frontend/src/features/bin/api.ts` | Preview and enriched purge-result types |
+| `frontend/src/features/bin/pages/BinPage.tsx` | Eligibility summary, protected reasons, guarded confirmation and truthful completion message |
+| `frontend/src/features/customer/pages/RegisteredCustomersPage.tsx` | Application-state breakdown and accurate account-move result |
+| `frontend/src/features/bin/pages/BinPage.test.tsx` | Preview guards, retention errors, unconfirmed-release behaviour and ordinary purge regression |
+| `frontend/src/features/customer/pages/RegisteredCustomersPage.test.tsx` | Application-aware response fixtures and existing listing/confirmation regressions |
+| `tests/api/test_registered_customer_bin.py` | 18-scenario matrix, cross-Bin rollback/concurrency/deadline tests; strengthen existing mobile/OTP journey for automatic eligible earlier-Bin purge |
+| `scripts/registered-customers-ui-check.mjs` | Real responsive cross-Bin purge/mobile-reuse journey |
+| `docs/REGISTERED_CUSTOMERS_BIN_IMPLEMENTATION_REPORT.md` | Consolidated current report |
 
-No Dev Tracker, assignment engine, employee role/grant, application processing, registration or OTP endpoint implementation was changed.
+No individual application deletion service, financial/repayment record implementation, registration/OTP/login implementation, role mapping, retention setting or unrelated module was changed.
+
+## Scenario acceptance matrix
+
+The named matrix runs against the project's disposable loopback MongoDB replica-set fixture. Each applicable case checks preview counts, move, no duplicate/prior-history mutation, mobile reservation while in Bin, restore boundaries, permanent eligibility and unrelated-customer isolation. Eligible cases additionally verify fresh identity and Customer ID after mobile reuse.
+
+| # | Scenario | Expected and tested result |
+|---|---|---|
+| 1 | Zero applications | Account-only Bin/restore/purge and mobile reuse |
+| 2 | No submitted profile | Account-only lifecycle works without profile dependency |
+| 3 | One active draft | One eligible application moves/restores/purges |
+| 4 | Two active drafts | Both move and purge atomically |
+| 5 | One individual Bin + one active | Old Bin entry untouched on move/restore, consumed only by confirmed eligible purge |
+| 6 | Two individual Bin entries, no active | Account-only move; both earlier drafts evaluated and purged with identity |
+| 7 | Draft + submitted | Correct breakdown; processed record retained; identity purge blocked |
+| 8 | Rejected workflow + active draft | Actual deletion flags respected; rejected workflow retained |
+| 9 | Approved/disbursed workflows | Accurate business outcomes; protected records and mobile retained |
+| 10 | Repayment history | Exact repayment record reason; no protected erase |
+| 11 | KYC/document dependency | Exact document reason; recoverable references preserved |
+| 12 | Multiple historical Bin entries | Earlier application entries independently assessed and finalized in one purge |
+| 13 | Pending deletion request | Existing request correlated/completed by account move |
+| 14 | Restored account batch | New batch works; restored history not reused as current ownership |
+| 15 | Shared identity | Existing shared-identity security guard refuses unsafe move |
+| 16 | No email/incomplete profile | Optional details do not block account-only lifecycle |
+| 17 | Storage unavailable + protected document | Refuses erasure before storage access; document and identity retained |
+| 18 | Concurrent deletion attempts | One account batch; no duplicates; ordinary lifecycle remains consistent |
+
+Additional tests inject cross-Bin audit failure, race individual restore against account purge, and verify worker retention deadlines. The full existing PIN/OTP test verifies duplicate registration remains blocked after individual application deletion and while in account Bin, original login after restore, automatic eligible cross-Bin purge, successful fresh OTP registration and a new Customer ID/application identity. External SMS is mocked; no real SMS is sent.
 
 ## Validation results
 
 | Check | Result |
 |---|---|
-| Backend regression: new account batches, existing Bin/cleanup, auth, registration, customer/portal and deletion requests | **117 passed**, 7 deselected; 363.22 seconds |
-| Real browser integration at 390, 768 and 1366 px | **3 passed**, 10 nonbrowser cases deselected; 68.75 seconds |
-| Frontend customer and Bin suites | **133 passed**, 21 files; 34.65 seconds |
-| TypeScript | Passed |
-| ESLint on changed frontend files and Bin feature | Passed |
-| Ruff on affected backend features and tests | Passed |
-| Production frontend build | Passed; Vite build 26.29 seconds |
+| Backend: account batches, Bin/cleanup, account-deletion requests, auth and existing customer registration | **84 passed**, 7 deselected; 300.76 seconds |
+| Focused final safety suite: 18-scenario matrix, cross-Bin audit rollback, restore/purge race and worker deadline | **21 passed**, 13 deselected; 124.32 seconds (overlaps the broader suite; counts are not additive) |
+| Frontend customer and Bin suites | **135 passed**, 21 files; 21.99 seconds |
+| Real Chrome browser at 390, 768 and 1366 px | **3 passed**, 29 deselected; 55.51 seconds |
+| TypeScript project build/check | Passed |
+| ESLint on all changed frontend source/test files | Passed |
+| Ruff on changed backend source/test files | Passed |
+| Final production frontend build | Passed; Vite build 9.49 seconds |
+| Git whitespace check | Passed |
 
-Backend tests use the project's owned, disposable, loopback real MongoDB replica-set fixture, dummy customers/applications and mocked Redis. The feature tests exercise actual transactions and indexes. The OTP/mobile-reuse test calls the existing PIN activation, registration start, OTP verification and application submission APIs, mocking only the external SMS transport; no real SMS is sent. It verifies duplicate registration after individual application deletion and while in Bin, original login after restore, and fresh user/profile/Customer IDs after eligible purge. Old retained references are not reattached.
+All 18 matrix scenarios passed. The browser uses the production build against an isolated loopback test API, verifies no page errors or page overflow, and covers Owner navigation, search, add without application, cancel, duplicate refusal, restore/original login, cross-Bin purge and fresh same-mobile identity. Existing search/pagination tests and ordinary application Bin regression assertions remain in place. Earlier purge assertions that required separate manual application purge were replaced by the new stronger automatic cross-Bin contract; no financial-retention assertions were removed.
 
-Browser journeys exercise Owner navigation, historical name/mobile/ID search, Refresh, Add Customer without an application, cancellation, deletion, duplicate-mobile refusal in Bin, restore and original password login, visible retention blocking, eligible purge and same-mobile creation with a new Customer ID. Tests assert no page errors/document overflow. Horizontal scrolling is retained for the wide table on mobile. Representative screenshots are in the ignored `frontend/node_modules/.cache/registered-customers-{390,768,1366}.png` files.
+The scoped checks above are not a claim that the entire repository test suite or global lint is clean. Nonblocking existing warnings include pytest/dependency deprecations, third-party Zod comment annotations and the large frontend bundle warning. The build is local only. The report and screenshots use dummy test accounts.
 
-The first browser attempt hit an ambiguous test selector for the customer's separate application and account Bin rows. The selector was corrected to identify the customer-account row, and all three journeys then passed. A frontend invocation using the host's older Node failed Vitest startup; the completed 133-test run used the project's cached Node 22. No assertion was removed to obtain a passing run.
-
-Nonblocking toolchain warnings remain: pytest dependency deprecations, a third-party Zod annotation warning and the existing large frontend chunk warning. No full-repository test/lint pass is claimed: checks covered the affected features and their listed regressions. Production configuration, production retention approvals and production data were not verified or altered.
+All testing uses dummy accounts and disposable databases. Production records were not read, exported, altered or deleted. No commit, push, deployment or production restart was performed.

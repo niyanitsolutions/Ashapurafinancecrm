@@ -84,3 +84,10 @@ async def permanent_delete(
     if payload != expected or payload.get("confirm") is not True:
         raise ValidationError("Explicit permanent deletion confirmation is required.")
     return ApiResponse.ok(await service.permanent_delete(bin_entry_id, owner))
+
+
+@router.get("/{bin_entry_id}/account-erasure-preview")
+async def account_erasure_preview(bin_entry_id: str, service: ServiceDep, owner: OwnerDep) -> ApiResponse:
+    from app.features.customer.registered_accounts import permanent_preview
+
+    return ApiResponse.ok(await permanent_preview(service._db, bin_entry_id))

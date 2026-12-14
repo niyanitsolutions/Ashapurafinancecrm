@@ -7,7 +7,7 @@ const mocks = vi.hoisted(()=>({role:"owner",api:vi.fn()}));
 vi.mock("@/features/auth/useAuth",()=>({useAuth:()=>({role:mocks.role,userId:"owner"})}));
 vi.mock("@/shared/api/client",async original=>({...await original<typeof import("@/shared/api/client")>(),apiRequest:mocks.api}));
 const account={user_id:"111111111111111111111111",customer_id:"222222222222222222222222",customer_code:"AFS-CUS-000347",name:"Historical Customer",mobile:"9876543210",email:"old@example.com",created_at:"2020-01-01T00:00:00Z",status:"active",application_count:2,active_applications:1};
-const impact={...account,eligible_applications:1,retained_applications:0,blocked_reason:null,warning:"Account and eligible applications move to Bin for 30 days."};
+const impact={counts:{total:2,active:1,previously_deleted:1,draft:2,submitted:0,rejected:0,approved:0,disbursed:0,protected:0},applications:[],overview:{counts:{previously_deleted:1}},linked_applications:1,...account,eligible_applications:1,retained_applications:0,blocked_reason:null,warning:"Account and eligible applications move to Bin for 30 days."};
 function mount(){return render(<QueryClientProvider client={new QueryClient({defaultOptions:{queries:{retry:false}}})}><MemoryRouter><RegisteredCustomersPage/></MemoryRouter></QueryClientProvider>);}
 beforeEach(()=>{mocks.role="owner";mocks.api.mockReset();mocks.api.mockImplementation(async path=>path.includes("?")?{items:[account],total:21}:impact);});
 it.each(["employee","customer","referral_partner"])("hides the page and does not fetch records for %s",role=>{mocks.role=role;mount();expect(screen.getByRole("alert")).toHaveTextContent("Owner access is required");expect(mocks.api).not.toHaveBeenCalled();});

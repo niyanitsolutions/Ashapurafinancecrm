@@ -1,5 +1,5 @@
 import { FormField } from "@/components/forms/FormField";
-import { permanentlyDeleteRecord } from "../api";
+import { permanentlyDeleteRecord, previewAccountErasure, type AccountErasurePreview } from "../api";
 import { useEffect, useMemo, useState } from "react";
 import { Button } from "@/components/buttons/Button";
 import { ErrorBanner } from "@/components/forms/ErrorBanner";
@@ -35,9 +35,21 @@ export function BinPage() {
   const [isLoading, setIsLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [purging, setPurging] = useState<BinEntry | null>(null);
+  const [erasure, setErasure] = useState<AccountErasurePreview | null>(null);
+  const [resultMessage, setResultMessage] = useState<string | null>(null);
+  const [previewBusy, setPreviewBusy] = useState(false);
   const [typedDelete, setTypedDelete] = useState("");
   const [purgingBusy, setPurgingBusy] = useState(false);
   const [restoring, setRestoring] = useState<BinEntry | null>(null);
+
+  useEffect(() => {
+    let current = true;
+    setErasure(null);
+    if (purging?.resource_key !== "registered_customers") return;
+    setPreviewBusy(true);
+    previewAccountErasure(purging.id).then(value=>{if(current)setErasure(value);}).catch(err=>{if(current)setError(getErrorMessage(err));}).finally(()=>{if(current)setPreviewBusy(false);});
+    return ()=>{current=false;};
+  }, [purging]);
 
   useEffect(() => {
     listDeletableResources()
@@ -76,6 +88,7 @@ export function BinPage() {
   return (
     <div className="min-h-screen bg-background p-6">
       <ErrorBanner message={error} />
+      {resultMessage && <p role="status" className="mb-4">{resultMessage}</p>}
 
       <div className="bg-card border border-border rounded-card shadow-card overflow-hidden">
         <div className="p-6 flex items-start gap-3.5">
@@ -187,14 +200,17 @@ export function BinPage() {
         }}
       />
 
-      <ConfirmDialog confirmDisabled={purgingBusy || (purging?.resource_key === "registered_customers" && typedDelete !== "DELETE")} open={purging !== null} title="Permanently delete this record?" message={`${purging?.record_summary ?? purging?.record_code ?? "This record"}: this cannot be undone. Protected financial or shared dependencies may require review.`} confirmLabel="Permanently Delete" confirmVariant="danger" onClose={() => { if (!purgingBusy) setPurging(null); }} onConfirm={async () => {
+      <ConfirmDialog confirmDisabled={purgingBusy || (purging?.resource_key === "registered_customers" && (typedDelete !== "DELETE" || previewBusy || !erasure?.mobile_release_permitted))} open={purging !== null} title="Permanently delete this record?" message={`${purging?.record_summary ?? purging?.record_code ?? "This record"}: this cannot be undone. Protected financial or shared dependencies may require review.`} confirmLabel="Permanently Delete" confirmVariant="danger" onClose={() => { if (!purgingBusy) setPurging(null); }} onConfirm={async () => {
         if (!purging || purgingBusy) return;
         if (purging.resource_key === "registered_customers" && typedDelete !== "DELETE") { setError("Type DELETE before confirming permanent account deletion."); return; }
         setPurgingBusy(true);
-        try { const result = purging.resource_key === "registered_customers" ? await permanentlyDeleteRecord(purging.id, typedDelete) : await permanentlyDeleteRecord(purging.id); setPurging(null); load(); if (result.files_pending) setError("Record removed. File cleanup is pending a safe retry."); }
+        try { const result = purging.resource_key === "registered_customers" ? await permanentlyDeleteRecord(purging.id, typedDelete) : await permanentlyDeleteRecord(purging.id); if (purging.resource_key === "registered_customers") {
+          if (!result.identity_erased || !result.mobile_released) throw new Error("Identity erasure/mobile release was not confirmed. Refresh and review the account.");
+          setResultMessage(`Customer identity permanently deleted. Eligible applications erased: ${result.erased_applications ?? 0}. Protected records retained: ${result.protected_records_retained ?? 0}. Mobile number released.`);
+        } setPurging(null); load(); if (result.files_pending) setError("Record removed. File cleanup is pending a safe retry."); }
         catch (err) { setError(getErrorMessage(err)); }
         finally { setPurgingBusy(false); }
-      }}><ErrorBanner message={error} />{purging?.resource_key === "registered_customers" && <><p className="my-3 text-sm">The mobile is released only if every batch member is eligible for erasure. Retention blockers keep the account and reservation intact.</p><FormField label="Type DELETE to permanently delete the registered account" value={typedDelete} autoComplete="off" onChange={event=>setTypedDelete(event.target.value)} /></>}</ConfirmDialog>
+      }}><ErrorBanner message={error} />{purging?.resource_key === "registered_customers" && <>{previewBusy && <p role="status">Checking all linked records...</p>}{erasure && <div className="my-3 text-sm"><p>{erasure.name} / {erasure.mobile}</p><p>Total linked applications: {erasure.counts.total}</p><p>Eligible applications for erasure: {erasure.eligible_applications}</p><p>Protected records requiring review: {erasure.protected_record_count ?? erasure.protected_records.length}</p><p>Mobile release: {erasure.mobile_release_permitted ? "Permitted after successful erasure" : "Blocked; identity and mobile remain reserved"}</p>{erasure.protected_records.map(reason=><p key={reason} className="mt-2">{reason}</p>)}</div>}<p className="my-3 text-sm">All associated applications, including earlier individual Bin entries, are assessed again inside the deletion transaction. Protected dependencies block identity erasure and mobile release.</p><FormField label="Type DELETE to permanently delete the registered account" value={typedDelete} autoComplete="off" onChange={event=>setTypedDelete(event.target.value)} /></>}</ConfirmDialog>
       <ConfirmDialog
         open={restoring !== null}
         title="Restore this record?"

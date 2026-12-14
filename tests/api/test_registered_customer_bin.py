@@ -515,22 +515,7 @@ async def test_complete_pin_activation_individual_delete_bin_restore_purge_and_m
         BASE + f"/{old['user_id']}/delete", headers=headers[0], json=CONFIRM
     )
     bid = deleted.json()["data"]["bin_entry_id"]
-    # A prior individual Bin entry is not silently absorbed or erased by the batch.
-    assert (
-        await client.post(
-            f"/api/v1/bin/{bid}/permanent-delete",
-            headers=headers[0],
-            json={"confirm": True, **CONFIRM},
-        )
-    ).status_code == 422
-    single_id = single.json()["data"]["id"]
-    assert (
-        await client.post(
-            f"/api/v1/bin/{single_id}/permanent-delete",
-            headers=headers[0],
-            json={"confirm": True},
-        )
-    ).status_code == 200
+    # Eligible earlier individual application entries are assessed and consumed atomically.
     purged = await client.post(
         f"/api/v1/bin/{bid}/permanent-delete",
         headers=headers[0],
@@ -723,9 +708,7 @@ async def test_actual_browser(context, mock_redis, width):
         assert await db.users.find_one(
             {"_id": ObjectId(users[2].id), "is_deleted": False}
         )
-        assert await db.applications.find_one(
-            {"_id": ObjectId(apps[0]["id"]), "is_deleted": True}
-        )
+        assert not await db.applications.find_one({"_id": ObjectId(apps[0]["id"])})
         fresh = await db.users.find_one({"mobile": "980066" + str(width).zfill(4)})
         assert (
             fresh
@@ -738,3 +721,277 @@ async def test_actual_browser(context, mock_redis, width):
             await process.wait()
         server.should_exit = True
         await asyncio.wait_for(running, 15)
+
+
+SCENARIOS = [
+    ("zero", [], [], None, False),
+    ("no_profile", [], [], None, False),
+    ("one_active", ["draft"], [], None, False),
+    ("two_active", ["draft", "draft"], [], None, False),
+    ("mixed_deleted", ["draft", "draft"], [0], None, False),
+    ("all_deleted", ["draft", "draft"], [0, 1], None, False),
+    ("draft_submitted", ["draft", "submitted"], [], None, True),
+    ("rejected_active", ["rejected", "draft"], [], None, True),
+    ("approved_disbursed", ["approved", "disbursed"], [], None, True),
+    ("repayment", ["draft"], [], "loan_repayments", True),
+    ("kyc", ["draft"], [], "application_documents", True),
+    ("historical_batches", ["draft", "draft", "draft"], [0, 1], None, False),
+    ("pending_request", [], [], None, False),
+    ("restored_batch", ["draft"], [], None, False),
+    ("shared_identity", [], [], None, True),
+    ("no_email", [], [], None, False),
+    ("storage_failure", ["draft"], [], "application_documents", True),
+    ("concurrent", ["draft", "draft"], [0], None, False),
+]
+
+
+@pytest.mark.parametrize(
+    "scenario,states,deleted,dependency,protected",
+    SCENARIOS,
+    ids=[s[0] for s in SCENARIOS],
+)
+async def test_application_aware_decision_matrix(
+    context, monkeypatch, scenario, states, deleted, dependency, protected
+):
+    client, db, users, headers, profiles = context
+    if scenario == "no_profile":
+        await db.customers.delete_one({"_id": ObjectId(profiles[0].id)})
+    if scenario == "no_email":
+        await db.customers.update_one(
+            {"_id": ObjectId(profiles[0].id)}, {"$unset": {"email": ""}}
+        )
+    storage_attempts = []
+    if scenario == "storage_failure":
+
+        def unavailable_storage():
+            storage_attempts.append(True)
+            raise RuntimeError("Synthetic storage failure")
+
+        monkeypatch.setattr(
+            "app.services.storage.client.get_s3_client", unavailable_storage
+        )
+    apps = await apps_for(context, len(states))
+    for index, status in enumerate(states):
+        if status != "draft":
+            await db.applications.update_one(
+                {"_id": ObjectId(apps[index]["id"])}, {"$set": {"status": "submitted"}}
+            )
+        if status in ("rejected", "approved", "disbursed"):
+            await db.application_workflows.insert_one(
+                {
+                    "application_id": apps[index]["id"],
+                    "current_status": status.upper(),
+                    "is_deleted": False,
+                }
+            )
+    previous = []
+    for index in deleted:
+        result = await client.delete(
+            f"/api/v1/bin/applications/{apps[index]['id']}", headers=headers[0]
+        )
+        assert result.status_code == 200, result.text
+        previous.append(
+            await db.bin_entries.find_one(
+                {"_id": ObjectId(result.json()["data"]["id"])}
+            )
+        )
+    if dependency:
+        doc = {"application_id": apps[0]["id"], "is_deleted": False, "status": "active"}
+        if dependency == "application_documents":
+            doc["s3_key"] = "dummy/retained-kyc"
+        dependency_id = (await db[dependency].insert_one(doc)).inserted_id
+    if scenario == "pending_request":
+        await db.customer_account_deletion_requests.insert_one(
+            {"_id": users[1].id, "status": "Pending", "version": 1}
+        )
+    if scenario == "restored_batch":
+        old = await bin_account(context)
+        assert (
+            await client.post(f"/api/v1/bin/{old}/restore", headers=headers[0])
+        ).status_code == 200
+    if scenario == "shared_identity":
+        await db.employees.insert_one({"user_id": users[1].id, "is_deleted": False})
+    preview = await client.get(BASE + f"/{users[1].id}", headers=headers[0])
+    assert preview.status_code == 200, preview.text
+    data = preview.json()["data"]
+    assert data["counts"]["total"] == len(states)
+    assert data["counts"]["active"] == len(states) - len(deleted)
+    assert data["counts"]["previously_deleted"] == len(deleted)
+    assert len(data["applications"]) == len(states)
+    for state in ("rejected", "approved", "disbursed"):
+        assert data["counts"][state] == states.count(state)
+    if not states:
+        assert "applications" not in data["warning"].lower()
+    if scenario == "shared_identity":
+        assert (
+            await client.post(
+                BASE + f"/{users[1].id}/delete", headers=headers[0], json=CONFIRM
+            )
+        ).status_code == 409
+        assert await db.users.find_one(
+            {"_id": ObjectId(users[1].id), "is_deleted": False}
+        )
+        return
+    if scenario == "concurrent":
+        results = await asyncio.gather(*(bin_account(context) for _ in range(3)))
+        assert len(set(results)) == 1
+        bid = results[0]
+    else:
+        bid = await bin_account(context)
+    for old in previous:
+        current = await db.bin_entries.find_one({"_id": old["_id"]})
+        assert current == old  # no deletion date, actor or restore history rewritten
+    assert (
+        await client.post(
+            BASE,
+            headers=headers[0],
+            json={"full_name": "Duplicate", "mobile": users[1].mobile},
+        )
+    ).status_code == 409
+    plan = await client.get(
+        f"/api/v1/bin/{bid}/account-erasure-preview", headers=headers[0]
+    )
+    assert plan.status_code == 200, plan.text
+    assert plan.json()["data"]["counts"]["total"] == len(states)
+    assert plan.json()["data"]["mobile_release_permitted"] is (not protected)
+    if dependency:
+        assert any(
+            str(dependency_id) in reason
+            for reason in plan.json()["data"]["protected_records"]
+        )
+    # Ordinary restore retains earlier deleted apps and reuses original IDs.
+    assert (
+        await client.post(f"/api/v1/bin/{bid}/restore", headers=headers[0])
+    ).status_code == 200
+    for index in deleted:
+        assert await db.applications.find_one(
+            {"_id": ObjectId(apps[index]["id"]), "is_deleted": True}
+        )
+    bid = await bin_account(context)
+    outcome = await client.post(
+        f"/api/v1/bin/{bid}/permanent-delete",
+        headers=headers[0],
+        json={"confirm": True, **CONFIRM},
+    )
+    if protected:
+        assert outcome.status_code == 422, outcome.text
+        assert await db.users.find_one({"_id": ObjectId(users[1].id)})
+        if dependency:
+            assert await db[dependency].find_one({"_id": dependency_id})
+        assert await db.applications.count_documents({"user_id": users[1].id}) == len(
+            states
+        )
+    else:
+        assert outcome.status_code == 200, outcome.text
+        assert outcome.json()["data"]["identity_erased"] is True
+        assert outcome.json()["data"]["mobile_released"] is True
+        assert outcome.json()["data"]["erased_applications"] == len(states)
+        assert await db.applications.count_documents({"user_id": users[1].id}) == 0
+        for old in previous:
+            current = await db.bin_entries.find_one({"_id": old["_id"]})
+            assert current["purged_at"] and current["purged_by_account_batch"] == bid
+            assert current["deleted_at"] == old["deleted_at"]
+            assert (
+                await client.post(
+                    f"/api/v1/bin/{old['_id']}/restore", headers=headers[0]
+                )
+            ).status_code == 409
+        added = await client.post(
+            BASE,
+            headers=headers[0],
+            json={"full_name": "Fresh identity", "mobile": users[1].mobile},
+        )
+        assert added.status_code == 200, added.text
+        assert added.json()["data"]["user_id"] != users[1].id
+        assert added.json()["data"]["customer_code"] != profiles[0].customer_code
+    assert not storage_attempts  # blocked before external storage access
+    assert await db.users.find_one({"_id": ObjectId(users[2].id), "is_deleted": False})
+
+
+async def test_cross_batch_purge_rolls_back_on_audit_failure(context, monkeypatch):
+    from app.features.customer import registered_accounts
+
+    client, db, users, headers, _ = context
+    apps = await apps_for(context)
+    previous = await client.delete(
+        f"/api/v1/bin/applications/{apps[0]['id']}", headers=headers[0]
+    )
+    old_id = previous.json()["data"]["id"]
+    bid = await bin_account(context)
+    original = registered_accounts.write_audit_log
+
+    async def fail(*args, **kwargs):
+        if kwargs.get("event_type") == "registered_customer_purged":
+            raise RuntimeError("Synthetic cross-batch audit failure")
+        return await original(*args, **kwargs)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(registered_accounts, "write_audit_log", fail)
+        with pytest.raises(RuntimeError, match="cross-batch"):
+            await registered_accounts.purge(db, bid, users[0])
+    assert await db.users.find_one({"_id": ObjectId(users[1].id)})
+    assert await db.applications.count_documents({"user_id": users[1].id}) == 2
+    assert await db.bin_entries.find_one({"_id": ObjectId(old_id), "purged_at": None})
+    assert (
+        await client.post(
+            f"/api/v1/bin/{bid}/permanent-delete",
+            headers=headers[0],
+            json={"confirm": True, **CONFIRM},
+        )
+    ).status_code == 200
+
+
+async def test_individual_restore_racing_account_purge_cannot_orphan_application(
+    context,
+):
+    client, db, users, headers, _ = context
+    apps = await apps_for(context, 1)
+    previous = await client.delete(
+        f"/api/v1/bin/applications/{apps[0]['id']}", headers=headers[0]
+    )
+    old = previous.json()["data"]["id"]
+    bid = await bin_account(context)
+    results = await asyncio.gather(
+        client.post(f"/api/v1/bin/{old}/restore", headers=headers[0]),
+        client.post(
+            f"/api/v1/bin/{bid}/permanent-delete",
+            headers=headers[0],
+            json={"confirm": True, **CONFIRM},
+        ),
+    )
+    assert all(result.status_code in (200, 409, 422) for result in results), [
+        r.text for r in results
+    ]
+    user = await db.users.find_one({"_id": ObjectId(users[1].id)})
+    application = await db.applications.find_one({"_id": ObjectId(apps[0]["id"])})
+    if not user:
+        assert application is None
+        assert await db.bin_entries.find_one(
+            {"_id": ObjectId(old), "purged_at": {"$ne": None}}
+        )
+    else:
+        assert application is not None
+        assert results[1].status_code != 200
+    assert await db.users.find_one({"_id": ObjectId(users[2].id), "is_deleted": False})
+
+
+async def test_retention_worker_does_not_shorten_an_earlier_application_bin_deadline(
+    context,
+):
+    from app.core.exceptions import ConflictError
+    from app.features.customer import registered_accounts
+
+    client, db, _, headers, _ = context
+    apps = await apps_for(context, 1)
+    previous = await client.delete(
+        f"/api/v1/bin/applications/{apps[0]['id']}", headers=headers[0]
+    )
+    old = previous.json()["data"]["id"]
+    bid = await bin_account(context)
+    await db.bin_entries.update_one(
+        {"_id": ObjectId(bid)}, {"$set": {"purge_at": utc_now() - timedelta(days=1)}}
+    )
+    with pytest.raises(ConflictError, match="retention period"):
+        await registered_accounts.purge(db, bid)
+    assert await db.bin_entries.find_one({"_id": ObjectId(old), "purged_at": None})
+    assert await db.applications.find_one({"_id": ObjectId(apps[0]["id"])})

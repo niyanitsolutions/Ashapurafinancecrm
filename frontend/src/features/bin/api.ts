@@ -57,5 +57,8 @@ export function restoreRecord(binEntryId: string) {
 }
 
 export function permanentlyDeleteRecord(binEntryId: string, confirmation?: string) {
-  return apiRequest<{purged:boolean;files_pending:number}>(`/bin/${binEntryId}/permanent-delete`, { method: "POST", body: JSON.stringify({confirm:true,...(confirmation ? {confirmation} : {})}) });
+  return apiRequest<{purged:boolean;files_pending:number;mobile_released?:boolean;identity_erased?:boolean;erased_applications?:number;protected_records_retained?:number}>(`/bin/${binEntryId}/permanent-delete`, { method: "POST", body: JSON.stringify({confirm:true,...(confirmation ? {confirmation} : {})}) });
 }
+
+export type AccountErasurePreview = {name:string;mobile:string;counts:{total:number};eligible_applications:number;protected_records:string[];protected_record_count:number;mobile_release_permitted:boolean};
+export function previewAccountErasure(id:string){return apiRequest<AccountErasurePreview>(`/bin/${id}/account-erasure-preview`);}
