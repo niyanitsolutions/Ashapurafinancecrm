@@ -8,7 +8,7 @@ import loginBackground from "@/assets/images/login-bg.jpg";
 // `title` is optional: LoginPage renders its own tab-driven heading instead of a static one
 // (see LoginPage.tsx) and passes no title, while ForgotPassword/OtpVerification/
 // ResetPassword keep using the built-in heading unchanged.
-export function AuthPageLayout({ title, subtitle, children }: { title?: string; subtitle?: string; children: ReactNode }) {
+export function AuthPageLayout({ title, subtitle, children, navigation }: { title?: string; subtitle?: string; children: ReactNode; navigation?: ReactNode }) {
   return (
     <div className="relative min-h-screen overflow-hidden bg-navy flex items-center justify-center px-4 py-10">
       <div
@@ -22,7 +22,8 @@ export function AuthPageLayout({ title, subtitle, children }: { title?: string; 
         style={{ background: "radial-gradient(circle at 15% 20%, rgba(249,115,22,0.16), transparent 45%), radial-gradient(circle at 85% 75%, rgba(37,99,235,0.22), transparent 45%)" }}
       />
 
-      <div className="relative z-10 w-full max-w-md animate-fade-in">
+      {navigation && <nav aria-label="Login mode" className="absolute right-4 top-4 z-20 flex gap-2">{navigation}</nav>}
+      <div className="relative z-10 w-full max-w-md animate-fade-in" style={navigation ? {marginTop: 48} : undefined}>
         <div className="text-center mb-8">
           <div className="inline-flex h-14 w-14 items-center justify-center rounded-2xl bg-primary text-white font-bold text-xl shadow-glass mb-4">
             AFS

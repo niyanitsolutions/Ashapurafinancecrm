@@ -29,7 +29,7 @@ def port():
         listener.bind(("127.0.0.1",0));return listener.getsockname()[1]
 
 @pytest.mark.skipif(os.environ.get("AFS_LINK_BROWSER_CHECK")!="1",reason="Opt-in isolated local Chrome")
-@pytest.mark.parametrize("width",[390,768,1366])
+@pytest.mark.parametrize("width",[360,390,768,1366])
 async def test_common_link_login_registration_and_lifecycle(client,mock_db,owner_headers,private_store,monkeypatch,width):
     import uvicorn
     await ensure_referral_partner_management_indexes(mock_db)

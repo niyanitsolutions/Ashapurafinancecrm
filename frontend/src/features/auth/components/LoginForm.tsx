@@ -1,5 +1,5 @@
 import { zodResolver } from "@hookform/resolvers/zod";
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useForm } from "react-hook-form";
 import { Link, useNavigate } from "react-router-dom";
 import { login } from "@/features/auth/api";
@@ -27,16 +27,13 @@ interface LoginFormProps {
   returnTo: string | null;
   returnQuery: string;
   showCreateAccount?: boolean;
+  loginContext?: "customer" | "employee" | "partner";
 }
 
-// One instance of this is mounted per tab (see LoginPage) and left in the DOM — hidden via
-// CSS, never unmounted — so switching tabs preserves whatever the user already typed on the
-// other tab. The backend has no notion of "login context"; `/auth/login` authenticates by
-// mobile+password alone and returns whatever role that account actually has. Gating happens
-// here, client-side, after a successful call: if the role that comes back isn't one this tab
-// is for, the session is discarded (setSession is simply never called) and the user is told
-// which tab to use instead — no backend change needed.
-export function LoginForm({ hidden, idPrefix, expectedRoles, wrongRoleMessage, returnTo, returnQuery, showCreateAccount }: LoginFormProps) {
+// Each selected mode mounts a fresh form. Backend context checks run before session creation.
+export function LoginForm({ hidden, idPrefix, expectedRoles, wrongRoleMessage, returnTo, returnQuery, showCreateAccount, loginContext }: LoginFormProps) {
+  const active = useRef(true);
+  useEffect(()=>{active.current=true;return()=>{active.current=false;};},[]);
   const navigate = useNavigate();
   const { setSession } = useAuth();
   const [employeeAccess,setEmployeeAccess]=useState(false);
@@ -60,7 +57,8 @@ export function LoginForm({ hidden, idPrefix, expectedRoles, wrongRoleMessage, r
       // coordinates (denied, not silently bypassed, only when a login-scoped Geo
       // Fence is actually configured).
       const coordinates = idPrefix === "internal" ? await getCurrentCoordinates() : null;
-      const result = await login(values.mobile, values.password, coordinates, employeeAccess ? "employee" : undefined);
+      const result = await login(values.mobile, values.password, coordinates, employeeAccess ? "employee" : undefined, loginContext);
+      if (!active.current) return;
       if (!expectedRoles.includes(result.role)) {
         setApiError(wrongRoleMessage);
         return;
@@ -102,7 +100,7 @@ export function LoginForm({ hidden, idPrefix, expectedRoles, wrongRoleMessage, r
             Forgot password?
           </Link>
         </div>
-        {idPrefix === "internal" && <label className="mb-4 flex items-center gap-2 text-sm text-white/70"><input type="checkbox" checked={employeeAccess} onChange={e=>setEmployeeAccess(e.target.checked)}/>Use Employee access added to an existing Customer / Partner account</label>}
+        {loginContext === "employee" && <label className="mb-4 flex items-center gap-2 text-sm text-white/70"><input type="checkbox" checked={employeeAccess} onChange={e=>setEmployeeAccess(e.target.checked)}/>Use Employee access added to an existing Customer / Partner account</label>}
         <SubmitButton isSubmitting={isSubmitting}>Log in</SubmitButton>
       </form>
       {showCreateAccount && (

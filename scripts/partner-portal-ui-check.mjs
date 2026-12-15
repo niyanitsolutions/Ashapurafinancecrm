@@ -28,8 +28,8 @@ async function navigate(path) {
 async function login(mobile, password) {
   await page.goto(origin + '/login');
   await page.evaluate(() => localStorage.clear()); await page.reload();
-  await page.getByRole('tab', {name: 'Employee / Partner', exact: true}).click();
-  await page.locator('#internal-mobile').fill(mobile); await page.locator('#internal-password').fill(password);
+  await page.getByRole('button', {name: mobile === '9000000001' ? 'Employee' : 'Partner', exact: true}).click();
+  await page.getByLabel('Mobile number',{exact:true}).fill(mobile); await page.getByLabel('Password',{exact:true}).fill(password);
   await page.getByRole('button', {name: 'Log in', exact: true}).click();
   await page.waitForURL(url => mobile === '9000000001' ? url.pathname === '/dashboard' : url.pathname.startsWith('/referral-portal'));
 }
@@ -138,9 +138,9 @@ try {
   stage = 'customer-link'; await navigate('/referral-portal/customer-links'); await page.getByLabel('Loan Product').selectOption(productId);
   const generated = page.waitForResponse(r => r.request().method() === 'POST' && new URL(r.url()).pathname.endsWith('/me/customer-links'));
   await page.getByRole('button', {name: 'Generate Link', exact: true}).click(); const link = (await (await generated).json()).data;
-  await navigate(link.path); await page.waitForURL(url=>url.pathname==='/login');await page.getByRole('button', {name: 'Sign out to use Customer Login'}).click();await page.getByLabel(/I authorize AFS and the referring Partner/).check();
+  await navigate(link.path); await page.waitForURL(url=>url.pathname==='/login');await page.getByRole('button', {name: 'Sign out to use Customer Login'}).click();assert.equal(await page.getByRole('checkbox').count(),0);
   await page.locator('#pin-mobile').fill('9700059901'); await page.locator('#login-pin').fill('2468'); await page.getByRole('button', {name: 'Log in', exact: true}).filter({visible: true}).click();
-  await page.waitForURL('**/portal/applications/*'); await page.getByLabel(/Loan Amount/).fill('100000'); await page.getByRole('button', {name: 'Continue', exact: true}).click();
+  await page.getByRole('heading',{name:'Authorize referral application'}).waitFor();await page.getByLabel(/I authorize AFS and the referring Partner/).check();await page.getByRole('button',{name:'Continue Application',exact:true}).click();await page.waitForURL('**/portal/applications/*'); await page.getByLabel(/Loan Amount/).fill('100000'); await page.getByRole('button', {name: 'Continue', exact: true}).click();
   await page.locator('input[type=file]').first().setInputFiles({name: 'synthetic-pan.png', mimeType: 'image/png', buffer: image});
   await page.getByText('1 / 1 required documents completed', {exact: true}).waitFor(); await page.getByRole('button', {name: 'Continue', exact: true}).click();
   const customerSubmitted = page.waitForResponse(r => r.request().method() === 'POST' && /\/applications\/[^/]+\/submit$/.test(new URL(r.url()).pathname));

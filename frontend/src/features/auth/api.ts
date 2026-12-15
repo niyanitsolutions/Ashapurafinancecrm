@@ -79,11 +79,11 @@ export function resetPassword(otpVerifiedToken: string, newPassword: string) {
   });
 }
 
-export function login(mobile: string, password: string, coordinates?: { latitude: number; longitude: number } | null, loginRole?: "employee") {
+export function login(mobile: string, password: string, coordinates?: { latitude: number; longitude: number } | null, loginRole?: "employee", loginContext?: "customer" | "employee" | "partner") {
   return apiRequest<LoginResponse>("/auth/login", {
     method: "POST",
     headers: { "Idempotency-Key": crypto.randomUUID() },
-    body: JSON.stringify({ mobile, password, latitude: coordinates?.latitude, longitude: coordinates?.longitude, ...(loginRole ? {login_role: loginRole} : {}) }),
+    body: JSON.stringify({ mobile, password, latitude: coordinates?.latitude, longitude: coordinates?.longitude, ...(loginRole ? {login_role: loginRole} : {}), ...(loginContext ? {login_context: loginContext} : {}) }),
   });
 }
 

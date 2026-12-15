@@ -19,14 +19,16 @@ function renderPage(entry = "/login") {
 describe("LoginPage default tab", () => {
   it("opens with the Customer tab selected and the Customer login form visible", async () => {
     await act(async () => { renderPage(); });
-    expect(screen.getByRole("tab", { name: "Customer" })).toHaveAttribute("aria-selected", "true");
-    expect(screen.getByRole("tab", { name: "Employee / Partner" })).toHaveAttribute("aria-selected", "false");
+    expect(screen.queryByRole("tab")).not.toBeInTheDocument();
+    expect(screen.getByRole("button", {name:"Employee"})).toHaveAttribute("aria-pressed","false");
+    expect(screen.getByRole("button", {name:"Partner"})).toHaveAttribute("aria-pressed","false");
     expect(screen.getByRole("heading", { name: "Customer Login" })).toBeInTheDocument();
   });
 
   it("still opens on Customer even for a returning secure-application link", async () => {
     await act(async () => { renderPage("/login?return=%2Fapply%2Fabc123"); });
-    expect(screen.getByRole("tab", { name: "Customer" })).toHaveAttribute("aria-selected", "true");
+    expect(screen.queryByRole("tab")).not.toBeInTheDocument();
+    expect(screen.getByRole("button", {name:"Employee"})).toHaveAttribute("aria-pressed","false");
   });
 
   it("orders the customer links, preserves the registration return path and opens migration", async () => {
@@ -44,13 +46,23 @@ describe("LoginPage default tab", () => {
     expect(screen.getByLabelText("4-digit PIN")).toBeVisible();
   });
 
-  it("switching to Employee / Partner still works", async () => {
+  it("switching to Employee and Partner isolates fields and clears credentials", async () => {
     renderPage();
-    await userEvent.setup().click(screen.getByRole("tab", { name: "Employee / Partner" }));
-    expect(screen.getByRole("tab", { name: "Employee / Partner" })).toHaveAttribute("aria-selected", "true");
-    expect(screen.getByRole("heading", { name: "Employee / Partner Login" })).toBeInTheDocument();
+    await userEvent.setup().click(screen.getByRole("button", { name: "Employee" }));
+    expect(screen.getByRole("button", { name: "Employee" })).toHaveAttribute("aria-pressed", "true");
+    expect(screen.getByRole("heading", { name: "Employee Login" })).toBeInTheDocument();
     expect(document.getElementById("internal-password")).toBeVisible();
-    expect(screen.getByLabelText("4-digit PIN")).not.toBeVisible();
+    expect(screen.queryByLabelText("4-digit PIN")).not.toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "Forgot PIN" })).not.toBeInTheDocument();
+    expect(screen.getByLabelText("Use Employee access added to an existing Customer / Partner account")).toBeVisible();
+    await userEvent.setup().type(screen.getByLabelText("Mobile number"),"9876543210");
+    await userEvent.setup().click(screen.getByRole("button",{name:"Partner"}));
+    expect(screen.getByRole("heading",{name:"Partner Login"})).toBeVisible();
+    expect(screen.queryByRole("checkbox")).not.toBeInTheDocument();
+    expect(screen.getByLabelText("Mobile number")).toHaveValue("");
+    await userEvent.setup().click(screen.getByRole("button",{name:"Employee"}));
+    expect(screen.getByLabelText("Mobile number")).toHaveValue("");
   });
 });
+
+it.each([['employee','Employee Login'],['partner','Partner Login'],['unknown','Customer Login']])("restores mode %s from the URL",async(mode,heading)=>{await act(async()=>{renderPage(`/login?mode=${mode}`);});expect(screen.getByRole('heading',{name:heading})).toBeVisible();});

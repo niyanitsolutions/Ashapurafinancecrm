@@ -49,6 +49,7 @@ class ChangePasswordRequest(BaseModel):
 
 
 class LoginRequest(BaseModel):
+    login_context: Literal["customer", "employee", "partner"] | None = None
     login_role: Literal["employee"] | None = None
     mobile: MobileStr
     password: str

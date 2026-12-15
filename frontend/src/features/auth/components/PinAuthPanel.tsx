@@ -13,6 +13,8 @@ export function PinAuthPanel({ returnTo, onLegacy }: {
   returnTo: string | null;
   onLegacy: () => void;
 }) {
+  const active = useRef(true);
+  useEffect(()=>{active.current=true;return()=>{active.current=false;};},[]);
   const { setSession } = useAuth();
   const navigate = useNavigate();
   const [mode, setMode] = useState<"login" | "start" | "verify" | "set" | "success">("login");
@@ -44,6 +46,7 @@ export function PinAuthPanel({ returnTo, onLegacy }: {
     return () => clearInterval(timer);
   }, [mode]);
   function authenticated(result: LoginResponse) {
+    if (!active.current) return;
     setSession({ accessToken: result.access_token, refreshToken: result.refresh_token, role: result.role, userId: result.user_id, mustChangePassword: result.must_change_password });
     navigate(returnTo && /^\/(?!\/)/.test(returnTo) && !returnTo.includes("\\") ? returnTo : "/", { replace: true });
   }

@@ -91,6 +91,7 @@ async def login(payload: LoginRequest, auth: AuthServiceDep, ctx: RequestContext
         latitude=payload.latitude,
         longitude=payload.longitude,
         login_role=payload.login_role,
+        login_context=payload.login_context,
     )
     return ApiResponse[LoginResponse].ok(result)
 

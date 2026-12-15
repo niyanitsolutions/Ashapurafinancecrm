@@ -300,6 +300,7 @@ class AuthService:
         latitude: float | None = None,
         longitude: float | None = None,
         login_role: str | None = None,
+        login_context: str | None = None,
     ) -> LoginResponse:
         if await lockout_service.is_locked(self._redis, mobile):
             raise AccountLockedError("Account is temporarily locked due to too many failed attempts.")
@@ -312,6 +313,10 @@ class AuthService:
                 user = await effective_user(self._db, user, login_role)
             except UnauthorizedError:
                 user = None  # Generic credential failure; retain normal lockout accounting.
+        # Context restricts the authenticated effective role; it never grants membership.
+        allowed_contexts = {"customer": {"customer"}, "employee": {"employee", "owner"}, "partner": {"referral_partner"}}
+        if user and login_context and user.role not in allowed_contexts.get(login_context, set()):
+            user = None
         from app.features.auth.pin_service import policy
         if user and user.role == "customer" and (user.pin_hash or await policy(self._db) == "pin_only"):
             raise InvalidCredentialsError("Use mobile number and PIN to log in.")
