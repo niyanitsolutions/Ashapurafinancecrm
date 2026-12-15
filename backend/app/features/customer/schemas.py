@@ -438,6 +438,7 @@ class UpdateApplicationRequest(BaseModel):
 
 
 class SubmitApplicationRequest(BaseModel):
+    referral_consent: bool | None = None
     profile: CompleteProfileRequest | None = None
 
 
@@ -483,6 +484,7 @@ class ApplicationListItem(BaseModel):
 
 
 class ApplicationDetailResponse(ApplicationListItem):
+    referral_authorization: bool | None = None
     pending_profile: dict[str, Any] | None = None
     version: int = 1
     form_definition_id: str

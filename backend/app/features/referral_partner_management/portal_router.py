@@ -219,7 +219,8 @@ async def public_link(token: str, svc: Portal):
     from app.utils.helpers import to_object_id
 
     product = await svc.db.loan_products.find_one({"_id": to_object_id(row["product_id"]), "status": "active", "is_deleted": False}, {"name": 1})
-    return ApiResponse.ok({"product_name": product["name"] if product else "Unavailable product", "expires_at": row["expires_at"], "status": row["status"]})
+    partner = await svc.db.referral_partners.find_one({"_id": to_object_id(row["partner_id"])}, {"full_name": 1})
+    return ApiResponse.ok({"product_id": row["product_id"], "partner_name": (partner or {}).get("full_name", "Referring Partner"), "product_name": product["name"] if product else "Unavailable product", "expires_at": row["expires_at"], "status": row["status"]})
 
 
 @router.post("/partner-links/{token}/claim", dependencies=[public_link_limit(10, "claim")])

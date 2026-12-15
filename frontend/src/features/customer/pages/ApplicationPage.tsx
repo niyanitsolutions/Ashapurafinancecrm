@@ -50,6 +50,8 @@ function SaveStatus({ state, savedSecondsAgo }: { state: SaveState; savedSeconds
 }
 
 export type ApplicationWorkflow = {
+  applicationId?: string;
+  draftPreview?: { partnerName: string; start: (payload: Parameters<typeof defaultUpdateApplication>[1], consent: boolean) => Promise<void> };
   getApplication: typeof defaultGetApplication; getFormDefinition: typeof defaultGetFormDefinition;
   listDocuments: typeof defaultListDocuments; updateApplication: typeof defaultUpdateApplication;
   submitApplication: typeof defaultSubmitApplication; uploadDocument: typeof defaultUploadCustomerDocument;
@@ -58,7 +60,9 @@ export type ApplicationWorkflow = {
   returnTo: string; submitLabel?:string; confirmationMessage?:string; profileSupported?:boolean; allowSubmittedUploads?:boolean; readOnly?:(application:ApplicationDetail)=>boolean; statusLabel?:(application:ApplicationDetail)=>string;
 };
 export function ApplicationPage({workflow}: {workflow?: ApplicationWorkflow} = {}) {
-  const { id } = useParams<{ id: string }>();
+  const { id: routeId } = useParams<{ id: string }>();
+  const id = workflow?.applicationId ?? routeId;
+  const [referralConsent, setReferralConsent] = useState(false);
   const getApplication = workflow?.getApplication ?? defaultGetApplication;
   const getFormDefinition = workflow?.getFormDefinition ?? defaultGetFormDefinition;
   const listDocuments = workflow?.listDocuments ?? defaultListDocuments;
@@ -82,7 +86,7 @@ export function ApplicationPage({workflow}: {workflow?: ApplicationWorkflow} = {
   const [confirmSubmit, setConfirmSubmit] = useState(false);
   const submitLock = useRef(false);
   const allowNavigation = useRef(false);
-  const { status: tabLockStatus, takeOver: takeOverTabLock } = useApplicationTabLock(id);
+  const { status: tabLockStatus, takeOver: takeOverTabLock } = useApplicationTabLock(workflow?.draftPreview ? undefined : id);
   // Restores "Same Step" after an idle auto-logout or a plain browser refresh — the
   // draft itself is already safe via autosave (below); this just keeps the wizard from
   // dumping the customer back at step 1 on return.
@@ -124,6 +128,7 @@ export function ApplicationPage({workflow}: {workflow?: ApplicationWorkflow} = {
           if (profile) app = {...app, customer_id:profile.id};
         }
         setApplication(app);
+        setReferralConsent(app.referral_authorization === true);
         setPendingProfile(app.pending_profile ?? {});
         setFormData(app.form_data ?? {});
         skipNextAutosave.current = true;
@@ -152,14 +157,14 @@ export function ApplicationPage({workflow}: {workflow?: ApplicationWorkflow} = {
   const integratedProfile = needsProfile && application?.submission_source === "customer_portal" && application?.product_category === "loan" && !application?.lead_id;
   const hasUnsavedChanges = saveState === "unsaved" || saveState === "saving";
   const blocker = useBlocker(({ currentLocation, nextLocation }) =>
-    hasUnsavedChanges && !isSubmitting && !allowNavigation.current && currentLocation.pathname !== nextLocation.pathname);
+    hasUnsavedChanges && !workflow?.draftPreview && !isSubmitting && !allowNavigation.current && currentLocation.pathname !== nextLocation.pathname);
 
 
   // Debounced autosave — fires on any formData/pendingProfile change once the initial
   // load has settled, skipping the very first render after `load()` sets state so
   // opening the page never immediately re-saves what the server just returned.
   useEffect(() => {
-    if (!id || isSubmitted) return;
+    if (!id || isSubmitted || workflow?.draftPreview) return;
     if (skipNextAutosave.current) {
       skipNextAutosave.current = false;
       return;
@@ -185,12 +190,12 @@ export function ApplicationPage({workflow}: {workflow?: ApplicationWorkflow} = {
   // surfaces, not a custom modal (browsers ignore custom text here, so none is passed).
   useEffect(() => {
     const handler = (e: BeforeUnloadEvent) => {
-      if (!hasUnsavedChanges) return;
+      if (!hasUnsavedChanges || workflow?.draftPreview) return;
       e.preventDefault();
     };
     window.addEventListener("beforeunload", handler);
     return () => window.removeEventListener("beforeunload", handler);
-  }, [hasUnsavedChanges]);
+  }, [hasUnsavedChanges, workflow?.draftPreview]);
 
   // Every logout path (manual click, idle auto-logout — see AuthProvider.logout /
   // SessionGuard.tsx) flushes any pending autosave first, so a click mid-keystroke can
@@ -199,11 +204,11 @@ export function ApplicationPage({workflow}: {workflow?: ApplicationWorkflow} = {
     if (!id) return;
     registerPreLogoutFlush(async () => {
       if (autosaveTimer.current) clearTimeout(autosaveTimer.current);
-      if (!hasUnsavedChanges) return;
+      if (!hasUnsavedChanges || workflow?.draftPreview) return;
       await persistDraft({ form_data: formData, pending_profile: needsProfile ? pendingProfile : undefined });
     });
     return () => registerPreLogoutFlush(null);
-  }, [id, registerPreLogoutFlush, hasUnsavedChanges, formData, pendingProfile, needsProfile, persistDraft]);
+  }, [id, registerPreLogoutFlush, hasUnsavedChanges, formData, pendingProfile, needsProfile, persistDraft, workflow?.draftPreview]);
 
   const steps = useMemo<WizardStep[]>(() => {
     if (!formDef) return [];
@@ -217,8 +222,9 @@ export function ApplicationPage({workflow}: {workflow?: ApplicationWorkflow} = {
       label: sectionName ?? "Application Details",
       fields,
     }));
+    if (workflow?.draftPreview) return [fieldSteps[0] ?? {kind:"fields", key:"referral-details",label:"Application Details",fields:[]}];
     return [...fieldSteps, { kind: "documents", key: "__documents__", label: "Documents" }, { kind: "review", key: "__review__", label: "Review" }];
-  }, [formDef]);
+  }, [formDef, workflow?.draftPreview]);
 
   if (!id) return null;
   if (error && !application) return <ErrorBanner message={error} />;
@@ -281,6 +287,7 @@ export function ApplicationPage({workflow}: {workflow?: ApplicationWorkflow} = {
 
   const onSaveDraft = async () => {
     if (!id) return;
+    if (workflow?.draftPreview) return false;
     if (autosaveTimer.current) clearTimeout(autosaveTimer.current);
     setSaveState("saving");
     try {
@@ -297,7 +304,7 @@ export function ApplicationPage({workflow}: {workflow?: ApplicationWorkflow} = {
 
   const onBack = () => navigate(returnTo);
 
-  const onNext = () => {
+  const onNext = async () => {
     setError(null);
     if (currentStep.kind === "fields") {
       const errors = validateFormData(currentStep.fields, formData);
@@ -306,6 +313,15 @@ export function ApplicationPage({workflow}: {workflow?: ApplicationWorkflow} = {
         setError("Please fix the highlighted fields before continuing.");
         return;
       }
+    }
+    if (workflow?.draftPreview) {
+      if (!referralConsent) { setError("Please accept the referral authorization before continuing or submitting your application."); return; }
+      if (submitLock.current) return;
+      submitLock.current=true;setIsSubmitting(true);
+      try { await workflow.draftPreview.start({form_data:formData,pending_profile:needsProfile?pendingProfile:undefined},referralConsent); }
+      catch (err) { setError(getErrorMessage(err)); }
+      finally { submitLock.current=false;setIsSubmitting(false); }
+      return;
     }
     setStepIndex((i) => Math.min(i + 1, steps.length - 1));
     window.scrollTo({ top: 0, behavior: "auto" });
@@ -320,6 +336,7 @@ export function ApplicationPage({workflow}: {workflow?: ApplicationWorkflow} = {
 
   const onSubmit = async () => {
     setError(null);
+    if (application.referral_authorization != null && !referralConsent) { setError("Please accept the referral authorization before submitting your application."); return; }
     const errors = validateFormData(formDef.fields, formData);
     if (Object.keys(errors).length > 0) {
       setFieldErrors(errors);
@@ -352,7 +369,8 @@ export function ApplicationPage({workflow}: {workflow?: ApplicationWorkflow} = {
       const profile = needsProfile && !integratedProfile
         ? { full_name: String(pendingProfile.full_name ?? ""), email: (pendingProfile.email as string) || undefined }
         : undefined;
-      await submitApplication(id, profile);
+      if (application.referral_authorization != null) await submitApplication(id, profile, referralConsent);
+      else await submitApplication(id, profile);
       navigate(returnTo);
     } catch (err) {
       setError(getErrorMessage(err));
@@ -394,7 +412,7 @@ export function ApplicationPage({workflow}: {workflow?: ApplicationWorkflow} = {
         onClose={() => { if (blocker.state === "blocked") blocker.reset(); }}
       />
       <button type="button" onClick={onBack} className="mb-3 text-sm text-primary hover:underline">
-        ← Back to {workflow ? "My Referrals" : "My Applications"}
+        ← Back to {workflow && !workflow.draftPreview ? "My Referrals" : "My Applications"}
       </button>
 
       <div className="flex items-center justify-between mb-1">
@@ -445,8 +463,14 @@ export function ApplicationPage({workflow}: {workflow?: ApplicationWorkflow} = {
         </>
       )}
 
-      <ErrorBanner message={error} />{workflow && <button type="button" className="my-3 text-primary" onClick={()=>window.location.reload()}>Reload latest application and documents</button>}
+      <ErrorBanner message={error} />{workflow && !workflow.draftPreview && <button type="button" className="my-3 text-primary" onClick={()=>window.location.reload()}>Reload latest application and documents</button>}
 
+      {application.referral_authorization != null && <section className="portal-card mb-5 text-sm" aria-label="Referral authorization"><label className="flex items-start gap-2"><input type="checkbox" disabled={isSubmitted} checked={referralConsent} onChange={event=>setReferralConsent(event.target.checked)}/>I authorize AFS and the referring Partner to process and review the information and documents I provide for this application.</label></section>}
+      {workflow?.draftPreview && <section className="portal-card mb-5 text-sm" aria-label="Referral authorization">
+        <p className="mb-3">Referred by: {workflow.draftPreview.partnerName}. Selected product: {application.product_name}.</p>
+        <label className="flex items-start gap-2"><input type="checkbox" checked={referralConsent} onChange={event=>setReferralConsent(event.target.checked)}/>I authorize AFS and the referring Partner to process and review the information and documents I provide for this application.</label>
+        <p className="mt-2 text-text/60">Your entries stay on this screen until you authorize and continue. No referral draft is created before authorization.</p>
+      </section>}
       {integratedProfile && !isSubmitted && stepIndex === 0 && <ApplicationProfileFields schema={formDef} data={formData} values={pendingProfile} onChange={onProfileChange} />}
       {needsProfile && !integratedProfile && !isSubmitted && stepIndex === 0 && <ApplicationProfileFields schema={formDef} data={formData} values={pendingProfile} onChange={onProfileChange} />}
 
@@ -554,15 +578,15 @@ export function ApplicationPage({workflow}: {workflow?: ApplicationWorkflow} = {
               Previous
             </button>
             <div className="flex items-center gap-3">
-              <button type="button" onClick={async () => { if (await onSaveDraft()) { allowNavigation.current = true; navigate(returnTo); } }} className="rounded-lg border border-border text-sm font-medium py-2.5 px-5 text-text/70 hover:bg-background">
+              {!workflow?.draftPreview && <button type="button" onClick={async () => { if (await onSaveDraft()) { allowNavigation.current = true; navigate(returnTo); } }} className="rounded-lg border border-border text-sm font-medium py-2.5 px-5 text-text/70 hover:bg-background">
                 Save and continue later
-              </button>
+              </button>}
               {currentStep.kind === "review" ? (
                 <SubmitButton isSubmitting={isSubmitting} onClick={onSubmit}>
                   {workflow?.submitLabel ?? "Submit Application"}
                 </SubmitButton>
               ) : (
-                <button type="button" onClick={onNext} className="rounded-xl bg-gradient-to-r from-primary to-primary-dark text-white text-sm font-semibold py-2.5 px-5 shadow-card">
+                <button type="button" disabled={isSubmitting} onClick={()=>void onNext()} className="rounded-xl bg-gradient-to-r from-primary to-primary-dark text-white text-sm font-semibold py-2.5 px-5 shadow-card">
                   Continue
                 </button>
               )}

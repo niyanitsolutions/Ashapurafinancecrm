@@ -115,3 +115,16 @@
   border-radius: 10px; padding: 12px 14px; font-size: 14px; line-height: 1.6;
   overflow-wrap: anywhere; opacity: 1; animation: none;
 }
+
+/* Compact only the login surface; recovery and registration retain their layout. */
+.login-screen.login-screen { padding-top: 72px; padding-bottom: 16px; }
+.login-screen [aria-label="Login mode"] button { min-height: 40px; }
+.login-screen > .max-w-md > div.text-center { margin-bottom: 14px; }
+.login-screen .h-14 { width: 46px; height: 46px; margin-bottom: 10px; }
+.login-screen .rounded-card { padding: 20px 24px; }
+.login-screen .customer-pin-panel { padding: 16px; }
+.login-screen .customer-pin-panel h2 { margin-bottom: 12px; }
+.login-screen .customer-pin-panel .grid { gap: 8px; }
+.login-screen .customer-pin-panel .mb-4 { margin-bottom: 12px; }
+.login-screen .customer-pin-panel .mt-4 { margin-top: 12px; }
+.login-screen > .max-w-md > p { margin-top: 12px; }

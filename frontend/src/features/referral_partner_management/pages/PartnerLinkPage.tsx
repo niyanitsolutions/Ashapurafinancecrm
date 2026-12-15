@@ -1,24 +1,30 @@
-import {useEffect,useState} from "react";
+import {useEffect,useMemo,useState} from "react";
 import {Link,useNavigate,useParams} from "react-router-dom";
 import {useAuth} from "@/features/auth/useAuth";
 import {ErrorBanner} from "@/components/forms/ErrorBanner";
+import {ApplicationPage,type ApplicationWorkflow} from "@/features/customer/pages/ApplicationPage";
+import {getApplication,getFormDefinition,updateApplication,type ApplicationDetail} from "@/features/customer/api";
 import {claimPartnerLink,resolvePartnerLink} from "../portalApi";
-import {consentContext,setReferralConsent,clearReferralConsent,referralError} from "../referralContext";
-const claims=new Map<string,ReturnType<typeof claimPartnerLink>>();
+import {referralError} from "../referralContext";
+import "@/features/customer/portal.css";
 export function PartnerLinkPage(){
- const {token=""}=useParams();const {role,userId,isBootstrapping}=useAuth();const navigate=useNavigate();const [error,setError]=useState<string|null>(null);
- const [product,setProduct]=useState<string|null>(null);const [consent,setConsent]=useState(false);const [revision,setRevision]=useState(0);
- useEffect(()=>{if(isBootstrapping)return;let current=true;setError(null);setProduct(null);setConsent(false);
- async function open(){try{const resolved=await resolvePartnerLink(token);if(!current)return;const context=consentContext(token);const target=`/partner-apply/${encodeURIComponent(token)}`;
- if(role!=="customer"){navigate(`/login?return=${encodeURIComponent(target)}`,{replace:true});return;}
- if(!context){setProduct(resolved.product_name);return;}
- const key=`${userId}:${token}:${context.key}`;let pending=claims.get(key);if(!pending){pending=claimPartnerLink(token,context.key,true);claims.set(key,pending);pending.finally(()=>{setTimeout(()=>claims.delete(key),5000);}).catch(()=>{});}
- const result=await pending;if(current){clearReferralConsent(token);navigate(`/portal/applications/${result.application_id}`,{replace:true});}
- }catch(e){if(current)setError(referralError(e));}}
- void open();return()=>{current=false;};},[token,role,userId,isBootstrapping,navigate,revision]);
- return <div className="mx-auto max-w-xl p-6"><ErrorBanner message={error}/>{error?<div className="flex flex-wrap gap-4"><button type="button" className="text-primary underline" onClick={()=>window.location.reload()}>Retry referral</button><Link className="text-primary underline" to="/login">Open normal Customer Login</Link></div>:product?<section className="rounded-xl border border-border bg-card p-5">
- <h1 className="mb-3 text-xl font-semibold">Authorize referral application</h1><p className="mb-4">Selected product: {product}</p>
- <label className="flex items-start gap-2 text-sm"><input type="checkbox" checked={consent} onChange={event=>setConsent(event.target.checked)}/>I authorize AFS and the referring Partner to process and review the information and documents I provide for this application.</label>
- <button type="button" disabled={!consent} className="mt-4 rounded-lg bg-primary px-4 py-2 text-white disabled:opacity-50" onClick={()=>{setReferralConsent(token,true);setProduct(null);setRevision(value=>value+1);}}>Continue Application</button>
- <Link to="/portal/applications" className="ml-4 text-primary underline">Cancel</Link></section>:<p role="status">Opening Customer Login or your selected application...</p>}</div>;
+ const {token=""}=useParams();const {role,isBootstrapping}=useAuth();const navigate=useNavigate();
+ const [error,setError]=useState<string|null>(null);const [link,setLink]=useState<Awaited<ReturnType<typeof resolvePartnerLink>>|null>(null);
+ const [requestKey]=useState(()=>crypto.randomUUID());
+ useEffect(()=>{if(isBootstrapping)return;let current=true;setError(null);setLink(null);
+ resolvePartnerLink(token).then(resolved=>{if(!current)return;if(role!=="customer"){navigate(`/login?return=${encodeURIComponent(`/partner-apply/${token}`)}`,{replace:true});return;}setLink(resolved);}).catch(e=>{if(current)setError(referralError(e));});
+ return()=>{current=false;};},[token,role,isBootstrapping,navigate]);
+ const workflow=useMemo<ApplicationWorkflow|null>(()=>{
+ if(!link?.product_id)return null;
+ const preview:ApplicationDetail={id:`referral-preview-${token}`,application_code:"New Application",customer_id:null,customer_name:null,lead_id:null,product_category:"loan",product_id:link.product_id,product_name:link.product_name,assigned_to:null,assigned_to_name:null,status:"draft",created_at:new Date().toISOString(),submitted_at:null,progress_percent:0,case_id:null,case_type:null,case_code:null,case_status:null,case_status_label:null,form_definition_id:"",form_data:{},updated_at:new Date().toISOString(),submission_source:"customer_portal"};
+ const unavailable=async()=>{throw new Error("Authorize the referral in the application form before saving documents or submitting.");};
+ return {applicationId:preview.id,returnTo:"/portal/applications",getApplication:async()=>preview,getFormDefinition,listDocuments:async()=>[],updateApplication:unavailable,submitApplication:unavailable,uploadDocument:unavailable,markDocumentNotAvailable:unavailable,getHistory:async()=>[],draftPreview:{partnerName:link.partner_name??"Referring Partner",start:async(payload,consent)=>{
+   const result=await claimPartnerLink(token,requestKey,consent);
+   const existing=await getApplication(result.application_id);
+   if(existing.status==="draft")await updateApplication(existing.id,{form_data:{...existing.form_data,...payload.form_data},pending_profile:{...existing.pending_profile,...payload.pending_profile}});
+   if(existing.status==="draft"){const schema=await getFormDefinition(existing.product_category,existing.product_id);sessionStorage.setItem(`afs_app_step_${existing.id}`,schema.fields.length?"1":"0");}
+   navigate(`/portal/applications/${result.application_id}`,{replace:true});
+ }}};
+ },[link,token,requestKey,navigate]);
+ return <div className="customer-portal mx-auto max-w-5xl p-6"><ErrorBanner message={error}/>{error?<div className="flex flex-wrap gap-4"><button type="button" className="text-primary underline" onClick={()=>window.location.reload()}>Retry referral</button><Link className="text-primary underline" to="/login">Open normal Customer Login</Link></div>:workflow?<ApplicationPage key={token} workflow={workflow}/>:<p role="status">Opening Customer Login or your selected application...</p>}</div>;
 }

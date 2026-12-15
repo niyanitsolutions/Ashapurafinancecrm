@@ -49,7 +49,9 @@ describe("LoginPage default tab", () => {
   it("switching to Employee and Partner isolates fields and clears credentials", async () => {
     renderPage();
     await userEvent.setup().click(screen.getByRole("button", { name: "Employee" }));
-    expect(screen.getByRole("button", { name: "Employee" })).toHaveAttribute("aria-pressed", "true");
+    expect(screen.queryByRole("button", {name:"Employee"})).not.toBeInTheDocument();
+    expect(screen.getByRole("button", {name:"Customer"})).toBeVisible();
+    expect(screen.getByRole("heading",{name:"Employee Login"})).toHaveClass("text-center","text-primary");
     expect(screen.getByRole("heading", { name: "Employee Login" })).toBeInTheDocument();
     expect(document.getElementById("internal-password")).toBeVisible();
     expect(screen.queryByLabelText("4-digit PIN")).not.toBeInTheDocument();

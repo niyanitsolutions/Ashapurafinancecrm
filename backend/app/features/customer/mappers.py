@@ -184,7 +184,8 @@ def application_to_detail(
 ) -> ApplicationDetailResponse:
     from app.features.customer.application_onboarding import public_pending
     return ApplicationDetailResponse(
-        pending_profile=public_pending(application),
+        referral_authorization=(application.partner_attribution.get("customer_authorized", False) if application.partner_attribution and application.partner_attribution.get("origin") == "link" else None),
+        pending_profile=(public_pending(application) or ({key:value for key,value in (application.pending_profile or {}).items() if key in {"full_name", "email"}} if application.partner_attribution and application.partner_attribution.get("origin") == "link" and not application.customer_id else None)),
         **application_to_list_item(
             application,
             customer_name,

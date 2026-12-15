@@ -10,7 +10,7 @@ import loginBackground from "@/assets/images/login-bg.jpg";
 // ResetPassword keep using the built-in heading unchanged.
 export function AuthPageLayout({ title, subtitle, children, navigation }: { title?: string; subtitle?: string; children: ReactNode; navigation?: ReactNode }) {
   return (
-    <div className="relative min-h-screen overflow-hidden bg-navy flex items-center justify-center px-4 py-10">
+    <div className={`relative min-h-screen overflow-hidden bg-navy flex items-center justify-center px-4 py-10${navigation ? " login-screen" : ""}`}>
       <div
         className="absolute inset-0 bg-cover bg-center"
         style={{ backgroundImage: `url(${loginBackground})` }}
@@ -23,7 +23,7 @@ export function AuthPageLayout({ title, subtitle, children, navigation }: { titl
       />
 
       {navigation && <nav aria-label="Login mode" className="absolute right-4 top-4 z-20 flex gap-2">{navigation}</nav>}
-      <div className="relative z-10 w-full max-w-md animate-fade-in" style={navigation ? {marginTop: 48} : undefined}>
+      <div className="relative z-10 w-full max-w-md animate-fade-in">
         <div className="text-center mb-8">
           <div className="inline-flex h-14 w-14 items-center justify-center rounded-2xl bg-primary text-white font-bold text-xl shadow-glass mb-4">
             AFS

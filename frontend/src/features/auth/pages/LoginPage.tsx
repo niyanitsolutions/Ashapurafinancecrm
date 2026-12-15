@@ -35,8 +35,8 @@ export function LoginPage() {
   }
 
   return (
-    <AuthPageLayout navigation={<>{["employee","partner"].map(value=><button key={value} type="button" aria-pressed={activeTab===value} className={`rounded-lg border px-4 py-2 text-sm font-semibold ${activeTab===value?"border-primary bg-primary text-white":"border-white/30 bg-navy text-white"}`} onClick={()=>selectMode(value)}>{value==="employee"?"Employee":"Partner"}</button>)}</>}>
-      <h2 className="mt-6 mb-6 text-lg font-semibold text-white animate-fade-in">
+    <AuthPageLayout navigation={<>{["customer","employee","partner"].filter(value=>value!==activeTab).map(value=><button key={value} type="button" aria-pressed={activeTab===value} className={`rounded-lg border px-4 py-2 text-sm font-semibold ${activeTab===value?"border-primary bg-primary text-white":"border-white/30 bg-navy text-white"}`} onClick={()=>selectMode(value)}>{value==="customer"?"Customer":value==="employee"?"Employee":"Partner"}</button>)}</>}>
+      <h2 className="mb-4 text-center text-lg font-semibold text-primary animate-fade-in">
         {activeTab==="employee"?"Employee Login":activeTab==="partner"?"Partner Login":"Customer Login"}
       </h2>
       {infoMessage && <p role="status" className={activeTab==="customer"?"mb-4 rounded-lg border border-sky-300 bg-sky-50 p-3 text-sm text-sky-900":"mb-4 text-sm text-white/60 text-center"}>{infoMessage}</p>}
@@ -48,7 +48,6 @@ export function LoginPage() {
       </section>}
       <div key={`form-${activeTab}`}>
       {activeTab!=="customer" ? <>
-        <button type="button" onClick={()=>selectMode("customer")} className="mb-4 text-sm text-primary">Customer Login</button>
         <LoginForm hidden={false} idPrefix={activeTab==="employee"?"internal":"partner"}
           expectedRoles={activeTab==="employee"?["owner","employee"]:["referral_partner"]}
           loginContext={activeTab} wrongRoleMessage={`This account cannot use ${activeTab} login.`}

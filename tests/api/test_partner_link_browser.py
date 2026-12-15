@@ -78,6 +78,7 @@ async def test_common_link_login_registration_and_lifecycle(client,mock_db,owner
         assert len(applications)==2 and len({row["user_id"] for row in applications})==2
         assert all(row["product_id"]==product["product_id"] and row["partner_attribution"]["partner_id"]==partner["id"] and row["status"]=="submitted" for row in applications)
         assert await mock_db.customers.count_documents({})==2
+        assert {row["full_name"] async for row in mock_db.customers.find({})}=={"Existing Link Customer","New Link Customer"}
         assert await mock_db.users.count_documents({"role":"customer"})==2
     finally:
         if browser and browser.returncode is None:browser.kill();await browser.wait()

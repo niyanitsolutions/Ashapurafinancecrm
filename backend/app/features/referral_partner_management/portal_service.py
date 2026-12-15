@@ -403,7 +403,7 @@ class PartnerPortalService:
                 return {"application_id": str(existing["_id"])}
             canonical = CustomerService(bound, self.redis)
             customer = await canonical.get_own_customer(actor)
-            application = await service._create(actor, actor, customer, row["product_id"], str(payload.request_key), {"partner_id": row["partner_id"], "origin": "link", "link_id": str(row["_id"]), "submission_mode": row["submission_mode"]}, {})
+            application = await service._create(actor, actor, customer, row["product_id"], str(payload.request_key), {"partner_id": row["partner_id"], "origin": "link", "link_id": str(row["_id"]), "submission_mode": row["submission_mode"], "customer_authorized": payload.customer_consent, "customer_consent_at": utc_now()}, {})
             if application.partner_attribution.get("link_id") != str(row["_id"]):
                 raise ConflictError("This application has an existing referral context and requires AFS review.")
         return {"application_id": application.require_id()}

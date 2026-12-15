@@ -27,7 +27,7 @@ export async function uploadReferralDocument(id: string, documentType: string, s
 export const referralDocument = (id: string, documentId: string) => apiRequest<{ url: string }>(`/referral-partners/me/referrals/${id}/documents/${documentId}`);
 export const generateCustomerLink = (product_id: string) => apiRequest<PartnerLink>("/referral-partners/me/customer-links", { method: "POST", body: JSON.stringify({ product_id }) });
 export const listCustomerLinks = (page: number) => apiRequestRaw<PartnerLink[]>(`/referral-partners/me/customer-links?page=${page}&page_size=20`);
-export const resolvePartnerLink = (token: string) => apiRequest<{ product_name: string; expires_at: string; status: string }>(`/partner-links/${encodeURIComponent(token)}`);
+export const resolvePartnerLink = (token: string) => apiRequest<{ product_id?: string; partner_name?: string; product_name: string; expires_at: string; status: string }>(`/partner-links/${encodeURIComponent(token)}`);
 export const claimPartnerLink = (token: string, request_key: string, customer_consent: boolean) => apiRequest<{ application_id: string }>(`/partner-links/${encodeURIComponent(token)}/claim`, { method: "POST", body: JSON.stringify({ request_key, customer_consent }) });
 
 export const manageCustomerLink=(link:PartnerLink,action:"expire"|"reactivate"|"delete")=>apiRequest<PartnerLink>(`/referral-partners/me/customer-links/${link.id}/action`,{method:"POST",body:JSON.stringify({action,version:link.lifecycle_version??0})});

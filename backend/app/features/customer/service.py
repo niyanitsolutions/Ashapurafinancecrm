@@ -1593,6 +1593,10 @@ class CustomerService:
 
     async def submit_application(self, application_id: str, payload: SubmitApplicationRequest, actor: User, *, _staff_actor: User | None = None) -> Application:
         application = await self.get_own_application(application_id, actor)
+        # Never invent consent for a legacy draft without stored authorization.
+        if (application.partner_attribution and application.partner_attribution.get("origin") == "link"
+            and (payload.referral_consent is False or application.partner_attribution.get("customer_authorized") is False or (application.partner_attribution.get("customer_authorized") is not True and payload.referral_consent is not True))):
+            raise ValidationError("Explicit referral authorization is required before submitting this application.")
         from app.features.customer.application_onboarding import integrated
         from app.features.referral_partner_management.session_db import PartnerSessionDB
         if integrated(application) and not application.customer_id and not isinstance(self._db, PartnerSessionDB):
@@ -1679,6 +1683,9 @@ class CustomerService:
             from app.features.referral_partner_management.portal_service import PartnerPortalService
 
             partner_updates = await PartnerPortalService(self._db).customer_submission_updates(application, actor)
+        if application.partner_attribution and application.partner_attribution.get("origin") == "link" and payload.referral_consent is True:
+            partner_updates.update({"partner_attribution.customer_authorized": True,
+                                    "partner_attribution.customer_consent_at": application.partner_attribution.get("customer_consent_at") or submitted_at})
         row = await self._db.applications.find_one_and_update(
             {"_id": to_object_id(application_id), "user_id": actor.require_id(),
              "status": ApplicationStatus.DRAFT, "is_deleted": False},

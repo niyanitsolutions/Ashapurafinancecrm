@@ -265,6 +265,7 @@ export interface ApplicationListItem {
 }
 
 export interface ApplicationDetail extends ApplicationListItem {
+  referral_authorization?: boolean | null;
   pending_profile?: Record<string, unknown> | null;
   version?: number;
   form_definition_id: string;
@@ -551,8 +552,8 @@ export function updateApplication(applicationId: string, payload: { form_data?: 
   return apiRequest<ApplicationDetail>(`/applications/${applicationId}`, { method: "PATCH", body: JSON.stringify(payload) });
 }
 
-export function submitApplication(applicationId: string, profile?: CompleteProfileInput) {
-  return apiRequest<ApplicationDetail>(`/applications/${applicationId}/submit`, { method: "POST", body: JSON.stringify({ profile }) });
+export function submitApplication(applicationId: string, profile?: CompleteProfileInput, referralConsent?: boolean) {
+  return apiRequest<ApplicationDetail>(`/applications/${applicationId}/submit`, { method: "POST", body: JSON.stringify({ profile, ...(referralConsent === undefined ? {} : {referral_consent:referralConsent}) }) });
 }
 
 export function getDocumentUploadUrl(applicationId: string, documentTypeId: string, fileName: string, contentType?: string) {

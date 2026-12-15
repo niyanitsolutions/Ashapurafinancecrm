@@ -129,3 +129,49 @@ async def test_concurrent_customers_retry_without_duplicates_or_context_spoofing
         app=await mock_db.applications.find_one({"_id":ObjectId(aid)})
         assert app["user_id"]==users[index][0].id and app["product_id"]==product["product_id"]
         assert app["partner_attribution"]["link_id"]==link["id"]
+
+async def test_inline_consent_is_stored_and_false_submission_is_rejected(client,mock_db,owner_headers,private_store,monkeypatch):
+    _,headers,product=await setup_referral(client,mock_db,owner_headers,private_store,monkeypatch)
+    _,token=await create(client,headers,product)
+    _,auth=await customer(client,mock_db,1)
+    resolved=(await client.get(f"/api/v1/partner-links/{token}")).json()["data"]
+    assert resolved["product_id"]==product["product_id"] and resolved["partner_name"]
+    body={"request_key":str(uuid4()),"customer_consent":False}
+    denied=await client.post(f"/api/v1/partner-links/{token}/claim",headers=auth,json=body)
+    assert denied.status_code==422
+    assert await mock_db.applications.count_documents({})==0
+    body["customer_consent"]=True
+    accepted=await client.post(f"/api/v1/partner-links/{token}/claim",headers=auth,json=body)
+    aid=accepted.json()["data"]["application_id"]
+    row=await mock_db.applications.find_one({"_id":ObjectId(aid)})
+    assert row["partner_attribution"]["customer_authorized"] is True
+    assert row["partner_attribution"]["customer_consent_at"]
+    detail=(await client.get(f"/api/v1/applications/{aid}",headers=auth)).json()["data"]
+    assert detail["referral_authorization"] is True
+    await mock_db.applications.update_one({"_id":ObjectId(aid)},{"$set":{"customer_id":None,"pending_profile":{"full_name":"Preserved draft name","pan_number":"never expose"}}})
+    refreshed=(await client.get(f"/api/v1/applications/{aid}",headers=auth)).json()["data"]
+    assert refreshed["pending_profile"]=={"full_name":"Preserved draft name"}
+    denied=await client.post(f"/api/v1/applications/{aid}/submit",headers=auth,json={"referral_consent":False})
+    assert denied.status_code==422 and "authorization" in denied.text.lower()
+    await mock_db.applications.update_one({"_id":ObjectId(aid)},{"$set":{"partner_attribution.customer_authorized":False}})
+    denied=await client.post(f"/api/v1/applications/{aid}/submit",headers=auth,json={"referral_consent":True})
+    assert denied.status_code==422
+    assert (await mock_db.applications.find_one({"_id":ObjectId(aid)}))["status"]=="draft"
+
+async def test_legacy_draft_requires_real_consent_instead_of_defaulting_true(client,mock_db,owner_headers,private_store,monkeypatch):
+    _,headers,product=await setup_referral(client,mock_db,owner_headers,private_store,monkeypatch)
+    _,token=await create(client,headers,product)
+    _,auth=await customer(client,mock_db,1)
+    accepted=await client.post(f"/api/v1/partner-links/{token}/claim",headers=auth,json={"request_key":str(uuid4()),"customer_consent":True})
+    aid=accepted.json()["data"]["application_id"]
+    row=await mock_db.applications.find_one({"_id":ObjectId(aid)})
+    await mock_db.application_form_definitions.update_one({"_id":ObjectId(row["form_definition_id"])},{"$set":{"required_documents":[]}})
+    await mock_db.applications.update_one({"_id":ObjectId(aid)},{"$unset":{"partner_attribution.customer_authorized":"","partner_attribution.customer_consent_at":""},"$set":{"form_data":{"loan_amount":100000}}})
+    detail=(await client.get(f"/api/v1/applications/{aid}",headers=auth)).json()["data"]
+    assert detail["referral_authorization"] is False
+    denied=await client.post(f"/api/v1/applications/{aid}/submit",headers=auth,json={})
+    assert denied.status_code==422
+    result=await client.post(f"/api/v1/applications/{aid}/submit",headers=auth,json={"referral_consent":True})
+    assert result.status_code==200,result.text
+    saved=await mock_db.applications.find_one({"_id":ObjectId(aid)})
+    assert saved["partner_attribution"]["customer_authorized"] is True and saved["partner_attribution"]["customer_consent_at"]
