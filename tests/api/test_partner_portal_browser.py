@@ -9,16 +9,19 @@ from pathlib import Path
 
 import pytest
 from test_customer import _seed_product_and_form
-from test_partner_account_creation_mongo import partner_replica_db  # noqa: F401
-from test_partner_kyc import configured_kyc, image_bytes, private_store  # noqa: F401
+from test_partner_account_creation_mongo import partner_replica_db as replica_fixture
+from test_partner_kyc import configured_kyc, image_bytes
+from test_partner_kyc import private_store as store_fixture
 from test_workflow import _seed_workflow_definitions
+
+partner_replica_db = replica_fixture
+private_store = store_fixture
 
 
 @pytest.mark.skipif(os.environ.get("AFS_PARTNER_BROWSER_CHECK") != "1", reason="Opt-in local Partner browser integration")
-@pytest.mark.parametrize("width", [390, 768, 1366])
+@pytest.mark.parametrize("width", [390, 768, 1366, 1920])
 async def test_kyc_owner_review_referral_and_financial_browser_journey(partner_replica_db, client, mock_db, mock_redis, owner_headers, private_store, monkeypatch, width):
     import uvicorn
-
     from app.config.database import get_database
     from app.features.referral_partner_management import portal_service
     from app.features.referral_partner_management.indexes import (
@@ -26,6 +29,17 @@ async def test_kyc_owner_review_referral_and_financial_browser_journey(partner_r
     )
 
     db = partner_replica_db
+    from app.features.auth import pin_service
+    from app.features.integrations.airtel_iq import DEFAULTS
+    from app.security.encryption import encrypt
+
+    await db.integration_configs.insert_one({"provider": "airtel_iq", "integration_type": "sms", "is_enabled": True, "is_active": True, "is_deleted": False, "config_encrypted": encrypt(json.dumps(DEFAULTS))})
+    monkeypatch.setattr(pin_service.secrets, "randbelow", lambda n: 8621)
+
+    async def accepted_sms(*args):
+        return {"success": True, "status": "accepted"}
+
+    monkeypatch.setattr(pin_service, "submit", accepted_sms)
     await ensure_referral_partner_management_indexes(db)
     for name in await mock_db.list_collection_names():
         rows = await mock_db[name].find({}).to_list(None)
@@ -44,6 +58,9 @@ async def test_kyc_owner_review_referral_and_financial_browser_journey(partner_r
     assert saved.status_code == 200, saved.text
     product = await _seed_product_and_form(db)
     await _seed_workflow_definitions(db)
+    from test_unified_operations import seed_team
+
+    await seed_team(db)
     from app.features.auth.models import User
     from app.features.customer.schemas import CompleteProfileRequest
     from app.features.customer.service import CustomerService

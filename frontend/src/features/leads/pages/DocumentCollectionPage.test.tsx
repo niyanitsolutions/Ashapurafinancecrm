@@ -85,7 +85,7 @@ it.each([[], ["view"], ["view", "edit"], ["view", "create"]].map(actions => ({ac
  await screen.findByText("Current Customer");
  expect(screen.queryByRole("link", {name: "View"}) !== null).toBe(actions.includes("view"));
  expect(screen.queryByRole("button", {name: "Update"}) !== null).toBe(actions.includes("edit"));
- expect(screen.queryByRole("link", {name: "Create Lead"}) !== null).toBe(actions.includes("create"));
+ expect(screen.queryByRole("link", {name: "Create Lead"})).not.toBeInTheDocument();
  expect(screen.queryByRole("button", {name: "Delete"})).not.toBeInTheDocument();
  if (actions.includes("edit")) {
    expect(screen.getByRole("link", {name: "Edit Lead"})).toHaveAttribute("href", "/leads/lead-1");
@@ -94,7 +94,7 @@ it.each([[], ["view"], ["view", "edit"], ["view", "create"]].map(actions => ({ac
    expect(await screen.findByRole("dialog")).toBeInTheDocument();
    expect(request).toHaveBeenCalledWith("/leads/lead-1");
  }
- if (actions.includes("create")) expect(screen.getByRole("link", {name: "Create Lead"})).toHaveAttribute("href", "/leads/new");
+
 });
 
 it("keeps a scoped Lead view without granting Customer/application viewing", async () => {

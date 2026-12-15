@@ -33,7 +33,7 @@ async def upload_pan(client, headers, product, application_id):
     return uploaded.json()["data"]
 
 
-async def test_manual_requires_review_even_with_direct_mode_and_preserves_identity(
+async def test_manual_single_confirmation_even_with_direct_mode_preserves_identity(
     client, mock_db, owner_headers, private_store, monkeypatch,
 ):
     partner, headers, product = await setup_referral(client, mock_db, owner_headers, private_store, monkeypatch)
@@ -61,15 +61,11 @@ async def test_manual_requires_review_even_with_direct_mode_and_preserves_identi
     resumed = await CustomerService(mock_db, None).start_application(StartApplicationRequest(product_category="loan", product_id=product["product_id"]), User.model_validate(user))
     assert resumed.require_id() == record["id"]
     assert await mock_db.applications.count_documents({}) == 1
-    premature = await client.post(f"/api/v1/referral-partners/me/referrals/{record['id']}/action", headers=headers, json={"version": record["version"], "action": "submit_to_afs"})
-    assert premature.status_code == 422, premature.text
     await upload_pan(client, headers, product, record["id"])
     detail = await client.get(f"/api/v1/referral-partners/me/referrals/{record['id']}", headers=headers)
     assert detail.status_code == 200, detail.text
     assert detail.json()["data"]["validation_errors"] == []
-    review = await client.post(f"/api/v1/referral-partners/me/referrals/{record['id']}/action", headers=headers, json={"version": detail.json()["data"]["version"], "action": "review"})
-    assert review.status_code == 200, review.text
-    released = await client.post(f"/api/v1/referral-partners/me/referrals/{record['id']}/action", headers=headers, json={"version": review.json()["data"]["version"], "action": "submit_to_afs"})
+    released = await client.post(f"/api/v1/referral-partners/me/referrals/{record['id']}/action", headers=headers, json={"version": detail.json()["data"]["version"], "action": "submit_to_afs"})
     assert released.status_code == 200, released.text
     assert released.json()["data"]["status"] == "submitted"
     assert released.json()["data"]["partner_attribution"]["state"] == "submitted_to_afs"

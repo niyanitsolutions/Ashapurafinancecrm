@@ -13,25 +13,56 @@ await mkdir(output, {recursive: true});
 const browser = await chromium.launch({executablePath: 'C:/Program Files/Google/Chrome/Application/chrome.exe', headless: true});
 const context = await browser.newContext({viewport: {width, height: 1000}, reducedMotion: 'reduce'});
 let token; let stage = 'startup'; const errors = [];
-await context.route('**/*', async route => {
+async function proxy(route) {
   const url = new URL(route.request().url());
   if (url.hostname.endsWith('.amazonaws.com') && route.request().method() === 'PUT') return route.fulfill({status: 200, body: ''});
   if (!url.pathname.startsWith('/api/v1/')) return url.origin === origin ? route.continue() : route.abort();
   const response = await route.fetch({url: api + url.pathname + url.search});
   if (url.pathname.endsWith('/login')) { const body = await response.json(); if (body.data?.access_token) token = body.data.access_token; }
   await route.fulfill({response});
-});
+}
+await context.route('**/*',proxy);
 const page = await context.newPage(); page.on('pageerror', error => errors.push(error.message));
 async function navigate(path) {
   await page.evaluate(path => { history.pushState({}, '', path); dispatchEvent(new PopStateEvent('popstate')); }, path);
 }
+async function checkAssistedCustomer(mobile, initialPin) {
+  const savedToken=token;
+  const customerContext=await browser.newContext({viewport:{width,height:1000},reducedMotion:'reduce'});
+  await customerContext.route('**/*',proxy);
+  const customer=await customerContext.newPage();
+  try {
+    await customer.goto(origin+'/login');
+    await customer.getByLabel('Registered mobile number',{exact:true}).fill(mobile);
+    await customer.getByLabel('4-digit PIN',{exact:true}).fill(initialPin);
+    await customer.getByRole('button',{name:'Log in',exact:true}).click();
+    await customer.waitForURL(url=>url.pathname.startsWith('/portal'));
+    await customer.evaluate(()=>localStorage.clear());await customer.goto(origin+'/login');
+    await customer.getByRole('button',{name:'Forgot PIN',exact:true}).click();
+    await customer.getByLabel('Registered mobile number',{exact:true}).fill(mobile);
+    await customer.getByRole('button',{name:'Send verification code',exact:true}).click();
+    await customer.getByLabel('4-digit OTP',{exact:true}).fill('8621');
+    await customer.getByRole('button',{name:'Verify OTP',exact:true}).click();
+    await customer.getByLabel('New 4-digit PIN',{exact:true}).fill('5826');
+    await customer.getByLabel('Confirm PIN',{exact:true}).fill('5826');
+    await customer.getByRole('button',{name:'Save PIN',exact:true}).click();
+    await customer.getByRole('button',{name:'Return to login',exact:true}).click();
+    await customer.getByLabel('4-digit PIN',{exact:true}).fill(initialPin);
+    const rejected=customer.waitForResponse(r=>r.url().includes('/auth/pin/login')&&r.status()===401);
+    await customer.getByRole('button',{name:'Log in',exact:true}).click();await rejected;
+    await customer.getByRole('button',{name:'Cancel',exact:true}).click();
+    await customer.getByLabel('4-digit PIN',{exact:true}).fill('5826');
+    await customer.getByRole('button',{name:'Log in',exact:true}).click();
+    await customer.waitForURL(url=>url.pathname.startsWith('/portal'));
+  } finally {await customerContext.close();token=savedToken;}
+}
 async function login(mobile, password) {
   await page.goto(origin + '/login');
   await page.evaluate(() => localStorage.clear()); await page.reload();
-  await page.getByRole('button', {name: mobile === '9000000001' ? 'Employee' : 'Partner', exact: true}).click();
+  await page.getByRole('button', {name: (mobile === '9000000001' || mobile === '9000080001') ? 'Employee' : 'Partner', exact: true}).click();
   await page.getByLabel('Mobile number',{exact:true}).fill(mobile); await page.getByLabel('Password',{exact:true}).fill(password);
   await page.getByRole('button', {name: 'Log in', exact: true}).click();
-  await page.waitForURL(url => mobile === '9000000001' ? url.pathname === '/dashboard' : url.pathname.startsWith('/referral-portal'));
+  await page.waitForURL(url => (mobile === '9000000001' || mobile === '9000080001') ? url.pathname === '/dashboard' : url.pathname.startsWith('/referral-portal'));
 }
 async function request(path, body) {
   return page.evaluate(async ({path, body, token}) => {
@@ -119,7 +150,7 @@ try {
     await page.keyboard.press('Escape'); assert.equal(await page.getByRole('dialog').count(),0);
   } else assert.equal(await page.getByRole('navigation',{name:'Partner navigation'}).getByRole('link',{name:'Dashboard',exact:true}).getAttribute('aria-current'),'page');
   await navigate('/referral-portal/add-customer');
-  await page.getByLabel('Customer Name', {exact: true}).fill('Browser Synthetic Customer'); await page.getByLabel('Customer Mobile', {exact: true}).fill('9700059900');
+  await page.getByLabel('Customer Date of Birth', {exact: true}).fill('15/08/1998'); await page.getByLabel('Customer Name', {exact: true}).fill('Browser Synthetic Customer'); await page.getByLabel('Customer Mobile', {exact: true}).fill('9700059900');
   await page.getByLabel('Loan Product').selectOption(productId);
   await page.getByLabel(/I have the customer's authorization/).check(); await page.getByRole('button', {name: 'Save Customer Draft'}).click();
   await page.waitForURL('**/referral-portal/applications/*'); const canonicalPath=new URL(page.url()).pathname;
@@ -129,12 +160,13 @@ try {
   await page.locator('input[type=file]').first().setInputFiles({name:'synthetic-pan.png',mimeType:'image/png',buffer:image});assert.equal((await uploaded).status(),200);
   await page.getByText('1 / 1 required documents completed',{exact:true}).waitFor();await page.getByRole('button',{name:'Continue',exact:true}).click();
   assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth>innerWidth),false,'Shared draft review overflow');
-  await page.getByRole('button',{name:'Submit for Partner Review',exact:true}).click();await page.getByRole('dialog').getByRole('button',{name:'Confirm submission',exact:true}).click();
-  await page.waitForURL('**/referral-portal/referrals');await navigate(canonicalPath);await page.getByRole('button',{name:'Submit to AFS',exact:true}).waitFor();
-  await page.getByRole('button',{name:'Submit to AFS',exact:true}).click();await page.getByRole('dialog').getByRole('button',{name:'Submit to AFS',exact:true}).click();
+  assert.equal(await page.getByRole('button',{name:'Submit for Partner Review',exact:true}).count(),0);
+  await page.getByRole('button',{name:'Submit to AFS',exact:true}).click();await page.getByRole('dialog').getByRole('button',{name:'Confirm submission',exact:true}).click();
+  await page.waitForURL('**/referral-portal/referrals');await navigate(canonicalPath);
   await page.getByText('submitted to afs',{exact:true}).waitFor();
   const tabWarning=page.getByRole('dialog',{name:'Already Open'});if(await tabWarning.isVisible()){await tabWarning.getByRole('button',{name:'Continue',exact:true}).click();await tabWarning.waitFor({state:'hidden'});}
   assert.equal(await page.getByRole('button',{name:'Save and continue later',exact:true}).count(),0);await page.screenshot({path:`${output}/referral-submitted-${width}.png`,fullPage:true});
+  stage = 'partner-created-customer-pin';await checkAssistedCustomer('9700059900','1998');
   stage = 'customer-link'; await navigate('/referral-portal/customer-links'); await page.getByLabel('Loan Product').selectOption(productId);
   const generated = page.waitForResponse(r => r.request().method() === 'POST' && new URL(r.url()).pathname.endsWith('/me/customer-links'));
   await page.getByRole('button', {name: 'Generate Link', exact: true}).click(); const link = (await (await generated).json()).data;
@@ -146,6 +178,20 @@ try {
   const customerSubmitted = page.waitForResponse(r => r.request().method() === 'POST' && /\/applications\/[^/]+\/submit$/.test(new URL(r.url()).pathname));
   await page.getByRole('button', {name: 'Submit Application', exact: true}).click(); await page.getByRole('dialog').getByRole('button', {name: 'Confirm submission', exact: true}).click(); assert.equal((await customerSubmitted).status(), 200);
   await page.screenshot({path: `${output}/customer-direct-referral-${width}.png`, fullPage: true});
+  stage='employee-add-customer';await login('9000080001','InitialPass1!');await navigate('/leads');
+  await page.getByRole('button',{name:'+ Add Customer',exact:true}).click();
+  const intake=page.getByRole('dialog',{name:'Add Customer'});
+  await intake.getByRole('button',{name:/Personal Loan/}).click();
+  await intake.getByLabel('Customer mobile',{exact:true}).fill('9700059902');
+  await intake.getByLabel('Full Name',{exact:true}).fill('Employee Browser Customer');
+  await intake.getByLabel(/Loan Amount/).fill('100000');
+  await intake.getByLabel('Customer Date of Birth',{exact:true}).fill('15/08/1998');
+  await intake.getByRole('checkbox',{name:'Assign to me'}).check();
+  const created=page.waitForResponse(r=>r.request().method()==='POST'&&new URL(r.url()).pathname.endsWith('/staff-customer-intake'));
+  await intake.getByRole('button',{name:'Save Draft',exact:true}).click();assert.equal((await created).status(),200);await intake.waitFor({state:'hidden'});
+  await checkAssistedCustomer('9700059902','1998');
+  await navigate('/leads/my');await page.getByRole('button',{name:'+ Add Customer',exact:true}).waitFor();assert.equal(await page.getByRole('link',{name:'Create Lead',exact:true}).count(),1);
+  await navigate('/leads/document-collection');await page.getByRole('button',{name:'+ Add Customer',exact:true}).waitFor();assert.equal(await page.getByRole('link',{name:'Create Lead',exact:true}).count(),0);
   stage = 'rule-wizard'; await login('9000000001', 'OwnerPass1!'); await navigate('/commission-rules'); await page.getByRole('button', {name: 'Create Rule Version'}).click();
   const wizard = page.getByRole('dialog'); await wizard.getByLabel('Rule Name').fill('Browser synthetic commission'); await wizard.getByLabel('Loan Product').selectOption(productId); await wizard.getByRole('button', {name: 'Continue', exact: true}).click();
   await wizard.getByLabel('Commission Calculation Amount Basis').selectOption('approved_amount');assert.equal(await wizard.getByLabel('Commission Calculation Amount Basis').inputValue(),'approved_amount');await wizard.getByLabel('Commission Calculation Amount Basis').selectOption('disbursed_amount');await wizard.getByLabel('Rate / Amount').fill('2'); await wizard.getByLabel('Effective From').fill('2020-01-01T00:00'); await wizard.getByLabel('Terms and Conditions').fill('Synthetic confirmed disbursement contract for browser checks'); await wizard.getByRole('button', {name: 'Continue', exact: true}).click(); await wizard.getByRole('button', {name: 'Confirm and Publish Version'}).click();

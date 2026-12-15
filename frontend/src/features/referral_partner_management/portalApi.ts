@@ -15,7 +15,7 @@ export interface PartnerLink { lifecycle_version?:number;product_name?:string; i
 export const referralProducts = () => apiRequest<{ id: string; name: string }[]>("/referral-partners/me/referral-products");
 export const listReferrals = (page: number) => apiRequestRaw<PartnerReferral[]>(`/referral-partners/me/referrals?page=${page}&page_size=20`);
 export const getReferral = (id: string) => apiRequest<ReferralDetail>(`/referral-partners/me/referrals/${id}`, {cache:"no-store"});
-export const createManualReferral = (payload: { request_key: string; full_name: string; mobile: string; email?: string; product_id: string; customer_consent: boolean; form_data: Record<string, unknown> }) => apiRequest<PartnerReferral>("/referral-partners/me/referrals", { method: "POST", body: JSON.stringify(payload) });
+export const createManualReferral = (payload: { request_key: string; full_name: string; mobile: string; email?: string; date_of_birth?: string; product_id: string; customer_consent: boolean; form_data: Record<string, unknown> }) => apiRequest<PartnerReferral>("/referral-partners/me/referrals", { method: "POST", body: JSON.stringify(payload) });
 export const editReferral = (record: PartnerReferral) => apiRequest<PartnerReferral>(`/referral-partners/me/referrals/${record.id}`, { method: "PATCH", body: JSON.stringify({ version: record.version, form_data: record.form_data }) });
 export const referralAction = (record: PartnerReferral, action: string) => apiRequest<PartnerReferral>(`/referral-partners/me/referrals/${record.id}/action`, { method: "POST", body: JSON.stringify({ version: record.version, action }) });
 export async function uploadReferralDocument(id: string, documentType: string, side: string | null, file: File, password?: string, version?:number) {

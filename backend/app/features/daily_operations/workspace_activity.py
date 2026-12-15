@@ -37,6 +37,11 @@ async def commit(
             )
             if not updated:
                 raise ConflictError("This record changed. Reload before saving again.")
+            if updated.get("status") == "DISBURSE":
+                from app.features.referral_partner_management.daily_commission import post
+                from app.features.referral_partner_management.session_db import PartnerSessionDB
+
+                await post(PartnerSessionDB(db, session), updated, actor)
             await db.audit_logs.insert_one(
                 audit.model_dump(by_alias=True, exclude={"id"}), session=session
             )

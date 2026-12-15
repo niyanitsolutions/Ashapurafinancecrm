@@ -46,6 +46,7 @@ export function StaffAddCustomer({onCreated}: {onCreated:(id:string,canView?:boo
     <p className="mb-3 text-sm text-textSecondary">Without an explicit assignee, the saved automatic assignment settings apply. If assignment is disabled or no employee is eligible, the application stays unassigned for review.</p>
     <ProductSchemaForm fields={schema.fields} values={data} errors={errors} onChange={(key,value)=>setData(old=>({...old,[key]:value}))}/>
     <RepeatableGroupsForm groups={schema.repeatable_groups || []} values={data} errors={errors} onChange={(key,value)=>setData(old=>({...old,[key]:value}))}/>
+    {!schema.fields.some(field => !field.hidden && ["date_of_birth", "dob"].includes(field.key)) && <FormField label="Customer Date of Birth" type="date" required value={String(profile.date_of_birth || "")} onChange={e=>setProfile(old=>({...old,date_of_birth:e.target.value}))}/>}
     <ApplicationProfileFields staff schema={schema} data={data} values={profile} onChange={(key,value)=>setProfile(old=>({...old,[key]:value}))}/>
     <p className="mb-3 text-sm text-textSecondary">Save a Draft, then review and upload documents in the existing application details. Submission is a separate action.</p>
     <Button type="submit" loading={busy}>Save Draft</Button>

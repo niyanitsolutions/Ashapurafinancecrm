@@ -70,6 +70,7 @@ class ManualReferral(BaseModel):
     email: EmailStr | None = None
     product_id: str
     customer_consent: bool
+    date_of_birth: str | None = None
     form_data: dict[str, Any] = Field(default_factory=dict)
 
     @field_validator("full_name")
@@ -288,6 +289,9 @@ class PartnerPortalService:
         return Application.model_validate(row)
 
     async def manual(self, payload: ManualReferral, actor):
+        from app.features.customer.assisted_pin import birth_date, initialize
+
+        dob = birth_date(payload.date_of_birth)
         if not payload.customer_consent:
             raise ValidationError("Confirm the customer's authorization before recording their details.")
         async with await self.db.client.start_session() as session, session.start_transaction():
@@ -309,10 +313,11 @@ class PartnerPortalService:
             if customer and normalized_name(customer.full_name) != normalized_name(payload.full_name):
                 raise ConflictError("This identity requires AFS review. No customer details were disclosed or changed.")
             if not customer:
-                customer = await canonical._create_customer_from_profile(CompleteProfileRequest(full_name=payload.full_name, email=payload.email), user, converted_from_lead_id=None)
+                customer = await canonical._create_customer_from_profile(CompleteProfileRequest(full_name=payload.full_name, email=payload.email, date_of_birth=dob), user, converted_from_lead_id=None)
             application = await service._create(actor, user, customer, payload.product_id, str(payload.request_key), {
                 "partner_id": str(partner["_id"]), "origin": "manual", "submission_mode": "partner_review_required", "customer_authorized": True,
             }, payload.form_data)
+            await initialize(bound, user.require_id(), customer.require_id(), dob or customer.date_of_birth, actor, application.require_id())
         return partner_application_view(application.model_dump(by_alias=True), include_form=True)
 
     async def link(self, payload: LinkRequest, actor):
@@ -460,7 +465,8 @@ class PartnerPortalService:
                 return partner_application_view(application.model_dump(by_alias=True), include_form=True)
             if application.version != payload.version:
                 raise ConflictError("Referral changed. Reload before submitting.")
-            if payload.action == "submit_to_afs" and attribution["state"] != "partner_review":
+            if (payload.action == "submit_to_afs" and attribution["state"] != "partner_review"
+                    and not (attribution.get("origin") == "manual" and attribution["state"] == "draft")):
                 raise ValidationError("Review the referral before submitting it to AFS.")
             changes = {"partner_attribution.state": "partner_review"}
             if payload.action == "submit_to_afs":

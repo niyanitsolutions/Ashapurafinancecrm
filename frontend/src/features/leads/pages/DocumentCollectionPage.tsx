@@ -160,7 +160,7 @@ export function DocumentCollectionPage() {
   const update = (key: string, value: string) => setDraft(old => ({ ...old, [key]: value }));
   const toggle = (id: string) => setSelected(old => { const next = new Set(old); if (next.has(id)) next.delete(id); else if (next.size < 100) next.add(id); return next; });
   return <TransferTools onTransferred={()=>setRevision(value=>value+1)}><section className="space-y-4 p-4 sm:p-6 lg:p-8">
-    <div className="flex flex-wrap items-center justify-between gap-3"><h2 className="text-xl font-semibold">Document Collection</h2>{can("leads:leads","create") && <div className="flex gap-3"><Button variant="secondary" onClick={() => setBulk(true)}>Bulk Upload</Button><Link className="rounded-lg bg-primary px-4 py-2 text-sm text-white" to="/leads/new">Create Lead</Link>{can("customer:customers","create") && can("customer:customers","view") && <Button onClick={()=>setAddingCustomer(true)}>+ Add Customer</Button>}</div>}</div>
+    <div className="flex flex-wrap items-center justify-between gap-3"><h2 className="text-xl font-semibold">Document Collection</h2>{can("leads:leads","create") && <div className="flex gap-3"><Button variant="secondary" onClick={() => setBulk(true)}>Bulk Upload</Button>{can("customer:customers","create") && can("customer:customers","view") && <Button onClick={()=>setAddingCustomer(true)}>+ Add Customer</Button>}</div>}</div>
     {bulk && <BulkUploadModal kind="leads" onClose={() => setBulk(false)} onImported={() => { setBulk(false); setRevision(v => v+1); }} />}
     <ErrorBanner message={error || optionsError} />
     {followupNotice && <p role="status" className="text-sm text-success">{followupNotice}</p>}

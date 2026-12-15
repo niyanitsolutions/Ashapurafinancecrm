@@ -18,12 +18,23 @@ from app.features.referral_partner_management.finance import (
     Tranche,
 )
 from app.features.referral_partner_management.kyc import audit, public_row
+from app.features.referral_partner_management.maintenance import RecoveryRequest, recover
 from app.features.referral_partner_management.portal_router import Owner, Page, Partner, Portal
 from app.features.referral_partner_management.session_db import PartnerRoute, PartnerSessionDB
 from app.utils.datetime import utc_now
 from app.utils.helpers import to_object_id
 
 router = APIRouter(tags=["partner_finance"], route_class=PartnerRoute)
+
+
+@router.post("/referral-partners/portal/commission-reconciliation")
+async def reconcile_commissions(payload: RecoveryRequest, svc: Portal, actor: Owner):
+    return ApiResponse.ok(await recover(svc.db, actor, payload))
+
+
+@router.post("/referral-partners/portal/assisted-pin-initialization")
+async def initialize_assisted_pins(payload: RecoveryRequest, svc: Portal, actor: Owner):
+    return ApiResponse.ok(await recover(svc.db, actor, payload, pins=True))
 
 
 @router.get("/referral-partners/portal/metrics")

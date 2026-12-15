@@ -86,6 +86,9 @@ async def create(service, payload, actor):
         schema,
         None,
     )
+    from app.features.customer.assisted_pin import birth_date
+
+    birth_date(details.date_of_birth)
     employee = await service._db.employees.find_one(
         {"user_id": actor.require_id(), "is_deleted": False, "status": "active"}
     )
@@ -176,6 +179,9 @@ async def create(service, payload, actor):
         await bound._db.applications.update_one(
             {"_id": ObjectId(app.require_id())}, {"$set": {"creation_key": key}}
         )
+        from app.features.customer.assisted_pin import initialize
+
+        await initialize(bound._db, user.require_id(), customer.require_id(), details.date_of_birth or customer.date_of_birth, actor, app.require_id())
         if initial_owner:
             app = await bound.assign_application(app.require_id(), initial_owner, actor)
         return await bound.update_application(

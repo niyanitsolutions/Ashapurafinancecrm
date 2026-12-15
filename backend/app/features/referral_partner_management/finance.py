@@ -267,7 +267,13 @@ class PartnerFinance:
         if not isinstance(self.db, PartnerSessionDB):
             raise TypeError("Commission posting requires the disbursement transaction.")
         attribution = await self.referral_attribution(application)
-        if application.status != "submitted" or case.current_status != "disbursed" or case.application_id != application.require_id() or application.is_deleted:
+        from app.features.referral_partner_management.daily_commission import (
+            confirmed as confirmed_daily_disbursement,
+        )
+
+        confirmed = next((item for item in (case.loan_details.partner_disbursements if case.loan_details else []) if item["event_id"] == event.get("event_id")), None)
+        daily_confirmed = await confirmed_daily_disbursement(self.db, application.require_id(), confirmed or {})
+        if application.status != "submitted" or (case.current_status != "disbursed" and not daily_confirmed) or case.application_id != application.require_id() or application.is_deleted:
             return
         if not attribution:
             if application.partner_attribution and any(item["event_id"] == event.get("event_id") for item in case.loan_details.partner_disbursements):
@@ -275,7 +281,6 @@ class PartnerFinance:
             return
         if not attribution.get("released_at") and attribution.get("origin") != "legacy_lead":
             return
-        confirmed = next((item for item in case.loan_details.partner_disbursements if item["event_id"] == event.get("event_id")), None)
         if not confirmed or any(confirmed.get(key) != event.get(key) for key in ("amount_minor", "partner_id", "referral_id")) or confirmed.get("partner_id") != attribution["partner_id"] or confirmed.get("referral_id") != attribution["referral_id"]:
             raise ValidationError("The confirmed disbursement event does not match this referral.")
         event = confirmed  # Use the stored event time/amount, never a caller-supplied snapshot.
@@ -285,6 +290,9 @@ class PartnerFinance:
         session = db.session
         existing = await db.commission_entries.find_one({"case_id": case.require_id(), "is_deleted": False})
         if existing and any(item["event_id"] == event["event_id"] for item in existing.get("postings", [])):
+            return
+        if existing and any(post.get("event_id", "").startswith("daily:") for post in existing.get("postings", [])) and not daily_confirmed:
+            await self.commission_exception(case, application, event, actor, "cross_channel_disbursement_requires_review", attribution["partner_id"])
             return
         rule = await self.matching_rule(attribution["partner_id"], application.product_id, ensure_utc(event["confirmed_at"]))
         if not rule and attribution["origin"] == "legacy_lead":
@@ -310,7 +318,7 @@ class PartnerFinance:
             rule = None
         if rule and basis == "approved_amount":
             try:
-                basis_amount = minor(case.loan_details.offered_amount)
+                basis_amount = event["approved_amount_minor"] if daily_confirmed else minor(case.loan_details.offered_amount)
             except ValidationError:
                 basis_amount = 0
             if basis_amount <= 0:
@@ -341,10 +349,14 @@ class PartnerFinance:
             amount = max(amount, minor(rule["minimum_amount"])) if amount else amount
         if rule.get("maximum_amount") is not None:
             amount = min(amount, minor(rule["maximum_amount"]))
+        try:
+            approved_snapshot = event["approved_amount_minor"] if daily_confirmed else minor(case.loan_details.offered_amount)
+        except ValidationError:
+            approved_snapshot = None
         posting = {"posting_id": str(uuid4()), "event_id": event["event_id"], "company_scope": "single_company",
                    "partner_id": attribution["partner_id"], "referral_id": attribution["referral_id"], "customer_id": application.customer_id,
                    "application_id": application.require_id(), "case_id": case.require_id(), "product_id": application.product_id,
-                   "eligible_amount_minor": event["amount_minor"], "amount_basis": basis, "calculation_amount_minor": basis_amount, "amount_minor": amount, "rate": str(rate),
+                   "eligible_amount_minor": event["amount_minor"], "approved_amount_minor": approved_snapshot, "amount_basis": basis, "calculation_amount_minor": basis_amount, "amount_minor": amount, "rate": str(rate),
                    "calculation_type": rule["calculation_type"], "rule_id": str(rule["_id"]), "rule_version": rule["rule_version"],
                    "confirmed_at": event["confirmed_at"], "calculated_at": utc_now(), "calculated_by": actor.require_id()}
         if existing:

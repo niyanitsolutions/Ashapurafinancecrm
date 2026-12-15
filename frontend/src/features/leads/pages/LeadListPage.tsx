@@ -1,3 +1,5 @@
+import { StaffAddCustomer } from "@/features/customer/pages/StaffAddCustomer";
+import { Modal } from "@/components/overlays/Modal";
 import { TransferTools, TransferRowAction } from "@/features/employee_transfers/TransferTools";
 import { DocumentCollectionPage } from "./DocumentCollectionPage";
 import { BulkUploadModal } from "@/features/bulk_import/BulkUploadModal";
@@ -139,6 +141,7 @@ function UngroupedLeadListPage({ tab }: { tab: LeadTab }) {
   const [assignmentIds, setAssignmentIds] = useState<string[] | null>(null);
   const [assignmentResult, setAssignmentResult] = useState<AssignmentResult | null>(null);
   const [showBulk, setShowBulk] = useState(false);
+  const [addingCustomer, setAddingCustomer] = useState(false);
   const canCreate = can("leads:leads", "create");
   const canView = can("leads:leads", "view");
   const canEdit = can("leads:leads", "edit");
@@ -324,6 +327,7 @@ function UngroupedLeadListPage({ tab }: { tab: LeadTab }) {
                   Export
                 </Button>
               )}
+              {(tab === "fresh" || tab === "my") && canCreate && can("customer:customers", "create") && can("customer:customers", "view") && <Button size="sm" onClick={() => setAddingCustomer(true)}>+ Add Customer</Button>}
               {canCreate && <Button variant="secondary" size="sm" onClick={() => setShowBulk(true)}>Bulk Upload</Button>}
               {canCreate && (
                 <Link
@@ -625,6 +629,7 @@ function UngroupedLeadListPage({ tab }: { tab: LeadTab }) {
         ) : (
           <UpdateStageModal lead={updateStageLead} onClose={() => setUpdateStageLead(null)} onChanged={refreshAfterAction} />
         ))}
+      {addingCustomer && <Modal open size="lg" title="Add Customer" onClose={() => setAddingCustomer(false)}><StaffAddCustomer onCreated={() => {setAddingCustomer(false); refreshAfterAction();}}/></Modal>}
       {del.dialog}
     </div>
     </TransferTools>
