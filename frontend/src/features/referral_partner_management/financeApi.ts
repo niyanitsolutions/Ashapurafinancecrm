@@ -1,14 +1,14 @@
 import { apiBlob, apiRequest, apiRequestRaw } from "@/shared/api/client";
 
 export interface FinancialRule {
-  id: string; label: string; partner_id: string | null; product_id: string | null;
+  id: string; label: string; partner_id: string | null; product_id: string | null; partner_name?:string; product_name?:string; amount_basis?:"approved_amount"|"disbursed_amount";
   calculation_type: "percentage" | "flat"; rate_or_amount: string; effective_from: string;
   effective_until: string | null; terms: string; status: string; rule_version: number; superseded_at?: string;
 }
-export interface Posting { posting_id: string; event_id: string; amount_minor: number; eligible_amount_minor: number; rate: string; rule_id: string; rule_version: number; calculated_at: string; application_id: string; product_id: string }
+export interface Posting { amount_basis?:"approved_amount"|"disbursed_amount"; calculation_amount_minor?:number; calculation_type?:string; posting_id: string; event_id: string; amount_minor: number; eligible_amount_minor: number; rate: string; rule_id: string; rule_version: number; calculated_at: string; application_id: string; product_id: string }
 export interface Payment { payment_id: string; amount_minor: number; reference: string; method: string; payment_date: string }
 export interface Ledger {
-  id: string; case_id: string; partner_id: string; version: number; portal_ledger?: boolean;
+  id: string; case_id: string; partner_id: string; version: number; partner_name?:string; product_name?:string; customer_name?:string; portal_ledger?: boolean;
   earned_minor?: number; approved_minor?: number; paid_minor?: number; on_hold?: boolean;
   commission_amount: number; status: string; postings?: Posting[]; payments?: Payment[];
   decisions?: { action: string; amount_minor: number; created_at: string; reason?: string }[];

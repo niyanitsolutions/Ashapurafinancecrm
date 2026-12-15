@@ -292,7 +292,16 @@ class ReferralPartnerManagementService:
 
     async def list_own_commission_entries(self, actor: User, *, status: str | None, skip: int, limit: int) -> tuple[list[CommissionEntry], int]:
         partner = await self.get_own_partner(actor)
-        return await self._entries.search_and_filter(partner_id=partner.require_id(), status=status, skip=skip, limit=limit, sort=[("created_at", -1)])
+        from app.features.referral_partner_management.finance import PartnerFinance
+
+        query = {"partner_id": partner.require_id(), "is_deleted": False}
+        if status:
+            query["status"] = status
+        entries = []
+        async for row in self._db.commission_entries.find(query).sort([("created_at", -1), ("_id", -1)]):
+            if await PartnerFinance(self._db).ledger_application(row):
+                entries.append(CommissionEntry.model_validate(row))
+        return entries[skip:skip + limit], len(entries)
 
     # ================================================================== external status mapping
 
@@ -422,6 +431,15 @@ class ReferralPartnerManagementService:
         mapping = await self._referral_leads.find_by_lead_id(application.lead_id)
         if mapping is None:
             return None  # not a referral-sourced lead — nothing to do
+        if case.case_type == CaseType.LOAN:
+            from app.features.referral_partner_management.finance import PartnerFinance
+
+            # Confirmed-event loans belong exclusively to the existing event ledger.
+            if case.loan_details and case.loan_details.partner_disbursements:
+                return None
+            trusted = await PartnerFinance(self._db).referral_attribution(application)
+            if not trusted or trusted["partner_id"] != mapping.partner_id:
+                return None
         if await self._entries.find_existing_for_case(case.require_id()):
             return None  # already created for this case
 

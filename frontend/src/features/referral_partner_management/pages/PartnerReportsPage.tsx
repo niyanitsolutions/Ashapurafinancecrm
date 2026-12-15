@@ -10,7 +10,7 @@ import { PartnerMetrics } from "../components/PartnerMetrics";
 import { money } from "../financeApi";
 
 interface ReferralReport { application_id: string; application_code: string; version: number; partner_id: string; partner_name: string; product_name: string; customer_name: string; origin: string; submission_mode: string; created_at: string; application_status: string; referral_status: string; case_id: string | null; eligible_disbursed_minor: number; earned_minor: number; approved_minor: number; paid_minor: number }
-interface Exception { id: string; kind: string; case_id: string; application_id: string; status: string; created_at: string }
+interface Exception { reason?:string; id: string; kind: string; case_id: string; application_id: string; status: string; created_at: string }
 interface ReferralGroup { id: string; name: string; referrals: number; disbursed_loans: number; eligible_disbursed_minor: number }
 export function PartnerReportsPage() {
   const [rows, setRows] = useState<ReferralReport[]>([]); const [exceptions, setExceptions] = useState<Exception[]>([]); const [page, setPage] = useState(1); const [exceptionPage, setExceptionPage] = useState(1); const [total, setTotal] = useState(0); const [exceptionTotal, setExceptionTotal] = useState(0);

@@ -38,6 +38,14 @@ async def portal_metrics(db, partner_id=None):
         elif state != "draft":
             counts["under_review"] += count
     financial = {"earned_minor": 0, "pending_approval_minor": 0, "payable_minor": 0, "paid_minor": 0, "adjustments_minor": 0, "eligible_disbursed_minor": 0}
+    from app.features.referral_partner_management.finance import PartnerFinance
+
+    finance = PartnerFinance(db)
+    valid_ids = []
+    async for ledger in db.commission_entries.find(ledger_query):
+        if await finance.ledger_application(ledger):
+            valid_ids.append(ledger["_id"])
+    ledger_query = {**ledger_query, "_id": {"$in": valid_ids}}
     projection = {"earned": {"$ifNull": ["$earned_minor", {"$multiply": ["$commission_amount", 100]}]},
                   "approved": {"$ifNull": ["$approved_minor", {"$cond": [{"$in": ["$status", ["approved", "paid"]]}, {"$multiply": ["$commission_amount", 100]}, 0]}]},
                   "paid": {"$ifNull": ["$paid_minor", {"$cond": [{"$eq": ["$status", "paid"]}, {"$multiply": ["$commission_amount", 100]}, 0]}]}, "on_hold": 1}
@@ -48,15 +56,23 @@ async def portal_metrics(db, partner_id=None):
         financial["adjustments_minor"] = row["amount"]
     # Financial base comes from confirmed Loan Case events, including events with
     # a missing rule. Summing ledger bases would omit those real disbursements.
-    pipeline = [{"$match": {"case_type": "loan", "is_deleted": False, "loan_details.partner_disbursements.partner_id": {"$exists": True}}},
-                {"$unwind": "$loan_details.partner_disbursements"},
-                *([{"$match": {"loan_details.partner_disbursements.partner_id": partner_id}}] if partner_id else []),
-                {"$group": {"_id": "$_id", "amount": {"$sum": "$loan_details.partner_disbursements.amount_minor"}}},
-                {"$group": {"_id": None, "amount": {"$sum": "$amount"}, "loans": {"$sum": 1}}}]
+    case_query = {"case_type": "loan", "is_deleted": False, "loan_details.partner_disbursements.partner_id": {"$exists": True}}
+    if partner_id:
+        case_query["loan_details.partner_disbursements.partner_id"] = partner_id
     counts["disbursed_loans"] = 0
-    async for row in db.application_workflows.aggregate(pipeline):
-        financial["eligible_disbursed_minor"] = row["amount"]
-        counts["disbursed_loans"] = row["loans"]
+    async for case in db.application_workflows.find(case_query):
+        application = await db.applications.find_one({"_id": to_object_id(case["application_id"])})
+        amount = 0
+        for event in (case.get("loan_details") or {}).get("partner_disbursements", []):
+            if not event.get("partner_id") or not event.get("referral_id"):
+                continue
+            if partner_id and event.get("partner_id") != partner_id:
+                continue
+            if await finance.referral_attribution(application, partner_id=event.get("partner_id"), referral_id=event.get("referral_id")):
+                amount += event["amount_minor"]
+        if amount:
+            financial["eligible_disbursed_minor"] += amount
+            counts["disbursed_loans"] += 1
     result = {**counts, **financial}
     result["canonical_referrals"] = counts["total_referrals"]
     result["historical_referral_leads"] = await db.referral_leads.count_documents({"is_deleted": False, **({"partner_id": partner_id} if partner_id else {})})

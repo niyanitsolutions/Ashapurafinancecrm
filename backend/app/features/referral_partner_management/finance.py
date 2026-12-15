@@ -35,6 +35,7 @@ class FinancialRule(BaseModel):
     label: str = Field(min_length=1, max_length=200)
     partner_id: str | None = None
     product_id: str | None = None
+    amount_basis: Literal["approved_amount", "disbursed_amount"] = "disbursed_amount"
     calculation_type: Literal["percentage", "flat"] = "percentage"
     rate_or_amount: Decimal = Field(gt=0, max_digits=16, decimal_places=4)
     fixed_contract_approved: bool = False
@@ -121,7 +122,9 @@ class PartnerFinance:
             await db.partner_financial_fences.update_one({"_id": "rules"}, {"$inc": {"revision": 1}}, upsert=True)
             existing = await db.commission_rules.find_one({"portal_rule": True, "request_key": str(payload.request_key)})
             if existing:
-                if existing.get("request_fingerprint") != fingerprint:
+                legacy_fingerprint = hashlib.sha256(json.dumps(payload.model_dump(mode="json", exclude={"request_key", "amount_basis"}), sort_keys=True).encode()).hexdigest()
+                legacy_retry = "amount_basis" not in existing and payload.amount_basis == "disbursed_amount" and existing.get("request_fingerprint") == legacy_fingerprint
+                if existing.get("request_fingerprint") != fingerprint and not legacy_retry:
                     raise ConflictError("This rule request key already has different terms.")
                 return public_row(existing)
             if payload.partner_id and not await db.referral_partners.find_one({"_id": to_object_id(payload.partner_id), "is_deleted": False}):
@@ -151,7 +154,7 @@ class PartnerFinance:
             data = payload.model_dump(mode="json", exclude={"request_key"})
             row = {**data, "_id": ObjectId(), "request_key": str(payload.request_key), "request_fingerprint": fingerprint, "portal_rule": True,
                    "effective_from": start, "effective_until": payload.effective_until,
-                   "product_category": "loan", "trigger_event": "loan_disbursed", "calculation_base": "actual_eligible_disbursed",
+                   "product_category": "loan", "trigger_event": "loan_disbursed", "calculation_base": "approved_amount" if payload.amount_basis == "approved_amount" else "actual_eligible_disbursed",
                    "rate_or_amount": str(payload.rate_or_amount), "rule_version": previous.get("rule_version", 1) + 1 if previous else 1,
                    "created_at": utc_now(), "updated_at": utc_now(), "created_by": actor.require_id(), "is_deleted": False, "version": 1}
             await db.commission_rules.insert_one(row)
@@ -170,15 +173,112 @@ class PartnerFinance:
             return None  # corrupt/conflicting configuration is an exception, never arbitrary money
         return valid[0]
 
+    async def referral_attribution(self, application, *, partner_id=None, referral_id=None):
+        """Finance-only provenance check. Acquisition labels never grant attribution."""
+        row = application.model_dump(by_alias=True) if hasattr(application, "model_dump") else application
+        if not row:
+            return None
+        aid = str(row.get("_id") or row.get("id"))
+        attribution = row.get("partner_attribution")
+        if not attribution and row.get("lead_id"):
+            mapping = await self.db.referral_leads.find_one({"lead_id": row["lead_id"], "is_deleted": False})
+            if mapping:
+                attribution = {"partner_id": mapping.get("partner_id"), "referral_id": "legacy:" + str(mapping["_id"]), "origin": "legacy_lead"}
+        if not attribution:
+            return None
+        target = partner_id or attribution.get("partner_id")
+        if not ObjectId.is_valid(target) or not await self.db.referral_partners.find_one({"_id": ObjectId(target)}):
+            return None
+        rid = referral_id or attribution.get("referral_id")
+        if not rid or rid != attribution.get("referral_id"):
+            return None
+        if attribution.get("origin") == "legacy_lead":
+            mapping = await self.db.referral_leads.find_one({"lead_id": row.get("lead_id"), "partner_id": target, "is_deleted": False})
+            if not mapping or rid != "legacy:" + str(mapping["_id"]):
+                return None
+        elif attribution.get("origin") in {"link", "manual"}:
+            proof = await self.db.audit_logs.find_one({"event_type": "partner_referral_created", "metadata.application_id": aid, "metadata.referral_id": rid, "metadata.origin": attribution["origin"]})
+            if not proof:
+                return None
+            original_partner = proof.get("metadata", {}).get("partner_id")
+            if not ObjectId.is_valid(original_partner):
+                return None
+            if target != original_partner:
+                correction = await self.db.audit_logs.find_one({"event_type": "partner_attribution_corrected", "metadata.application_id": aid, "metadata.new_partner_id": target, "metadata.previous.referral_id": rid, "metadata.customer_authorization_confirmed": True})
+                if not correction:
+                    return None
+            if attribution["origin"] == "link":
+                link_id = attribution.get("link_id")
+                if not ObjectId.is_valid(link_id) or not await self.db.partner_customer_links.find_one({"_id": ObjectId(link_id), "partner_id": original_partner, "product_id": row.get("product_id")}):
+                    return None
+            elif attribution.get("customer_authorized") is not True:
+                return None
+        else:
+            return None
+        return {**attribution, "partner_id": target, "referral_id": rid}
+
+    async def ledger_application(self, row):
+        if not ObjectId.is_valid(row.get("partner_id")):
+            return None
+        case = await self.db.application_workflows.find_one({"_id": to_object_id(row["case_id"])}) if ObjectId.is_valid(row.get("case_id")) else None
+        if not case or not ObjectId.is_valid(case.get("application_id")):
+            return None
+        application = await self.db.applications.find_one({"_id": ObjectId(case["application_id"])})
+        if not application:
+            return None
+        postings = row.get("postings", [])
+        if row.get("portal_ledger") and (not postings or any(post.get("partner_id") != row["partner_id"] or post.get("application_id") != str(application["_id"]) or post.get("product_id") != application["product_id"] for post in postings)):
+            return None
+        if row.get("portal_ledger"):
+            events = {event["event_id"]: event for event in (case.get("loan_details") or {}).get("partner_disbursements", [])}
+            for post in postings:
+                event = events.get(post.get("event_id"))
+                if not event or not post.get("referral_id") or post["referral_id"] != event.get("referral_id") or post["partner_id"] != event.get("partner_id") or post.get("eligible_amount_minor") != event.get("amount_minor"):
+                    return None
+        if not await self.referral_attribution(application, partner_id=row["partner_id"], referral_id=postings[0].get("referral_id") if postings else None):
+            return None
+        return application
+
+    async def display_context(self, row, application=None):
+        result = public_row(row)
+        product_id = application.get("product_id") if application else row.get("product_id")
+        partner = await self.db.referral_partners.find_one({"_id": ObjectId(row["partner_id"])}, {"full_name": 1}) if ObjectId.is_valid(row.get("partner_id")) else None
+        product = await self.db.loan_products.find_one({"_id": ObjectId(product_id)}, {"name": 1}) if ObjectId.is_valid(product_id) else None
+        result.update(partner_name=partner.get("full_name", "Unavailable Partner") if partner else "All Partners" if row.get("partner_id") is None else "Unavailable Partner",
+                      product_name=product.get("name", "Unavailable product") if product else "All loan products" if product_id is None else "Unavailable product")
+        if application:
+            customer_id = application.get("customer_id")
+            customer = await self.db.customers.find_one({"_id": ObjectId(customer_id)}, {"full_name": 1}) if ObjectId.is_valid(customer_id) else None
+            result.update(application_id=str(application["_id"]), customer_name=(customer or {}).get("full_name", "Profile not submitted"), referral_classification="partner")
+        return result
+
+    async def commission_exception(self, case, application, event, actor, reason, partner_id=None):
+        db = self.db
+        data = {"_id": event["event_id"], "kind": "commission_rule_or_attribution", "reason": reason, "case_id": case.require_id(), "application_id": application.require_id(), "partner_id": partner_id, "event_id": event["event_id"], "status": "open", "created_at": utc_now(), "is_deleted": False}
+        result = await db.partner_exceptions.update_one({"_id": event["event_id"]}, {"$setOnInsert": data}, upsert=True)
+        if result.upserted_id:
+            owners = await db.users.find({"role": "owner", "status": "active", "is_deleted": False}, {"_id": 1}).to_list(None)
+            for owner in owners:
+                await notify(db, db.session, str(owner["_id"]), "Partner commission requires review", reason.replace("_", " "), partner_id or application.require_id())
+            await audit(db, db.session, actor, "partner_commission_exception", event_id=event["event_id"], case_id=case.require_id(), reason=reason)
+
     async def post_disbursement(self, case, application, event, actor):
         """Requires a bound transaction and a confirmed event on this Loan Case."""
         if not isinstance(self.db, PartnerSessionDB):
             raise TypeError("Commission posting requires the disbursement transaction.")
-        attribution = application.partner_attribution
-        if not attribution or (not attribution.get("released_at") and attribution.get("origin") != "legacy_lead"):
+        attribution = await self.referral_attribution(application)
+        if application.status != "submitted" or case.current_status != "disbursed" or case.application_id != application.require_id() or application.is_deleted:
             return
-        if not any(item["event_id"] == event["event_id"] for item in case.loan_details.partner_disbursements):
-            raise ValidationError("The confirmed disbursement event is missing from the Loan Case.")
+        if not attribution:
+            if application.partner_attribution and any(item["event_id"] == event.get("event_id") for item in case.loan_details.partner_disbursements):
+                await self.commission_exception(case, application, event, actor, "invalid_referral_attribution")
+            return
+        if not attribution.get("released_at") and attribution.get("origin") != "legacy_lead":
+            return
+        confirmed = next((item for item in case.loan_details.partner_disbursements if item["event_id"] == event.get("event_id")), None)
+        if not confirmed or any(confirmed.get(key) != event.get(key) for key in ("amount_minor", "partner_id", "referral_id")) or confirmed.get("partner_id") != attribution["partner_id"] or confirmed.get("referral_id") != attribution["referral_id"]:
+            raise ValidationError("The confirmed disbursement event does not match this referral.")
+        event = confirmed  # Use the stored event time/amount, never a caller-supplied snapshot.
         if event["amount_minor"] <= 0:
             raise ValidationError("Eligible disbursement must be positive.")
         db = self.db
@@ -192,7 +292,7 @@ class PartnerFinance:
             # category-wide legacy rates for newly-created Portal referrals.
             legacy = await db.commission_rules.find({"portal_rule": {"$ne": True}, "status": "active", "is_deleted": False,
                 "partner_id": {"$in": [attribution["partner_id"], None]}, "product_category": {"$in": ["loan", None]},
-                "trigger_event": "loan_disbursed", "created_at": {"$lte": event["confirmed_at"]}}).to_list(None)
+                "product_id": {"$in": [application.product_id, None]}, "trigger_event": "loan_disbursed", "created_at": {"$lte": event["confirmed_at"]}}).to_list(None)
             legacy.sort(key=lambda item: (item.get("partner_id") is None, item.get("product_category") is None))
             if legacy:
                 rank = (legacy[0].get("partner_id") is None, legacy[0].get("product_category") is None)
@@ -202,21 +302,38 @@ class PartnerFinance:
                 valid_rate = legacy_rate.is_finite() and legacy_rate > 0 and (legacy_rate <= 100 if contract["calculation_type"] == "percentage" else legacy_rate <= 1000000000000)
                 if unambiguous and valid_rate and (contract["calculation_type"] == "percentage" or contract.get("fixed_contract_approved") is True):
                     rule = {**contract, "rate_or_amount": str(contract["rate_or_amount"]), "rule_version": contract.get("version", 1)}
+        basis = rule.get("amount_basis", "disbursed_amount") if rule else "disbursed_amount"
+        basis_amount = event["amount_minor"]
+        reason = "missing_or_conflicting_rule"
+        if rule and basis not in {"approved_amount", "disbursed_amount"}:
+            reason = "unsupported_amount_basis"
+            rule = None
+        if rule and basis == "approved_amount":
+            try:
+                basis_amount = minor(case.loan_details.offered_amount)
+            except ValidationError:
+                basis_amount = 0
+            if basis_amount <= 0:
+                reason = "approved_amount_unavailable"
+                rule = None
+            elif existing and any(post.get("amount_basis", "disbursed_amount") != basis for post in existing.get("postings", [])):
+                reason = "amount_basis_change_requires_review"
+                rule = None
+            elif existing and any(post.get("amount_basis") == "approved_amount" for post in existing.get("postings", [])):
+                basis_amount = 0  # Approval basis is earned once, not once per tranche.
+        elif rule and existing and any(post.get("amount_basis", "disbursed_amount") != basis for post in existing.get("postings", [])):
+            reason = "amount_basis_change_requires_review"
+            rule = None
         if not rule or (existing and not existing.get("portal_ledger")) or (existing and existing["partner_id"] != attribution["partner_id"]):
-            exception = {"_id": event["event_id"], "kind": "commission_rule_or_attribution", "case_id": case.require_id(), "application_id": application.require_id(), "partner_id": attribution["partner_id"], "event_id": event["event_id"], "status": "open", "created_at": utc_now(), "is_deleted": False}
-            result = await db.partner_exceptions.update_one({"_id": event["event_id"]}, {"$setOnInsert": exception}, upsert=True)
-            if result.upserted_id:
-                partner = await db.referral_partners.find_one({"_id": to_object_id(attribution["partner_id"])})
-                if partner:
-                    await notify(db, session, partner["user_id"], "Confirmed loan disbursement recorded", "The loan was disbursed. Its commission requires Owner rule or attribution review; no commission amount has been invented.", attribution["partner_id"])
-                owners = await db.users.find({"role": "owner", "status": "active", "is_deleted": False}, {"_id": 1}).to_list(None)
-                for owner in owners:
-                    await notify(db, session, str(owner["_id"]), "Partner commission requires review", "A confirmed disbursement has no unambiguous eligible rule or attribution.", attribution["partner_id"])
-                await audit(db, session, actor, "partner_commission_exception", event_id=event["event_id"], case_id=case.require_id())
+            if existing and existing["partner_id"] != attribution["partner_id"]:
+                reason = "existing_ledger_partner_mismatch"
+            elif existing and not existing.get("portal_ledger"):
+                reason = "historical_ledger_requires_review"
+            await self.commission_exception(case, application, event, actor, reason, attribution["partner_id"])
             return
         rate = Decimal(rule["rate_or_amount"])
         if rule["calculation_type"] == "percentage":
-            amount = int((Decimal(event["amount_minor"]) * rate / 100).quantize(Decimal(1), rounding=ROUND_HALF_UP))
+            amount = int((Decimal(basis_amount) * rate / 100).quantize(Decimal(1), rounding=ROUND_HALF_UP))
         else:
             # Fixed contractual commission is earned once per case, not per tranche.
             amount = 0 if existing and any(p["calculation_type"] == "flat" for p in existing["postings"]) else minor(rate)
@@ -227,7 +344,7 @@ class PartnerFinance:
         posting = {"posting_id": str(uuid4()), "event_id": event["event_id"], "company_scope": "single_company",
                    "partner_id": attribution["partner_id"], "referral_id": attribution["referral_id"], "customer_id": application.customer_id,
                    "application_id": application.require_id(), "case_id": case.require_id(), "product_id": application.product_id,
-                   "eligible_amount_minor": event["amount_minor"], "amount_minor": amount, "rate": str(rate),
+                   "eligible_amount_minor": event["amount_minor"], "amount_basis": basis, "calculation_amount_minor": basis_amount, "amount_minor": amount, "rate": str(rate),
                    "calculation_type": rule["calculation_type"], "rule_id": str(rule["_id"]), "rule_version": rule["rule_version"],
                    "confirmed_at": event["confirmed_at"], "calculated_at": utc_now(), "calculated_by": actor.require_id()}
         if existing:
@@ -237,7 +354,7 @@ class PartnerFinance:
         else:
             await db.commission_entries.insert_one({"partner_id": attribution["partner_id"], "lead_id": application.lead_id or "", "case_id": case.require_id(), "case_type": "loan",
                 "rule_id": str(rule["_id"]), "calculation_type": rule["calculation_type"], "rate_or_amount": float(rate),
-                "base_amount": event["amount_minor"] / 100, "commission_amount": amount / 100, "status": "pending",
+                "base_amount": basis_amount / 100, "commission_amount": amount / 100, "status": "pending",
                 "portal_ledger": True, "postings": [posting], "decisions": [], "payments": [], "earned_minor": amount,
                 "approved_minor": 0, "paid_minor": 0, "on_hold": False, "created_at": utc_now(), "updated_at": utc_now(), "is_deleted": False, "version": 1})
         partner = await db.referral_partners.find_one({"_id": to_object_id(attribution["partner_id"])})

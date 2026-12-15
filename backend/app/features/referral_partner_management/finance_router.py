@@ -97,7 +97,7 @@ async def owner_rules(svc: Portal, actor: Owner, page: Page):
     query = {"portal_rule": True, "is_deleted": False}
     total = await svc.db.commission_rules.count_documents(query)
     rows = await svc.db.commission_rules.find(query).sort("created_at", -1).skip(page.skip).limit(page.page_size).to_list(page.page_size)
-    return ApiResponse.ok([public_row(row) for row in rows], meta=ResponseMeta(pagination=page.build_meta(total)))
+    return ApiResponse.ok([await PartnerFinance(svc.db).display_context(row) for row in rows], meta=ResponseMeta(pagination=page.build_meta(total)))
 
 
 @router.get("/referral-partners/me/financial-rules")
@@ -111,16 +111,21 @@ async def own_rules(svc: Portal, actor: Partner, page: Page):
     total = await svc.db.commission_rules.count_documents(query)
     rows = await svc.db.commission_rules.find(query, {"created_by": 0, "updated_by": 0, "request_key": 0}).sort("effective_from", -1).skip(page.skip).limit(page.page_size).to_list(page.page_size)
     boundaries = {row["rule_id"]: row["ends_at"] async for row in svc.db.partner_rule_supersessions.find({"rule_id": {"$in": [str(row["_id"]) for row in rows]}})}
-    return ApiResponse.ok([{**public_row(row), "superseded_at": boundaries.get(str(row["_id"]))} for row in rows], meta=ResponseMeta(pagination=page.build_meta(total)))
+    return ApiResponse.ok([{**await PartnerFinance(svc.db).display_context(row), "superseded_at": boundaries.get(str(row["_id"]))} for row in rows], meta=ResponseMeta(pagination=page.build_meta(total)))
 
 
 async def ledger_page(svc, page, partner_id=None):
     query = {"is_deleted": False}
     if partner_id:
         query["partner_id"] = partner_id
-    total = await svc.db.commission_entries.count_documents(query)
-    rows = await svc.db.commission_entries.find(query).sort("created_at", -1).skip(page.skip).limit(page.page_size).to_list(page.page_size)
-    return rows, total
+    # Filter before slicing so totals/pagination cannot include unrelated business.
+    rows = []
+    finance = PartnerFinance(svc.db)
+    async for row in svc.db.commission_entries.find(query).sort([("created_at", -1), ("_id", -1)]):
+        application = await finance.ledger_application(row)
+        if application:
+            rows.append(await finance.display_context(row, application))
+    return rows[page.skip:page.skip + page.page_size], len(rows)
 
 
 @router.get("/referral-partners/portal/ledger")
@@ -220,7 +225,7 @@ async def own_statement(entry_id: str, svc: Portal, actor: Partner):
 
     partner = await PartnerKycService(svc.db).partner(actor)
     row = await svc.db.commission_entries.find_one({"_id": to_object_id(entry_id), "partner_id": str(partner["_id"]), "is_deleted": False})
-    if not row:
+    if not row or not await PartnerFinance(svc.db).ledger_application(row):
         raise NotFoundError("Commission statement not found.")
     # Match the CRM's CSV export format, with formula-safe user references.
     import csv

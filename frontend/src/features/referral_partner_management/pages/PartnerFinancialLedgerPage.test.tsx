@@ -55,3 +55,9 @@ describe("Event-based Partner ledger", () => {
     expect(body.confirmed).toBe(true);
   });
 });
+
+it("shows customer/product names and the immutable calculation basis",async()=>{
+ mocks.ledger.mockResolvedValue({data:[{...entry,partner_name:"P1",customer_name:"Customer One",product_name:"Personal Loan",postings:[{...entry.postings[0],amount_basis:"approved_amount",calculation_amount_minor:50000000,eligible_amount_minor:40000000,rate:"1",amount_minor:500000}]}]});
+ render(<MemoryRouter><PartnerFinancialLedgerPage owner/></MemoryRouter>);await screen.findByText("Partner: P1");expect(screen.getByText("Customer: Customer One | Product: Personal Loan")).toBeVisible();await userEvent.click(screen.getByText("Disbursement events and immutable calculation snapshots"));expect(screen.getByText(/Approved Amount/)).toHaveTextContent("1%");expect(screen.queryByText(/Product product-1/)).not.toBeInTheDocument();
+});
+it("handles unavailable product relationships without exposing an internal ID",async()=>{render(<MemoryRouter><PartnerFinancialLedgerPage/></MemoryRouter>);await screen.findByText(/Product: Unavailable product/);expect(screen.queryByText(/Product product-1/)).not.toBeInTheDocument();});
