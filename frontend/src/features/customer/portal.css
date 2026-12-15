@@ -107,3 +107,11 @@
   .portal-header-actions > .relative { position: static; }
   .portal-header-actions > .relative > div.absolute { right: 16px; top: 65px; width: calc(100vw - 32px); }
 }
+
+/* Customer auth feedback only; internal staff form presentation is unchanged. */
+:is(.customer-pin-panel,.customer-auth,.customer-auth-feedback) .auth-error,
+:is(.customer-pin-panel,.customer-auth,.customer-auth-feedback) .auth-field-error {
+  color: #991b1b; background: #fef2f2; border: 1px solid #fca5a5;
+  border-radius: 10px; padding: 12px 14px; font-size: 14px; line-height: 1.6;
+  overflow-wrap: anywhere; opacity: 1; animation: none;
+}

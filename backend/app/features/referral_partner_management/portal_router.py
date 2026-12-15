@@ -28,6 +28,7 @@ from app.features.referral_partner_management.kyc_schemas import (
 from app.features.referral_partner_management.portal_service import (
     AttributionCorrection,
     LinkClaim,
+    LinkLifecycle,
     LinkRequest,
     ManualReferral,
     PartnerPortalService,
@@ -187,10 +188,13 @@ async def create_customer_link(payload: LinkRequest, svc: Portal, actor: Partner
 @router.get("/referral-partners/me/customer-links")
 async def own_customer_links(svc: Portal, actor: Partner, page: Page):
     partner = await PartnerKycService(svc.db).partner(actor)
-    query = {"partner_id": str(partner["_id"]), "is_deleted": False}
+    query = {"partner_id": str(partner["_id"])}
     total = await svc.db.partner_customer_links.count_documents(query)
-    rows = await svc.db.partner_customer_links.find(query, {"token_hash": 0}).sort("created_at", -1).skip(page.skip).limit(page.page_size).to_list(page.page_size)
-    return ApiResponse.ok([public_row(row) for row in rows], meta=ResponseMeta(pagination=page.build_meta(total)))
+    rows = await svc.db.partner_customer_links.find(query).sort([("created_at", -1), ("_id", -1)]).skip(page.skip).limit(page.page_size).to_list(page.page_size)
+    from bson import ObjectId
+    ids = [ObjectId(row["product_id"]) for row in rows if ObjectId.is_valid(row.get("product_id"))]
+    products = {str(product["_id"]): product["name"] async for product in svc.db.loan_products.find({"_id": {"$in": ids}}, {"name": 1})}
+    return ApiResponse.ok([{**svc.link_view(row), "product_name": products.get(row["product_id"], "Unavailable product")} for row in rows], meta=ResponseMeta(pagination=page.build_meta(total)))
 
 
 @router.post("/referral-partners/portal/customer-links/{link_id}/revoke")
@@ -375,3 +379,16 @@ async def referral_document_history(application_id: str, document_type_id: str, 
 @router.post("/referral-partners/me/referrals/{application_id}/document-not-available/{document_type_id}")
 async def referral_document_not_available(application_id: str, document_type_id: str, payload: dict, svc: Portal, actor: Partner):
     return ApiResponse.ok(await svc.not_available(application_id, document_type_id, actor, payload.get("version")))
+
+
+@router.post("/referral-partners/me/customer-links/{link_id}/action")
+async def manage_customer_link(link_id: str, payload: LinkLifecycle, svc: Portal, actor: Partner):
+    from pymongo.errors import OperationFailure
+
+    from app.core.exceptions import ConflictError
+    try:
+        return ApiResponse.ok(await svc.manage_link(link_id, payload, actor))
+    except OperationFailure as exc:
+        if exc.has_error_label("TransientTransactionError"):
+            raise ConflictError("Link changed concurrently. Refresh and retry.") from None
+        raise

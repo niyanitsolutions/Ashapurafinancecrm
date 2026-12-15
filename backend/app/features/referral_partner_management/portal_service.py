@@ -37,6 +37,7 @@ from app.features.referral_partner_management.kyc import (
     public_row,
 )
 from app.features.referral_partner_management.session_db import PartnerSessionDB
+from app.security.encryption import decrypt, encrypt
 from app.security.password import hash_password
 from app.services.storage.client import get_s3_client
 from app.shared.customer_identity import normalized_name
@@ -92,6 +93,12 @@ class ReferralAction(BaseModel):
 
 class LinkRequest(BaseModel):
     product_id: str
+
+
+class LinkLifecycle(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    action: Literal["expire", "reactivate", "delete"]
+    version: int = Field(ge=0)
 
 
 class LinkClaim(BaseModel):
@@ -312,23 +319,69 @@ class PartnerPortalService:
         token = secrets.token_urlsafe(32)
         async with await self.db.client.start_session() as session, session.start_transaction():
             partner = await PartnerPortalService(PartnerSessionDB(self.db, session), self.redis).eligible(actor, payload.product_id)
-            row = {"partner_id": str(partner["_id"]), "product_id": payload.product_id, "token_hash": token_digest(token), "submission_mode": partner.get("submission_mode", "partner_review_required"), "created_at": utc_now(), "expires_at": utc_now() + timedelta(days=partner.get("link_lifetime_days", 7)), "status": "active", "used_by": None, "application_id": None, "is_deleted": False}
+            row = {"partner_id": str(partner["_id"]), "product_id": payload.product_id, "token_hash": token_digest(token), "token_encrypted": encrypt(token), "lifecycle_version": 0, "submission_mode": partner.get("submission_mode", "partner_review_required"), "created_at": utc_now(), "expires_at": utc_now() + timedelta(days=partner.get("link_lifetime_days", 7)), "status": "active", "used_by": None, "application_id": None, "is_deleted": False}
             result = await self.db.partner_customer_links.insert_one(row, session=session)
             await audit(self.db, session, actor, "partner_link_created", partner_id=row["partner_id"], link_id=str(result.inserted_id), product_id=payload.product_id, submission_mode=row["submission_mode"])
-        return {**public_row(row, exclude={"token_hash"}), "path": f"/partner-apply/{token}"}
+        return self.link_view(await self.db.partner_customer_links.find_one({"_id": result.inserted_id}))
+
+    def link_view(self, row):
+        result = public_row(row, exclude={"token_hash", "token_encrypted", "used_by", "application_id"})
+        result["lifecycle_version"] = row.get("lifecycle_version", 0)
+        result["status"] = ("deleted" if row.get("is_deleted") else "expired" if ensure_utc(row["expires_at"]) <= utc_now() or row["status"] == "expired" else "inactive" if row["status"] == "revoked" else "active" if row["status"] in {"active", "used"} else "inactive")
+        result["path"] = None
+        if row.get("token_encrypted") and not row.get("is_deleted"):
+            try:
+                token = decrypt(row["token_encrypted"])
+                if token_digest(token) == row["token_hash"]:
+                    result["path"] = "/partner-apply/" + token
+            except Exception:  # noqa: BLE001 - malformed optional recovery metadata must not expose secrets
+                result["path"] = None
+        return result
+
+    async def manage_link(self, link_id, payload, actor):
+        async with await self.db.client.start_session() as session, session.start_transaction():
+            bound = PartnerSessionDB(self.db, session)
+            service = PartnerPortalService(bound, self.redis)
+            partner = await service.eligible(actor)
+            row = await bound.partner_customer_links.find_one({"_id": to_object_id(link_id), "partner_id": str(partner["_id"])})
+            if not row:
+                raise NotFoundError("Referral link not found.")
+            if row.get("lifecycle_version", 0) != payload.version:
+                raise ConflictError("Link changed. Refresh before trying again.")
+            if row.get("is_deleted"):
+                if payload.action == "delete":
+                    return service.link_view(row)
+                raise ConflictError("Deleted links cannot be reactivated. Generate a new link.")
+            if row["status"] == "revoked" and payload.action != "delete":
+                raise ConflictError("This link was revoked by the Owner and cannot be changed here.")
+            if payload.action == "reactivate":
+                await service.eligible(actor, row["product_id"])
+                if ensure_utc(row["expires_at"]) <= utc_now():
+                    raise ConflictError("The original validity period has ended. Generate a new link.")
+                status = "active"
+            else:
+                status = "deleted" if payload.action == "delete" else "expired"
+            updates = {"status": status, "updated_at": utc_now(), "updated_by": actor.require_id()}
+            if payload.action == "delete":
+                updates.update(is_deleted=True, deleted_at=utc_now(), deleted_by=actor.require_id())
+            row = await bound.partner_customer_links.find_one_and_update({"_id": row["_id"]}, {"$set": updates, "$inc": {"lifecycle_version": 1}}, return_document=ReturnDocument.AFTER)
+            await audit(bound, session, actor, "partner_link_" + payload.action, link_id=link_id, partner_id=str(partner["_id"]))
+            return service.link_view(row)
 
     async def load_link(self, token):
-        if len(token) > 100:
-            raise NotFoundError("Referral link is unavailable.")
-        row = await self.db.partner_customer_links.find_one({"token_hash": token_digest(token), "is_deleted": False})
-        if not row or row["status"] == "revoked" or ensure_utc(row["expires_at"]) <= utc_now():
+        if not token or len(token) > 100:
             raise NotFoundError("Referral link is unavailable or expired.")
-        partner = await self.db.referral_partners.find_one({"_id": to_object_id(row["partner_id"]), "approval_status": "active", "kyc_status": "approved", "is_deleted": False})
+        row = await self.db.partner_customer_links.find_one({"token_hash": token_digest(token), "is_deleted": False})
+        if not row or row["status"] not in {"active", "used"} or ensure_utc(row["expires_at"]) <= utc_now():
+            raise NotFoundError("Referral link is unavailable or expired.")
+        partner = await self.db.referral_partners.find_one({"_id": to_object_id(row["partner_id"]), "is_deleted": False})
         if not partner:
-            raise NotFoundError("Referral link is unavailable.")
-        state = await self.db.partner_kyc.find_one({"partner_id": row["partner_id"], "status": "approved"})
-        if not state or state.get("retention_until") and ensure_utc(state["retention_until"]) <= utc_now():
-            raise NotFoundError("Referral link is unavailable.")
+            raise NotFoundError("Referral link is unavailable or expired.")
+        try:
+            user = await UserRepository(self.db).find_by_id(partner["user_id"])
+            await self.eligible(user, row["product_id"], reserve=False)
+        except (ForbiddenError, ValidationError, NotFoundError):
+            raise NotFoundError("Referral link is unavailable or expired.") from None
         return row
 
     async def claim(self, token, payload: LinkClaim, actor):
@@ -340,19 +393,19 @@ class PartnerPortalService:
             bound = PartnerSessionDB(self.db, session)
             service = PartnerPortalService(bound, self.redis)
             row = await service.load_link(token)
-            if row["used_by"] and row["used_by"] != actor.require_id():
-                raise ConflictError("This link has already been used.")
-            if row["application_id"]:
-                return {"application_id": row["application_id"]}
             partner_row = await bound.referral_partners.find_one({"_id": to_object_id(row["partner_id"])})
             partner_user = await UserRepository(bound).find_by_id(partner_row["user_id"])
             await service.eligible(partner_user, row["product_id"])
+            # A shared write fence serializes claims against expiry/deletion.
+            await bound.partner_customer_links.update_one({"_id": row["_id"]}, {"$inc": {"claim_revision": 1}, "$set": {"last_used_at": utc_now()}})
+            existing = await bound.applications.find_one({"user_id": actor.require_id(), "is_deleted": False, "product_id": row["product_id"], "partner_attribution.partner_id": row["partner_id"], "partner_attribution.link_id": str(row["_id"])}, sort=[("created_at", -1)])
+            if existing:
+                return {"application_id": str(existing["_id"])}
             canonical = CustomerService(bound, self.redis)
             customer = await canonical.get_own_customer(actor)
             application = await service._create(actor, actor, customer, row["product_id"], str(payload.request_key), {"partner_id": row["partner_id"], "origin": "link", "link_id": str(row["_id"]), "submission_mode": row["submission_mode"]}, {})
-            result = await bound.partner_customer_links.update_one({"_id": row["_id"], "used_by": None, "status": "active"}, {"$set": {"used_by": actor.require_id(), "application_id": application.require_id(), "status": "used", "used_at": utc_now()}})
-            if result.modified_count != 1:
-                raise ConflictError("Link was claimed concurrently. Reload your own application.")
+            if application.partner_attribution.get("link_id") != str(row["_id"]):
+                raise ConflictError("This application has an existing referral context and requires AFS review.")
         return {"application_id": application.require_id()}
 
     async def own_application(self, application_id, actor):

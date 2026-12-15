@@ -94,3 +94,7 @@ describe("Customer registration", () => {
     expect(pin.verifyPinOtp).not.toHaveBeenCalled();
   });
 });
+
+it("preserves a validated referral return path after OTP registration and PIN login",async()=>{
+ render(<MemoryRouter initialEntries={["/register?return=%2Fpartner-apply%2Ftoken"]}><RegisterPage/></MemoryRouter>);const user=await details();await user.type(screen.getByLabelText("4-digit SMS OTP"),"8621");await user.click(screen.getByRole("button",{name:"Verify OTP"}));await waitFor(()=>expect(navigate).toHaveBeenCalledWith("/partner-apply/token",{replace:true}));
+});

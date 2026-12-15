@@ -1,3 +1,4 @@
+import { referralToken } from "@/features/referral_partner_management/referralContext";
 import { zodResolver } from "@hookform/resolvers/zod";
 import { useEffect, useRef, useState } from "react";
 import { useForm } from "react-hook-form";
@@ -67,7 +68,7 @@ export function RegisterPage() {
           const result = await loginPin(details.mobile, details.pin, null);
           setSession({ accessToken: result.access_token, refreshToken: result.refresh_token, role: result.role,
             userId: result.user_id, mustChangePassword: result.must_change_password });
-          navigate("/portal/applications/new", { replace: true });
+          navigate(referralToken(returnTo) ? returnTo! : "/portal/applications/new", { replace: true });
         } catch {
           navigate(loginPath, { replace: true, state: { message: "Registration successful. Please log in with your mobile number and PIN." } });
         }

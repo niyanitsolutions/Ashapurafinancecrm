@@ -11,7 +11,7 @@ export interface ReferralDetail extends PartnerReferral {
   form: FormDefinition; validation_errors: string[]; missing_documents: string[];
   documents: ApplicationDocument[];
 }
-export interface PartnerLink { id: string; product_id: string; status: string; created_at: string; expires_at: string; submission_mode: string; path?: string }
+export interface PartnerLink { lifecycle_version?:number;product_name?:string; id: string; product_id: string; status: string; created_at: string; expires_at: string; submission_mode: string; path?: string | null }
 export const referralProducts = () => apiRequest<{ id: string; name: string }[]>("/referral-partners/me/referral-products");
 export const listReferrals = (page: number) => apiRequestRaw<PartnerReferral[]>(`/referral-partners/me/referrals?page=${page}&page_size=20`);
 export const getReferral = (id: string) => apiRequest<ReferralDetail>(`/referral-partners/me/referrals/${id}`, {cache:"no-store"});
@@ -29,3 +29,5 @@ export const generateCustomerLink = (product_id: string) => apiRequest<PartnerLi
 export const listCustomerLinks = (page: number) => apiRequestRaw<PartnerLink[]>(`/referral-partners/me/customer-links?page=${page}&page_size=20`);
 export const resolvePartnerLink = (token: string) => apiRequest<{ product_name: string; expires_at: string; status: string }>(`/partner-links/${encodeURIComponent(token)}`);
 export const claimPartnerLink = (token: string, request_key: string, customer_consent: boolean) => apiRequest<{ application_id: string }>(`/partner-links/${encodeURIComponent(token)}/claim`, { method: "POST", body: JSON.stringify({ request_key, customer_consent }) });
+
+export const manageCustomerLink=(link:PartnerLink,action:"expire"|"reactivate"|"delete")=>apiRequest<PartnerLink>(`/referral-partners/me/customer-links/${link.id}/action`,{method:"POST",body:JSON.stringify({action,version:link.lifecycle_version??0})});
