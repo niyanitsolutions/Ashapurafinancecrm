@@ -11,6 +11,7 @@ export function useProductSchema(productCategory: string | undefined, productId:
     queryKey: applicationId ? ["application-form-definition",applicationId] : ["product-schema", productCategory, productId],
     queryFn: () => applicationId ? getApplicationFormDefinition(applicationId) : getFormDefinition(productCategory as string, productId as string),
     enabled: Boolean(productCategory && productId),
-    staleTime: 5 * 60_000,
+    staleTime: applicationId ? 0 : 5 * 60_000,
+    refetchInterval: applicationId ? 30000 : false,
   });
 }

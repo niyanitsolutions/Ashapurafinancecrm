@@ -8,6 +8,7 @@ from pydantic import (
     EmailStr,
     Field,
     field_validator,
+    model_serializer,
     model_validator,
 )
 
@@ -446,7 +447,24 @@ class AssignApplicationRequest(BaseModel):
     employee_id: str
 
 
-class ApplicationListItem(BaseModel):
+class PortalFinancialFields(BaseModel):
+    approved_amount: float | None = None
+    disbursed_amount: float | None = None
+    disbursed_at: datetime | None = None
+    processing_status: str | None = None
+    processing_status_label: str | None = None
+    current_stage_label: str | None = None
+
+    @model_serializer(mode="wrap")
+    def omit_hidden_amounts(self, handler):
+        result = handler(self)
+        for key in ("approved_amount", "disbursed_amount"):
+            if result.get(key) is None:
+                result.pop(key, None)
+        return result
+
+
+class ApplicationListItem(PortalFinancialFields):
     submission_source: str = "unknown"
     last_customer_activity_at: datetime | None = None
     id: str
@@ -580,6 +598,7 @@ class RelationshipManagerResponse(BaseModel):
 
 
 class DocumentPreviewItem(BaseModel):
+    required: bool = True
     verification_status: str | None = None
     document_status: str | None = None
     document_type_id: str
@@ -593,7 +612,10 @@ class DocumentGroupPreview(BaseModel):
     documents: list[DocumentPreviewItem]
 
 
-class PortalDashboardResponse(BaseModel):
+class PortalDashboardResponse(PortalFinancialFields):
+    timeline_entries: list["TimelineEntryResponse"] = Field(default_factory=list)
+    additional_documents_count: int = 0
+    additional_documents_case_id: str | None = None
     application_profile_pending: bool = False
     application_counts: dict[str, int] = Field(default_factory=dict)
     """One summary call for the Customer Portal's landing page (performance

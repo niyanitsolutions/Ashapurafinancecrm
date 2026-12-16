@@ -12,6 +12,7 @@ from datetime import date
 from typing import Annotated, Any
 
 from fastapi import APIRouter, Depends
+from fastapi.responses import JSONResponse
 from motor.motor_asyncio import AsyncIOMotorDatabase
 
 from app.config.database import get_database
@@ -22,6 +23,7 @@ from app.features.access_control.permission_engine import (
     require_stage_permission,
 )
 from app.features.auth.models import User
+from app.features.customer.financial_visibility import customer_loan_data, customer_loan_response
 from app.features.geo_fencing.constants import GeoActivity
 from app.features.geo_fencing.enforcement import enforce_geo_fence
 from app.features.geo_fencing.schemas import GeoCoordinatesRequest
@@ -114,13 +116,16 @@ async def _detail(service: LoanCaseService, case_id: str, actor: User, *, own: b
     bank_offers: list[Any] = []
     if not own:
         customer, application, bank_offers = await service.get_case_context(case)
-    return ApiResponse[LoanCaseDetailResponse].ok(
+    result = ApiResponse[LoanCaseDetailResponse].ok(
         mappers.to_detail_response(
             case, customer_map.get(case.customer_id), product_map.get(case.product_id, ""), employee_map.get(case.assigned_to or ""),
             transitions.get(case.current_status), allowed_previous_statuses=previous.get(case.current_status),
             customer=customer, application=application, bank_offers=bank_offers,
         )
     )
+    if own:
+        return await customer_loan_response(service._db, case.application_id, result)
+    return result
 
 
 # ---------------------------------------------------------------------- Customer self-service ("mine")
@@ -138,7 +143,10 @@ async def list_own_cases(service: ServiceDep, current_user: CurrentUserDep, _cus
         )
         for c in cases
     ]
-    return ApiResponse[list[LoanCaseListItem]].ok(items)
+    filtered = []
+    for case, item in zip(cases, items, strict=True):
+        filtered.append(await customer_loan_data(service._db, case.application_id, item.model_dump(mode="json")))
+    return JSONResponse(ApiResponse.ok(filtered).model_dump(mode="json"), headers={"Cache-Control": "no-store"})
 
 
 @router.get("/mine/{case_id}")
@@ -151,7 +159,8 @@ async def list_own_bank_offers(
     case_id: str, service: ServiceDep, current_user: CurrentUserDep, _customer: CustomerDep
 ) -> ApiResponse[list[CustomerBankOfferResponse]]:
     offers = await service.list_bank_offers_own(case_id, current_user)
-    return ApiResponse[list[CustomerBankOfferResponse]].ok([mappers.bank_offer_to_customer_response(o) for o in offers])
+    case = await service.get_own_case(case_id, current_user)
+    return await customer_loan_response(service._db, case.application_id, ApiResponse[list[CustomerBankOfferResponse]].ok([mappers.bank_offer_to_customer_response(o) for o in offers]))
 
 
 @router.post("/mine/{case_id}/bank-offers/{offer_id}/select")

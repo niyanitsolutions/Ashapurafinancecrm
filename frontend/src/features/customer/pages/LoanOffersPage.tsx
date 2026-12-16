@@ -1,3 +1,4 @@
+import { usePortalRefresh } from "../usePortalRefresh";
 import { useEffect, useState } from "react";
 import { useNavigate, useParams } from "react-router-dom";
 import { Button } from "@/components/buttons/Button";
@@ -50,6 +51,7 @@ export function LoanOffersPage() {
   };
 
   useEffect(load, [applicationId]);
+  usePortalRefresh(load);
 
   const selectOffer = async (offerId: string) => {
     if (!loanCase) return;
@@ -88,10 +90,10 @@ export function LoanOffersPage() {
               <div className="text-xs text-text/50">Bank</div>
               <div className="text-sm font-medium text-text">{loanCase.selected_bank_name ?? "—"}</div>
             </div>
-            <div>
+            {loanCase.approved_amount != null && <div>
               <div className="text-xs text-text/50">Approved Amount</div>
-              <div className="text-sm font-medium text-text">{loanCase.approved_amount != null ? `₹${loanCase.approved_amount.toLocaleString("en-IN")}` : "—"}</div>
-            </div>
+              <div className="text-sm font-medium text-text">{`₹${loanCase.approved_amount.toLocaleString("en-IN")}`}</div>
+            </div>}
           </div>
           <Button onClick={confirmAcceptance}>Confirm Acceptance</Button>
         </div>
@@ -105,10 +107,10 @@ export function LoanOffersPage() {
               <div key={offer.id} className="rounded-card border border-border bg-card shadow-card p-5">
                 <h3 className="text-base font-semibold text-text">{offer.bank_name}</h3>
                 <div className="mt-3 grid grid-cols-2 gap-3">
-                  <div>
+                  {offer.approved_amount != null && <div>
                     <div className="text-xs text-text/50">Approved Amount</div>
                     <div className="text-lg font-semibold text-text">₹{offer.approved_amount.toLocaleString("en-IN")}</div>
-                  </div>
+                  </div>}
                   {offer.emi_per_month != null && (
                     <div>
                       <div className="text-xs text-text/50">EMI Per Month</div>
@@ -197,10 +199,10 @@ function ConfirmOfferModal({ offer, onConfirm, onClose }: { offer: CustomerBankO
           <div className="text-xs text-text/50">Bank</div>
           <div className="font-medium text-text">{offer.bank_name}</div>
         </div>
-        <div>
+        {offer.approved_amount != null && <div>
           <div className="text-xs text-text/50">Approved Amount</div>
           <div className="font-medium text-text">₹{offer.approved_amount.toLocaleString("en-IN")}</div>
-        </div>
+        </div>}
         {offer.interest_rate != null && (
           <div>
             <div className="text-xs text-text/50">Interest Rate</div>

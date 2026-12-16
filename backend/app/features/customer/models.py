@@ -22,7 +22,7 @@ the Owner; `source="custom"` fields are Owner-authored and fully free. See
 from datetime import datetime
 from typing import Any
 
-from pydantic import BaseModel, Field, model_validator
+from pydantic import BaseModel, Field, field_validator, model_validator
 
 from app.features.customer.constants import (
     CANONICAL_GENDER_FIELD_KEY,
@@ -323,6 +323,14 @@ class FormTemplateMaster(BaseDocument):
 
 
 class Application(BaseDocument):
+    show_approved_amount_to_customer: bool = False
+    show_disbursed_amount_to_customer: bool = False
+
+    @field_validator("show_approved_amount_to_customer", "show_disbursed_amount_to_customer", mode="before")
+    @classmethod
+    def explicit_visibility(cls, value):
+        return value is True
+
     # Only Partner-originated records set this. Normal Customer/Employee records
     # retain their existing status, visibility and assignment behavior.
     partner_attribution: dict[str, Any] | None = None

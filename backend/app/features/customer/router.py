@@ -16,7 +16,10 @@ from app.features.customer.dependencies import (
     require_owner,
     require_staff,
 )
+from app.features.customer.financial_visibility import VisibilityUpdate
+from app.features.customer.financial_visibility import settings as financial_visibility_settings
 from app.features.customer.models import Application, Customer, SecureLink
+from app.features.customer.portal_projection import application_state
 from app.features.customer.schemas import (
     ApplicationDetailResponse,
     ApplicationDocumentResponse,
@@ -104,7 +107,7 @@ async def _resolve_form_definition_response(service: CustomerService, form_def: 
     return mappers.form_definition_to_response(form_def, name_map, product_name, password_support_map, category_name)
 
 
-async def _resolve_application_response(service: CustomerService, application: Application) -> ApplicationDetailResponse:
+async def _resolve_application_response(service: CustomerService, application: Application, *, customer=False) -> ApplicationDetailResponse:
     customer_map, product_map, employee_map = await service.resolve_names_for_applications([application])
     form_def = await service.get_form_definition_by_id(application.form_definition_id)
     progress_percent = service.compute_progress(form_def, application.form_data)
@@ -113,7 +116,7 @@ async def _resolve_application_response(service: CustomerService, application: A
     case_status_label = None
     if case is not None:
         case_status_label = (await service.resolve_case_status_labels([case])).get(case.require_id())
-    return mappers.application_to_detail(
+    result = mappers.application_to_detail(
         application,
         customer_map.get(application.customer_id or "", None),
         product_map.get(application.product_id, ""),
@@ -122,6 +125,11 @@ async def _resolve_application_response(service: CustomerService, application: A
         case,
         case_status_label,
     )
+    if customer:
+        projection, _ = await application_state(service._db, application)
+        projection.update(case_status=projection["processing_status"], case_status_label=projection["current_stage_label"])
+        result = result.model_copy(update=projection)
+    return result
 
 
 async def _resolve_customer_response(service: CustomerService, customer: Customer) -> CustomerResponse:
@@ -194,7 +202,7 @@ async def claim_secure_link(
     secure_code: str, service: ServiceDep, current_user: CurrentUserDep, _customer: CustomerDep
 ) -> ApiResponse[ApplicationDetailResponse]:
     application = await service.claim_secure_link(secure_code, current_user)
-    result = await _resolve_application_response(service, application)
+    result = await _resolve_application_response(service, application, customer=current_user.role == CUSTOMER)
     return ApiResponse[ApplicationDetailResponse].ok(result)
 
 
@@ -416,7 +424,7 @@ async def start_application(
     payload: StartApplicationRequest, service: ServiceDep, current_user: CurrentUserDep, _customer: CustomerDep
 ) -> ApiResponse[ApplicationDetailResponse]:
     application = await service.start_application(payload, current_user)
-    result = await _resolve_application_response(service, application)
+    result = await _resolve_application_response(service, application, customer=current_user.role == CUSTOMER)
     return ApiResponse[ApplicationDetailResponse].ok(result)
 
 
@@ -427,14 +435,18 @@ async def list_own_applications(
     applications = await service.list_own_applications(current_user, status=status)
     customer_map, product_map, employee_map = await service.resolve_names_for_applications(applications)
     items = []
+    case_map = await service.resolve_case_info_for_applications(applications)
     for a in applications:
         progress_percent = await service.compute_progress_for_application(a)
         items.append(
             mappers.application_to_list_item(
                 a, customer_map.get(a.customer_id or "", None), product_map.get(a.product_id, ""), employee_map.get(a.assigned_to or "", None),
-                progress_percent,
+                progress_percent, case=case_map.get(a.require_id()),
             )
         )
+        projection, _ = await application_state(service._db, a)
+        projection.update(case_status=projection["processing_status"], case_status_label=projection["current_stage_label"])
+        items[-1] = items[-1].model_copy(update=projection)
     return ApiResponse[list[ApplicationListItem]].ok(items)
 
 
@@ -455,6 +467,9 @@ async def application_form_definition(
     else:
         raise ForbiddenError("Application access is required.")
     form_def = await service.get_form_definition_by_id(application.form_definition_id)
+    from app.features.customer.portal_projection import application_requirements
+
+    form_def = await application_requirements(service._db, application, form_def)
     return ApiResponse.ok(await _resolve_form_definition_response(service, form_def))
 
 
@@ -466,7 +481,7 @@ async def update_application(
     current_user: CurrentUserDep,
 ) -> ApiResponse[ApplicationDetailResponse]:
     application = await service.update_application(application_id, payload, current_user)
-    result = await _resolve_application_response(service, application)
+    result = await _resolve_application_response(service, application, customer=current_user.role == CUSTOMER)
     return ApiResponse[ApplicationDetailResponse].ok(result)
 
 
@@ -475,7 +490,7 @@ async def submit_application(
     application_id: str, payload: SubmitApplicationRequest, service: ServiceDep, current_user: CurrentUserDep, _customer: CustomerDep
 ) -> ApiResponse[ApplicationDetailResponse]:
     application = await service.submit_application(application_id, payload, current_user)
-    result = await _resolve_application_response(service, application)
+    result = await _resolve_application_response(service, application, customer=current_user.role == CUSTOMER)
     return ApiResponse[ApplicationDetailResponse].ok(result)
 
 
@@ -534,6 +549,16 @@ async def get_document_history(
 # ---------------------------------------------------------------------- applications (shared: customer-self OR staff)
 
 
+@router.get("/applications/{application_id}/customer-financial-visibility")
+async def get_customer_financial_visibility(application_id: str, service: ServiceDep, actor: CurrentUserDep):
+    return ApiResponse.ok(await financial_visibility_settings(service, application_id, actor))
+
+
+@router.put("/applications/{application_id}/customer-financial-visibility")
+async def update_customer_financial_visibility(application_id: str, payload: VisibilityUpdate, service: ServiceDep, actor: CurrentUserDep):
+    return ApiResponse.ok(await financial_visibility_settings(service, application_id, actor, payload))
+
+
 @router.get("/applications/{application_id}")
 async def get_application(application_id: str, service: ServiceDep, current_user: CurrentUserDep) -> ApiResponse[ApplicationDetailResponse]:
     # `CurrentUserDep` alone authenticates every role, including Referral Partner — the
@@ -547,7 +572,7 @@ async def get_application(application_id: str, service: ServiceDep, current_user
         application = await service.get_application_for_staff(application_id, current_user)
     else:
         raise ForbiddenError("You do not have access to this application.")
-    result = await _resolve_application_response(service, application)
+    result = await _resolve_application_response(service, application, customer=current_user.role == CUSTOMER)
     return ApiResponse[ApplicationDetailResponse].ok(result)
 
 
@@ -654,7 +679,7 @@ async def assign_application(
     application_id: str, payload: AssignApplicationRequest, service: ServiceDep, current_user: CurrentUserDep, _owner: OwnerOnlyDep
 ) -> ApiResponse[ApplicationDetailResponse]:
     application = await service.assign_application(application_id, payload.employee_id, current_user)
-    result = await _resolve_application_response(service, application)
+    result = await _resolve_application_response(service, application, customer=current_user.role == CUSTOMER)
     return ApiResponse[ApplicationDetailResponse].ok(result)
 
 

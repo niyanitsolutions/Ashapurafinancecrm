@@ -1,3 +1,4 @@
+import { usePortalRefresh } from "@/features/customer/usePortalRefresh";
 import { useEffect, useState } from "react";
 import { Link, useLocation, useNavigate } from "react-router-dom";
 import { Button } from "@/components/buttons/Button";
@@ -32,6 +33,7 @@ export function PartnerReferralsPage() {
   useEffect(() => { if (canCreate && !isLinks) referralProducts().then(setProducts).catch(err => setError(getErrorMessage(err))); }, [canCreate,isLinks]);
   useEffect(() => { let current = true; if (product) getFormDefinition("loan", product).then(value => { if (current) setForm(value); }).catch(err => setError(getErrorMessage(err))); else setForm(null); return () => { current = false; }; }, [product]);
   useEffect(() => { void refresh().catch(err => setError(getErrorMessage(err))); }, [page, isLinks, isAdd]); // eslint-disable-line react-hooks/exhaustive-deps
+  usePortalRefresh(()=>{void refresh().catch(err=>setError(getErrorMessage(err)));},!isAdd && !isLinks);
   if (isLinks) return <CustomerLinkManagement/>;
   if ((isAdd || isLinks) && !canCreate) return <SimplePageLayout title={isAdd ? "Add Customer Referral" : "Generate Customer Link"}><p role="status" className="rounded-xl border border-warning/40 bg-warning/10 p-4">{loading ? "Checking Partner access..." : REFERRAL_RESTRICTION}</p>{!loading && access?.reason && <p className="mt-3 text-sm">{access.reason}</p>}<Link to="/referral-portal" className="mt-4 inline-block text-primary-dark underline">Return to Dashboard</Link></SimplePageLayout>;
   const productPicker = <label className="mb-4 block text-sm font-medium">Loan Product<select className="mt-2 block w-full rounded-lg border border-border bg-card p-3" value={product} onChange={event => { setProduct(event.target.value); setData({}); setKey(crypto.randomUUID()); }} required><option value="">Select a product</option>{products.map(item => <option key={item.id} value={item.id}>{item.name}</option>)}</select></label>;

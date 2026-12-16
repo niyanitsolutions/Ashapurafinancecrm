@@ -2456,7 +2456,17 @@ class CustomerService:
                 recent_activity=recent_activity,
             )
 
+        from app.features.customer.portal_projection import (
+            application_requirements,
+            application_state,
+            document_state,
+        )
+
+        projection, daily_record = await application_state(self._db, application)
+        case = await self._workflows.find_by_application_id(application.require_id())
         form_def = await self._form_defs.find_by_id(application.form_definition_id)
+        if form_def:
+            form_def = await application_requirements(self._db, application, form_def)
         progress_percent = self.compute_progress(form_def, application.form_data) if form_def else 0
 
         pending_count = 0
@@ -2464,20 +2474,20 @@ class CustomerService:
         document_groups: list[DocumentGroupPreview] = []
         if form_def is not None:
             uploaded = await self._documents.find_current_for_application(application.require_id())
-            uploaded_type_ids = {d.document_type_id for d in uploaded if d.document_status == DocumentAvailabilityStatus.UPLOADED}
-            completed_count = sum(1 for rd in form_def.required_documents if rd.document_type_id in uploaded_type_ids)
-            pending_count = len(form_def.required_documents) - completed_count
+            visible = [item for item in form_def.required_documents if not item.hidden]
+            def accounted(item):
+                uploaded_ok, verification = document_state(item, uploaded)
+                declared = any(doc.document_type_id == item.document_type_id and doc.document_status == "not_available" for doc in uploaded)
+                requested = case and item.document_type_id in case.pending_document_type_ids
+                return (uploaded_ok and verification != "rejected") or (declared and not requested)
+            completed_count = sum(item.required and accounted(item) for item in visible)
+            pending_count = sum(item.required and not accounted(item) for item in visible)
 
             name_map = await self.resolve_document_type_name_map({rd.document_type_id for rd in form_def.required_documents})
             sections_seen: list[str | None] = []
             grouped: dict[str | None, list[DocumentPreviewItem]] = {}
-            for rd in form_def.required_documents:
-                current = [d for d in uploaded if d.document_type_id == rd.document_type_id]
-                verification = (
-                    "rejected" if any(d.verification_status == "rejected" for d in current)
-                    else "verified" if current and all(d.verification_status == "verified" for d in current)
-                    else "pending" if current else None
-                )
+            for rd in visible:
+                uploaded_ok, verification = document_state(rd, uploaded)
                 if rd.section not in grouped:
                     grouped[rd.section] = []
                     sections_seen.append(rd.section)
@@ -2486,7 +2496,8 @@ class CustomerService:
                         document_type_id=rd.document_type_id,
                         document_type_name=name_map.get(rd.document_type_id, ""),
                         note=rd.note,
-                        uploaded=rd.document_type_id in uploaded_type_ids,
+                        uploaded=uploaded_ok,
+                        required=rd.required,
                         verification_status=verification,
                         document_status=next((d.document_status for d in uploaded if d.document_type_id == rd.document_type_id), None),
                     )
@@ -2498,7 +2509,6 @@ class CustomerService:
         # Read-only lookup — never triggers the Workflow Engine's own lazy case-creation
         # (deliberately staff-side only, decision 058); a submitted Application with no
         # case yet just means no staff member has opened it yet.
-        case = await self._workflows.find_by_application_id(application.require_id())
         rm_employee_id = await self._resolve_rm_employee_id_for_application(application)
         relationship_manager = await self._resolve_relationship_manager(rm_employee_id)
 
@@ -2513,7 +2523,11 @@ class CustomerService:
             current_stage_label = definition.label if definition else case.current_status
             next_action = self._CASE_NEXT_ACTION.get(case.current_status, f"Awaiting: {current_stage_label}")
 
-        return PortalDashboardResponse(
+        additional_count = 0
+        if case and case.case_type == "loan":
+            additional_count = await self._db.loan_case_additional_documents.count_documents({"application_id": application.require_id(), "loan_case_id": case.require_id(), "is_deleted": False, "$or": [{"document_status": {"$ne": "uploaded"}}, {"verification_status": "rejected"}]})
+        pending_count += additional_count
+        result = PortalDashboardResponse(
             application_counts=counts,
             application_profile_pending=onboarding,
             has_application=True,
@@ -2528,12 +2542,23 @@ class CustomerService:
             next_action=next_action,
             relationship_manager=relationship_manager,
             pending_documents_count=pending_count,
+            additional_documents_count=additional_count,
+            additional_documents_case_id=case.require_id() if case and additional_count else None,
             completed_documents_count=completed_count,
             document_groups=document_groups,
             recent_message_count=recent_message_count,
             recent_messages=recent_messages,
             recent_activity=recent_activity,
         )
+        projection["timeline_entries"] = await self.get_application_timeline(application.require_id(), actor)
+        projection.update(status_label=projection["processing_status_label"])
+        if pending_count == 0 and case and case.current_status in {"documents_pending", "additional_documents"}:
+            projection["next_action"] = "Your application is being processed"
+        if projection["processing_status"] == "disbursed":
+            projection["next_action"] = "Your loan has been disbursed"
+        elif daily_record:
+            projection["next_action"] = "Check your application updates and document requests"
+        return result.model_copy(update=projection)
 
     async def get_application_timeline(self, application_id: str, actor: User) -> list[TimelineEntryResponse]:
         """Derives the visual timeline from real data only — Lead (if this application
@@ -2561,6 +2586,22 @@ class CustomerService:
 
         case = await self._workflows.find_by_application_id(application_id)
         if case is None:
+            return entries
+
+        from app.features.customer.portal_projection import application_state, daily_status
+
+        projection, daily_record = await application_state(self._db, application)
+        if daily_record:
+            entries.append(TimelineEntryResponse(label="Document Collection", state="completed", occurred_at=case.created_at))
+            history = [item for item in daily_record.get("history", []) if item.get("after", {}).get("status")]
+            for index, item in enumerate(history):
+                status, label = daily_status(item["after"], at=item.get("at"))
+                entries.append(TimelineEntryResponse(label=label, state="rejected" if status == "rejected" else "current" if index == len(history) - 1 and status != "disbursed" else "completed", occurred_at=item.get("at")))
+            if history and daily_status(history[-1]["after"], at=history[-1].get("at"))[0] != projection["processing_status"]:
+                entries[-1] = entries[-1].model_copy(update={"state": "completed"})
+                entries.append(TimelineEntryResponse(label=projection["processing_status_label"], state="current"))
+            if not history:
+                entries.append(TimelineEntryResponse(label=projection["processing_status_label"], state="current", occurred_at=daily_record.get("updated_at")))
             return entries
 
         definitions = await self._workflow_defs.find_for_case_type(case.case_type)

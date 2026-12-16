@@ -407,7 +407,7 @@ class CustomerBankOfferResponse(BaseModel):
 
     id: str
     bank_name: str
-    approved_amount: float
+    approved_amount: float | None = Field(default=None, description="Omitted unless the Owner enables approved-amount visibility for this application.")
     interest_rate: float | None
     tenure_months: int | None
     processing_fee: float | None

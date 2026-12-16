@@ -236,7 +236,9 @@ export interface FormDefinitionUpdateInput {
   status?: SchemaStatus;
 }
 
-export interface ApplicationListItem {
+export interface PortalFinancialData { approved_amount?:number; disbursed_amount?:number; disbursed_at?:string|null; processing_status?:string|null; processing_status_label?:string|null; current_stage_label?:string|null }
+
+export interface ApplicationListItem extends PortalFinancialData {
   submission_source?: string;
   last_customer_activity_at?: string | null;
   id: string;
@@ -647,6 +649,7 @@ export interface RelationshipManager {
 }
 
 export interface DocumentPreviewItem {
+  required?:boolean;
   verification_status?: "pending" | "verified" | "rejected" | null;
   document_status?: string | null;
   document_type_id: string;
@@ -660,7 +663,9 @@ export interface DocumentGroupPreview {
   documents: DocumentPreviewItem[];
 }
 
-export interface PortalDashboard {
+export interface PortalDashboard extends PortalFinancialData {
+  timeline_entries?:TimelineEntry[];
+  additional_documents_count?:number; additional_documents_case_id?:string|null;
   application_profile_pending?: boolean;
   application_counts?: { all: number; draft: number; submitted: number };
   has_application: boolean;

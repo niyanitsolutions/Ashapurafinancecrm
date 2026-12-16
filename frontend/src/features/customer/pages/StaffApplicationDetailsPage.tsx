@@ -1,3 +1,4 @@
+import { CustomerFinancialVisibility } from "../components/CustomerFinancialVisibility";
 import { ConfirmDialog } from "@/components/overlays/ConfirmDialog";
 import { apiRequest } from "@/shared/api/client";
 import { ApplicationDisbursementDetails } from "@/features/daily_operations/ApplicationDisbursementDetails";
@@ -220,6 +221,7 @@ export function StaffApplicationDetailsPage({applicationIdOverride,onClose,onApp
         try{const saved=await apiRequest<ApplicationDetail>(`/applications/${applicationId}/staff-submit`,{method:"POST"});setApplication(saved);setConfirmSubmission(false);setMessage("Application marked as Submitted.");onApplicationSaved?.();}catch(e){setConfirmSubmission(false);setError(getErrorMessage(e));}finally{submissionLock.current=false;setSubmitting(false);}
       }}/>
       <ApplicationDisbursementDetails applicationId={applicationId} />
+      {role === "owner" && <CustomerFinancialVisibility applicationId={applicationId} applicationVersion={application.version ?? 1} onSaved={load}/>}
       {message && <p className="mb-4 text-sm text-success">{message}</p>}
       <ErrorBanner message={error || (schemaError ? getErrorMessage(schemaError) : null)} />
 

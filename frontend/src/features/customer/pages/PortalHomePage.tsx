@@ -1,5 +1,6 @@
+import { PortalFinancialAmounts } from "../components/PortalFinancialAmounts";
 import { PortalOverview } from "@/features/customer/components/PortalOverview";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Link, Navigate } from "react-router-dom";
 import { ErrorBanner } from "@/components/forms/ErrorBanner";
 import { getOwnCustomerProfile, getOwnDashboard, type Customer, type DocumentPreviewItem, type PortalDashboard } from "@/features/customer/api";
@@ -110,10 +111,10 @@ function ActionRequiredBanner({ dashboard }: { dashboard: PortalDashboard }) {
           </div>
           {offer && (
             <>
-              <div>
+              {offer.approved_amount != null && <div>
                 <p className="text-[11px] uppercase tracking-wide text-text/40">Approved Amount</p>
                 <p className="font-semibold text-text">₹{offer.approved_amount.toLocaleString("en-IN")}</p>
-              </div>
+              </div>}
               {offer.emi_per_month != null && (
                 <div>
                   <p className="text-[11px] uppercase tracking-wide text-text/40">EMI</p>
@@ -197,13 +198,13 @@ function RelationshipManagerCard({ dashboard }: { dashboard: PortalDashboard }) 
 
 export function DocumentActionAlerts({ dashboard }: { dashboard: PortalDashboard }) {
   const documents = [...new Map(dashboard.document_groups.flatMap(group => group.documents).map(doc => [doc.document_type_id, doc])).values()];
-  const rejected = documents.filter(doc => doc.verification_status === "rejected").length;
-  const pending = documents.filter(doc => !doc.uploaded && doc.verification_status !== "rejected" && doc.verification_status !== "verified" && doc.document_status !== "not_available").length;
-  return <div className="mb-6 space-y-3" aria-live="polite">{[{count: pending, kind: "pending", action: "Upload Pending Documents"}, {count: rejected, kind: "rejected", action: "Re-upload Rejected Documents"}].filter(item => item.count > 0).map(item => <div key={item.kind} role="status" className={`rounded-card border-2 p-4 flex flex-wrap items-center justify-between gap-3 ${item.kind === "rejected" ? "border-danger bg-danger/10" : "border-warning bg-warning/10"}`}><p className="font-semibold">{item.count} document{item.count === 1 ? "" : "s"} {item.kind} — Please {item.kind === "rejected" ? "re-upload" : "upload"}</p><Link className="rounded-lg bg-primary px-4 py-2 text-white text-sm font-semibold" to={`/portal/documents?application=${dashboard.application_id}&status=${item.kind}`}>{item.action}</Link></div>)}</div>;
+  const rejected = documents.filter(doc => doc.required !== false && doc.verification_status === "rejected").length;
+  const pending = documents.filter(doc => doc.required !== false && !doc.uploaded && doc.verification_status !== "rejected" && doc.verification_status !== "verified" && doc.document_status !== "not_available").length;
+  return <div className="mb-6 space-y-3" aria-live="polite">{(dashboard.additional_documents_count ?? 0) > 0 && <Link className="portal-button" to={`/portal/applications/${dashboard.application_id}/additional-documents`}>Upload {dashboard.additional_documents_count} requested additional document(s)</Link>}{[{count: pending, kind: "pending", action: "Upload Pending Documents"}, {count: rejected, kind: "rejected", action: "Re-upload Rejected Documents"}].filter(item => item.count > 0).map(item => <div key={item.kind} role="status" className={`rounded-card border-2 p-4 flex flex-wrap items-center justify-between gap-3 ${item.kind === "rejected" ? "border-danger bg-danger/10" : "border-warning bg-warning/10"}`}><p className="font-semibold">{item.count} document{item.count === 1 ? "" : "s"} {item.kind} — Please {item.kind === "rejected" ? "re-upload" : "upload"}</p><Link className="rounded-lg bg-primary px-4 py-2 text-white text-sm font-semibold" to={`/portal/documents?application=${dashboard.application_id}&status=${item.kind}`}>{item.action}</Link></div>)}</div>;
 }
 
 function PendingDocumentsCard({ dashboard }: { dashboard: PortalDashboard }) {
-  const flatGroups = dashboard.document_groups;
+  const flatGroups = dashboard.document_groups.map(group=>({...group,documents:group.documents.filter(doc=>doc.required !== false)})).filter(group=>group.documents.length);
   return (
     <div className="bg-card border border-border rounded-card shadow-card p-5">
       <div className="flex items-center justify-between mb-3">
@@ -238,7 +239,7 @@ function TimelineSummaryWidget({ dashboard }: { dashboard: PortalDashboard }) {
       <h3 className="text-xs font-semibold uppercase tracking-wide text-text/40 mb-4">Timeline</h3>
       <div className="flex items-start overflow-x-auto pb-2">
         {milestones.map((m, i) => (
-          <div key={m.label} className="flex items-center">
+          <div key={`${i}-${m.label}`} className="flex items-center">
             <div className="flex flex-col items-center w-24 shrink-0 text-center animate-slide-up" style={{ animationDelay: `${i * 60}ms` }}>
               <span className={`flex h-7 w-7 items-center justify-center rounded-full transition-colors ${MILESTONE_STYLES[m.state]}`}>
                 <Icon name={MILESTONE_ICON[m.state]} className="h-4 w-4" />
@@ -300,11 +301,13 @@ export function PortalHomePage() {
   const [dashboard, setDashboard] = useState<PortalDashboard | null>(null);
   const [error, setError] = useState<string | null>(null);
 
+  const dashboardEpoch=useRef(0);
   const loadDashboard = () => {
+    const current=++dashboardEpoch.current;
     setError(null);
     getOwnDashboard()
-      .then(setDashboard)
-      .catch((err) => setError(getErrorMessage(err)));
+      .then(value=>{if(current===dashboardEpoch.current)setDashboard(value);})
+      .catch((err) => {if(current===dashboardEpoch.current)setError(getErrorMessage(err));});
   };
 
   const loadCustomer = () => {
@@ -351,7 +354,7 @@ export function PortalHomePage() {
       )}
 
       <Hero customer={customer} dashboard={dashboard} />
-      {dashboard?.has_application && <DocumentActionAlerts dashboard={dashboard} />}
+      {dashboard?.has_application && <><PortalFinancialAmounts data={dashboard}/><DocumentActionAlerts dashboard={dashboard} /></>}
       {dashboard?.has_application && <ActionRequiredBanner dashboard={dashboard} />}
       <PortalOverview counts={dashboard?.application_counts} pendingDocuments={dashboard?.pending_documents_count ?? null} />
 

@@ -137,24 +137,16 @@ async def own_referrals(svc: Portal, actor: Partner, page: Page):
 
     customers = {str(item["_id"]): item async for item in svc.db.customers.find({"_id": {"$in": [to_object_id(row["customer_id"]) for row in rows if row.get("customer_id")]}, "is_deleted": False}, {"full_name": 1, "mobile": 1, "customer_code": 1})}
     products = {str(item["_id"]): item["name"] async for item in svc.db.loan_products.find({"_id": {"$in": [to_object_id(row["product_id"]) for row in rows]}}, {"name": 1})}
-    cases = {item["application_id"]: item async for item in svc.db.application_workflows.find({"application_id": {"$in": [str(row["_id"]) for row in rows]}, "is_deleted": False}, {"application_id": 1, "current_status": 1})}
-    from app.features.daily_operations.follow_status import effective_status
-    from app.utils.datetime import utc_now
+    from app.features.customer.models import Application
+    from app.features.customer.portal_projection import application_state
 
-    followups = {item["application_id"]: item async for item in svc.db.daily_follow_ups.find({"working_key": {"$in": [f"application:{row['_id']}" for row in rows]}, "is_deleted": False}, {"application_id": 1, "status": 1, "status_label": 1, "due_date": 1})}
     result = []
     for row in rows:
         customer = customers.get(row.get("customer_id"), {})
-        case = cases.get(str(row["_id"]), {})
-        case_status = case.get("current_status")
-        external = case_status if case_status in {"disbursed", "rejected"} else ("document_collection" if row["partner_attribution"].get("released_at") and case_status in {None, "new_customer", "documents_pending"} else ("under_review" if row["partner_attribution"].get("released_at") else row["partner_attribution"]["state"]))
-        followup = followups.get(str(row["_id"]))
-        if followup and row["partner_attribution"].get("released_at") and case_status not in {"disbursed", "rejected"}:
-            status = effective_status(followup["status"], followup.get("due_date"), utc_now())
-            permitted = {"FOLLOW UP": "follow_up", "FOLLOW UP PENDING": "follow_up_pending", "NEXT FOLLOW UP": "next_follow_up", "CASE ON HOLD WITH REASON": "on_hold", "Re-Eligible": "re_eligible", "DISBURSE": "disbursed", "REJECTED": "rejected", "REJECTED WITH REASON": "rejected"}
-            external = permitted.get(status, "under_review")
-            if status not in permitted and str(followup.get("status_label") or "").strip().casefold() in {"follow up", "follow-up"}:
-                external = "follow_up"
+        projection, _ = await application_state(svc.db, Application.model_validate(row), customer=False)
+        external = projection["processing_status"]
+        if not row["partner_attribution"].get("released_at"):
+            external = row["partner_attribution"]["state"]
         result.append({**partner_application_view(row), "customer_name": customer.get("full_name"), "mobile": customer.get("mobile"), "customer_code": customer.get("customer_code"), "product_name": products.get(row["product_id"]), "application_status": external})
     return ApiResponse.ok(result, meta=ResponseMeta(pagination=page.build_meta(total)))
 

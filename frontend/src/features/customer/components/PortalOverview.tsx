@@ -1,4 +1,5 @@
-import { useEffect, useState } from "react";
+import { usePortalRefresh } from "../usePortalRefresh";
+import { useEffect, useRef, useState } from "react";
 import { Link } from "react-router-dom";
 import { listOwnApplications, type ApplicationListItem } from "../api";
 import { PortalApplicationCard } from "./PortalApplicationCard";
@@ -13,10 +14,12 @@ const actions: { to: string; label: string; icon: IconName }[] = [
 ];
 
 export function PortalOverview({ pendingDocuments, counts }: { pendingDocuments: number | null; counts?: { all: number; draft: number; submitted: number } }) {
+  const epoch=useRef(0);
   const [applications, setApplications] = useState<ApplicationListItem[] | null>(null);
   const [error, setError] = useState(false);
-  const load = () => { setError(false); listOwnApplications().then(setApplications).catch(() => setError(true)); };
+  const load = () => { const current=++epoch.current;setError(false); listOwnApplications().then(value=>{if(current===epoch.current)setApplications(value);}).catch(() => {if(current===epoch.current)setError(true);}); };
   useEffect(load, []);
+  usePortalRefresh(load);
   const drafts = applications?.filter(app => app.status === "draft");
   const submitted = applications?.filter(app => app.status === "submitted");
   const recent = [...(applications ?? [])].sort((a, b) => new Date(b.submitted_at ?? b.created_at).getTime() - new Date(a.submitted_at ?? a.created_at).getTime()).slice(0, 4);

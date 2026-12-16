@@ -112,7 +112,7 @@ export interface BankOffer {
 export interface CustomerBankOffer {
   id: string;
   bank_name: string;
-  approved_amount: number;
+  approved_amount?: number;
   interest_rate: number | null;
   tenure_months: number | null;
   processing_fee: number | null;

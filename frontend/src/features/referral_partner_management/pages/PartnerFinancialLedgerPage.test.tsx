@@ -7,13 +7,13 @@ import { PartnerFinancialLedgerPage } from "./PartnerFinancialLedgerPage";
 const mocks = vi.hoisted(() => ({ ledger: vi.fn(), action: vi.fn(), statement: vi.fn(), request: vi.fn() }));
 vi.mock("@/shared/api/client", async importOriginal => ({ ...await importOriginal<typeof import("@/shared/api/client")>(), apiRequest: mocks.request }));
 vi.mock("../financeApi", async importOriginal => ({ ...await importOriginal<typeof import("../financeApi")>(), financialLedger: mocks.ledger, financialAction: mocks.action, downloadCommissionStatement: mocks.statement }));
-const entry = { id: "ledger-1", case_id: "case-1", partner_id: "partner-1", version: 4, portal_ledger: true, earned_minor: 1500000, approved_minor: 1200000, paid_minor: 500000, on_hold: false, commission_amount: 15000, status: "pending", postings: [{ posting_id: "post-1", event_id: "disbursement-1", amount_minor: 1500000, eligible_amount_minor: 50000000, rate: "3", rule_id: "rule-1", rule_version: 2, calculated_at: "2026-12-01T10:00:00Z", application_id: "app-1", product_id: "product-1" }], payments: [{ payment_id: "pay-1", amount_minor: 500000, reference: "BANK-REF-1", method: "bank_transfer", payment_date: "2026-12-02T10:00:00Z" }], decisions: [] };
+const entry = { id: "ledger-1", case_id: "case-1", application_code: "AFS-APP-000021", partner_id: "partner-1", version: 4, portal_ledger: true, earned_minor: 1500000, approved_minor: 1200000, paid_minor: 500000, on_hold: false, commission_amount: 15000, status: "pending", postings: [{ posting_id: "post-1", event_id: "disbursement-1", amount_minor: 1500000, eligible_amount_minor: 50000000, rate: "3", rule_id: "rule-1", rule_version: 2, calculated_at: "2026-12-01T10:00:00Z", application_id: "app-1", product_id: "product-1" }], payments: [{ payment_id: "pay-1", amount_minor: 500000, reference: "BANK-REF-1", method: "bank_transfer", payment_date: "2026-12-02T10:00:00Z" }], decisions: [] };
 beforeEach(() => { vi.clearAllMocks(); mocks.ledger.mockResolvedValue({ data: [entry], meta: { pagination: { total: 1 } } }); mocks.action.mockResolvedValue(entry); mocks.statement.mockResolvedValue(undefined); });
 
 describe("Event-based Partner ledger", () => {
   it("keeps Partner statements read-only and offers their authorized download", async () => {
     render(<MemoryRouter><PartnerFinancialLedgerPage /></MemoryRouter>);
-    await screen.findByText("Case case-1");
+    await screen.findByRole("heading",{name:"AFS-APP-000021"});
     expect(mocks.ledger).toHaveBeenCalledWith(false, 1);
     expect(screen.queryByRole("button", { name: "Record Confirmed Payment" })).not.toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "Approve Pending Balance" })).not.toBeInTheDocument();
@@ -58,6 +58,6 @@ describe("Event-based Partner ledger", () => {
 
 it("shows customer/product names and the immutable calculation basis",async()=>{
  mocks.ledger.mockResolvedValue({data:[{...entry,partner_name:"P1",customer_name:"Customer One",product_name:"Personal Loan",postings:[{...entry.postings[0],amount_basis:"approved_amount",calculation_amount_minor:50000000,eligible_amount_minor:40000000,rate:"1",amount_minor:500000}]}]});
- render(<MemoryRouter><PartnerFinancialLedgerPage owner/></MemoryRouter>);await screen.findByText("Partner: P1");expect(screen.getByText("Customer: Customer One | Product: Personal Loan")).toBeVisible();await userEvent.click(screen.getByText("Disbursement events and immutable calculation snapshots"));expect(screen.getByText(/Approved Amount/)).toHaveTextContent("1%");expect(screen.queryByText(/Product product-1/)).not.toBeInTheDocument();
+ render(<MemoryRouter><PartnerFinancialLedgerPage owner/></MemoryRouter>);await screen.findByText("Partner: P1");expect(screen.getByText("Customer: Customer One | Product: Personal Loan")).toBeVisible();await userEvent.click(screen.getByText("Commission calculation details"));expect(screen.getByText("Commission Rate").nextElementSibling).toHaveTextContent("1%"); expect(screen.getByText("Calculation Basis").nextElementSibling).toHaveTextContent("Approved Amount"); expect(screen.queryByText("case-1")).not.toBeInTheDocument(); expect(screen.queryByText("disbursement-1")).not.toBeInTheDocument();expect(screen.queryByText(/Product product-1/)).not.toBeInTheDocument();
 });
 it("handles unavailable product relationships without exposing an internal ID",async()=>{render(<MemoryRouter><PartnerFinancialLedgerPage/></MemoryRouter>);await screen.findByText(/Product: Unavailable product/);expect(screen.queryByText(/Product product-1/)).not.toBeInTheDocument();});

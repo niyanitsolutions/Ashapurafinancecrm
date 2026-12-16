@@ -78,6 +78,7 @@ vi.mock("@/features/customer/api", async () => {
     ...actual,
     listOwnApplications: vi.fn(() => Promise.resolve(applicationsToReturn)),
     getFormDefinition: vi.fn(() => Promise.resolve(formDefToReturn)),
+    getApplicationFormDefinition: vi.fn(() => Promise.resolve(formDefToReturn)),
     listDocuments: vi.fn(() => Promise.resolve(documentsToReturn)),
     uploadApplicationDocument,
   };

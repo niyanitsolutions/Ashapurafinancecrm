@@ -22,4 +22,5 @@ describe("document action alerts",()=>{
     expect(screen.queryByRole("link")).not.toBeInTheDocument();
   });
   it("does not request an unavailable document",()=>{show([{...doc("a"),document_status:"not_available"}]);expect(screen.queryByRole("link")).not.toBeInTheDocument();});
+  it("does not make optional missing or rejected documents mandatory",()=>{show([{...doc("optional"),required:false},{...doc("optional-rejected",true,"rejected"),required:false}]);expect(screen.queryByRole("link")).not.toBeInTheDocument();});
 });

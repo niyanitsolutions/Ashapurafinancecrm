@@ -1,3 +1,4 @@
+import { usePortalRefresh } from "../usePortalRefresh";
 import { useEffect, useState } from "react";
 import { useParams } from "react-router-dom";
 import { ErrorBanner } from "@/components/forms/ErrorBanner";
@@ -38,6 +39,7 @@ export function ApplicationTimelinePage() {
   };
 
   useEffect(load, [id]);
+  usePortalRefresh(load);
 
   return (
     <SimplePageLayout title="Application Timeline" backTo={id ? `/portal/applications/${id}` : "/portal"}>

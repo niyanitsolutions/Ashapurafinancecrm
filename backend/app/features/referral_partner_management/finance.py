@@ -249,7 +249,17 @@ class PartnerFinance:
         if application:
             customer_id = application.get("customer_id")
             customer = await self.db.customers.find_one({"_id": ObjectId(customer_id)}, {"full_name": 1}) if ObjectId.is_valid(customer_id) else None
-            result.update(application_id=str(application["_id"]), customer_name=(customer or {}).get("full_name", "Profile not submitted"), referral_classification="partner")
+            result.update(application_id=str(application["_id"]), application_code=application.get("application_code") or "Application record unavailable", customer_name=(customer or {}).get("full_name") or "Customer record unavailable", referral_classification="partner")
+            earned, approved, paid = row.get("earned_minor", 0), row.get("approved_minor", 0), row.get("paid_minor", 0)
+            result["commission_status_label"] = ("On Hold" if row.get("on_hold") else "Paid" if earned > 0 and paid >= earned else "Pending Approval" if approved < earned else "Partially Paid" if paid else "Approved") if row.get("portal_ledger") else {"pending": "Pending Approval", "approved": "Approved", "paid": "Paid"}.get(row.get("status"), "Historical commission")
+            result["payment_status_label"] = "Paid" if (earned > 0 and paid >= earned) or (not row.get("portal_ledger") and row.get("status") == "paid") else "Partially Paid" if paid else "Unpaid"
+            rule_ids = {item.get("rule_id") for item in row.get("postings", [])} | {row.get("rule_id")}
+            rules = {str(item["_id"]): item async for item in self.db.commission_rules.find({"_id": {"$in": [ObjectId(value) for value in rule_ids if ObjectId.is_valid(value)]}})}
+            def rule_name(rule_id):
+                rule = rules.get(rule_id) or {}
+                return rule.get("label") or rule.get("name") or "Rule record unavailable"
+            result["commission_rule_name"] = rule_name(row.get("rule_id"))
+            result["postings"] = [{**item, "customer_name": result["customer_name"], "partner_name": result["partner_name"], "product_name": result["product_name"], "application_code": result["application_code"], "rule_name": rule_name(item.get("rule_id"))} for item in result.get("postings", [])]
         return result
 
     async def commission_exception(self, case, application, event, actor, reason, partner_id=None):

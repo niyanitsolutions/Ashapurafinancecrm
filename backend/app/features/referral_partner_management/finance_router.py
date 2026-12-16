@@ -238,18 +238,41 @@ async def own_statement(entry_id: str, svc: Portal, actor: Partner):
     row = await svc.db.commission_entries.find_one({"_id": to_object_id(entry_id), "partner_id": str(partner["_id"]), "is_deleted": False})
     if not row or not await PartnerFinance(svc.db).ledger_application(row):
         raise NotFoundError("Commission statement not found.")
-    # Match the CRM's CSV export format, with formula-safe user references.
     import csv
     import io
 
+    from app.utils.datetime import to_ist
+
+    finance = PartnerFinance(svc.db)
+    application = await finance.ledger_application(row)
+    context = await finance.display_context(row, application)
     output = io.StringIO()
     writer = csv.writer(output)
-    writer.writerow(["Case", "Event/payment", "Type", "Amount INR", "Date"])
-    for item in row.get("postings", []):
-        writer.writerow([row["case_id"], item["event_id"], "commission", f"{item['amount_minor'] / 100:.2f}", item["calculated_at"].isoformat()])
+    def safe(value):
+        value = str(value) if value is not None else ""
+        return "'" + value if value.lstrip().startswith(("=", "+", "-", "@", "\t", "\r")) else value
+    def write(values):
+        writer.writerow([safe(value) for value in values])
+    def display_date(value):
+        from datetime import datetime
+        try:
+            parsed = datetime.fromisoformat(value) if isinstance(value, str) else value
+            return to_ist(parsed).strftime("%d/%m/%Y %I:%M %p") if parsed else "Calculation date unavailable"
+        except (TypeError, ValueError):
+            return "Calculation date unavailable"
+    common = [context["customer_name"], context["partner_name"], context["application_code"], context["product_name"]]
+    write(["Customer", "Partner", "Application", "Product", "Commission Rule", "Rule Version", "Calculation Basis", "Approved Amount INR", "Disbursed Amount INR", "Calculation Amount INR", "Commission Rate", "Amount INR", "Commission Status", "Payment Status", "Date (IST)", "Type", "Payment Reference"])
+    if not row.get("portal_ledger") and not row.get("postings"):
+        write([*common, context["commission_rule_name"], row.get("rule_version", "Not recorded"), "Calculation basis not recorded", "Not recorded", "Not recorded", row.get("base_amount", "Not recorded"), str(row.get("rate_or_amount", "Not recorded")) + (" INR fixed" if row.get("calculation_type") == "flat" else "%"), row.get("commission_amount", "Not recorded"), context["commission_status_label"], context["payment_status_label"], display_date(row.get("created_at")), "Historical commission", ""])
+    for item in context.get("postings", []):
+        approved = item.get("approved_amount_minor")
+        if approved is None and item.get("amount_basis") == "approved_amount":
+            approved = item.get("calculation_amount_minor")
+        write([*common, item["rule_name"], item.get("rule_version", "Not recorded"), "Approved Amount" if item.get("amount_basis") == "approved_amount" else "Disbursed Amount", f"{approved/100:.2f}" if approved is not None else "Not recorded", f"{item['eligible_amount_minor']/100:.2f}", f"{item.get('calculation_amount_minor', item['eligible_amount_minor'])/100:.2f}", str(item["rate"]) + (" INR fixed" if item.get("calculation_type") == "flat" else "%"), f"{item['amount_minor']/100:.2f}", context["commission_status_label"], context["payment_status_label"], display_date(item["calculated_at"]), "Commission", ""])
     for item in row.get("payments", []):
-        reference = item["reference"]
-        if reference.lstrip().startswith(("=", "+", "-", "@", "\t", "\r")):
-            reference = "'" + reference
-        writer.writerow([row["case_id"], reference, "confirmed payment", f"{item['amount_minor'] / 100:.2f}", item["payment_date"].isoformat()])
+        write([*common, "", "", "", "", "", "", "", f"{item['amount_minor']/100:.2f}", context["commission_status_label"], context["payment_status_label"], display_date(item["payment_date"]), "Confirmed payment", item["reference"]])
+    for item in row.get("decisions", []):
+        if item.get("action") == "adjust":
+            write([*common, "", "", "", "", "", "", "", f"{item['amount_minor']/100:.2f}", context["commission_status_label"], context["payment_status_label"], display_date(item["created_at"]), "Commission adjustment", ""])
+
     return Response(output.getvalue(), media_type="text/csv", headers={"Cache-Control": "no-store", "Content-Disposition": 'attachment; filename="commission-statement.csv"'})

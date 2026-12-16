@@ -1,4 +1,5 @@
-import { useEffect, useState } from "react";
+import { usePortalRefresh } from "../usePortalRefresh";
+import { useEffect, useRef, useState } from "react";
 import { Link } from "react-router-dom";
 import { ErrorBanner } from "@/components/forms/ErrorBanner";
 import { PortalPage as SimplePageLayout } from "@/features/customer/components/PortalPage";
@@ -8,17 +9,20 @@ import { PortalApplicationCard } from "@/features/customer/components/PortalAppl
 import { Icon } from "@/theme/icons";
 
 export function ApplicationListPage() {
+  const epoch=useRef(0);
   const [applications, setApplications] = useState<ApplicationListItem[] | null>(null);
   const [error, setError] = useState<string | null>(null);
 
   const load = () => {
+    const current=++epoch.current;
     setError(null);
     listOwnApplications()
-      .then(setApplications)
-      .catch((err) => setError(getErrorMessage(err)));
+      .then(value=>{if(current===epoch.current)setApplications(value);})
+      .catch((err) => {if(current===epoch.current)setError(getErrorMessage(err));});
   };
 
   useEffect(load, []);
+  usePortalRefresh(load);
 
   return (
     <SimplePageLayout

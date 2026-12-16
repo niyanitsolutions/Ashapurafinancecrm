@@ -1,3 +1,5 @@
+import { PortalFinancialAmounts } from "../components/PortalFinancialAmounts";
+import { usePortalRefresh } from "../usePortalRefresh";
 import { ApplicationProfileFields } from "../applicationProfile";
 import { displayDob, isDobField } from "@/shared/dob";
 import { formatISTDateTime } from "@/shared/dateFormat";
@@ -15,6 +17,7 @@ import { documentCompletionSummary } from "@/features/customer/components/Docume
 import {
   getApplication as defaultGetApplication,
   getOwnCustomerProfile,
+  getApplicationFormDefinition,
   getFormDefinition as defaultGetFormDefinition,
   listDocuments as defaultListDocuments,
   markDocumentNotAvailable as defaultMarkDocumentNotAvailable,
@@ -62,6 +65,7 @@ export type ApplicationWorkflow = {
 export function ApplicationPage({workflow}: {workflow?: ApplicationWorkflow} = {}) {
   const { id: routeId } = useParams<{ id: string }>();
   const id = workflow?.applicationId ?? routeId;
+  const usingWorkflow = Boolean(workflow);
   const [referralConsent, setReferralConsent] = useState(false);
   const getApplication = workflow?.getApplication ?? defaultGetApplication;
   const getFormDefinition = workflow?.getFormDefinition ?? defaultGetFormDefinition;
@@ -132,7 +136,7 @@ export function ApplicationPage({workflow}: {workflow?: ApplicationWorkflow} = {
         setPendingProfile(app.pending_profile ?? {});
         setFormData(app.form_data ?? {});
         skipNextAutosave.current = true;
-        const def = await getFormDefinition(app.product_category, app.product_id);
+        const def = usingWorkflow ? await getFormDefinition(app.product_category, app.product_id) : await getApplicationFormDefinition(id);
         setFormDef(def);
         const docs = await listDocuments(id);
         setDocuments(docs);
@@ -140,7 +144,8 @@ export function ApplicationPage({workflow}: {workflow?: ApplicationWorkflow} = {
       .catch((err) => setError(getErrorMessage(err)));
   };
 
-  useEffect(load, [id, getApplication, getFormDefinition, listDocuments]);
+  useEffect(load, [id, getApplication, getFormDefinition, listDocuments, usingWorkflow]);
+  usePortalRefresh(load, application?.status === "submitted");
 
   useEffect(() => {
     if (!id) return;
@@ -380,9 +385,9 @@ export function ApplicationPage({workflow}: {workflow?: ApplicationWorkflow} = {
     }
   };
 
-  const progress = computeProgress(formDef.fields, formData);
+  const progress = application.status === "submitted" ? application.progress_percent : computeProgress(formDef.fields, formData);
   const savedSecondsAgo = savedAt ? Math.floor((nowTick - savedAt.getTime()) / 1000) : null;
-  const statusLabel = workflow?.statusLabel?.(application) ?? (application.status === "submitted" ? "Submitted" : "Draft");
+  const statusLabel = workflow?.statusLabel?.(application) ?? application.processing_status_label ?? (application.status === "submitted" ? "Submitted" : "Draft");
 
   const isStepComplete = (step: WizardStep): boolean => {
     if (step.kind === "fields") return computeProgress(step.fields, formData) === 100;
@@ -421,7 +426,7 @@ export function ApplicationPage({workflow}: {workflow?: ApplicationWorkflow} = {
       </div>
       <p className="text-sm text-text/60 mb-4">{application.product_name}</p>
       <dl className="portal-card grid grid-cols-1 sm:grid-cols-3 gap-4 mb-5 text-sm">
-        <div><dt className="text-slate-500">Processing stage</dt><dd>{application.case_status_label ?? statusLabel}</dd></div>
+        <div><dt className="text-slate-500">Processing stage</dt><dd>{application.current_stage_label ?? application.case_status_label ?? statusLabel}</dd></div>
         <div><dt className="text-slate-500">Submitted on</dt><dd>{application.submitted_at ? formatISTDateTime(application.submitted_at) : "Not yet submitted"}</dd></div>
         <div><dt className="text-slate-500">Next action</dt><dd>{isSubmitted ? "Check document requests and notifications" : "Complete your details and review"}</dd></div>
       </dl>
@@ -471,6 +476,7 @@ export function ApplicationPage({workflow}: {workflow?: ApplicationWorkflow} = {
         <label className="flex items-start gap-2"><input type="checkbox" checked={referralConsent} onChange={event=>setReferralConsent(event.target.checked)}/>I authorize AFS and the referring Partner to process and review the information and documents I provide for this application.</label>
         <p className="mt-2 text-text/60">Your entries stay on this screen until you authorize and continue. No referral draft is created before authorization.</p>
       </section>}
+      {!workflow && <PortalFinancialAmounts data={application}/>}
       {integratedProfile && !isSubmitted && stepIndex === 0 && <ApplicationProfileFields schema={formDef} data={formData} values={pendingProfile} onChange={onProfileChange} />}
       {needsProfile && !integratedProfile && !isSubmitted && stepIndex === 0 && <ApplicationProfileFields schema={formDef} data={formData} values={pendingProfile} onChange={onProfileChange} />}
 

@@ -1,3 +1,4 @@
+import { usePortalRefresh } from "../usePortalRefresh";
 import { Link, useSearchParams } from "react-router-dom";
 import { DocumentActionAlerts } from "./PortalHomePage";
 import { getOwnDashboard, type PortalDashboard } from "@/features/customer/api";
@@ -7,7 +8,7 @@ import { ErrorBanner } from "@/components/forms/ErrorBanner";
 import { PortalPage as SimplePageLayout } from "@/features/customer/components/PortalPage";
 import { CustomerDocumentChecklist as DocumentChecklist } from "@/features/customer/components/CustomerDocumentChecklist";
 import {
-  getFormDefinition,
+  getApplicationFormDefinition,
   listDocuments,
   listOwnApplications,
   markDocumentNotAvailable,
@@ -42,7 +43,7 @@ export function DocumentsPage() {
       const withDocs = await Promise.all(
         applications.map(async (application) => {
           const [formDef, documents] = await Promise.all([
-            getFormDefinition(application.product_category, application.product_id),
+            getApplicationFormDefinition(application.id),
             listDocuments(application.id),
           ]);
           return { application, formDef, documents };
@@ -58,6 +59,7 @@ export function DocumentsPage() {
   useEffect(() => {
     load();
   }, []);
+  usePortalRefresh(()=>{void load();}, !uploadingFor);
 
   const onUpload = async (applicationId: string, documentTypeId: string, file: File, password?: string, side?: string) => {
     setError(null);

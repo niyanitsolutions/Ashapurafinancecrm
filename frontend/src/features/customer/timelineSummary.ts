@@ -15,6 +15,7 @@ export interface Milestone {
 // (there's no separate "approved but not yet disbursed" status) — both are marked
 // together rather than inventing a status that doesn't exist.
 export function buildMilestones(dashboard: PortalDashboard): Milestone[] {
+  if (dashboard.timeline_entries?.length) return dashboard.timeline_entries.map(entry=>({label:entry.label,state:entry.state}));
   const milestones: Milestone[] = [];
   if (dashboard.has_lead) milestones.push({ label: "Lead Created", state: "completed" });
 
@@ -27,7 +28,7 @@ export function buildMilestones(dashboard: PortalDashboard): Milestone[] {
     milestones.push({ label: "Verification", state: "upcoming" });
     milestones.push({ label: "Approval", state: "upcoming" });
     milestones.push({ label: finalLabel, state: "upcoming" });
-  } else if (dashboard.status_label === "Approved") {
+  } else if (dashboard.status_label === "Approved" || dashboard.processing_status === "disbursed" || dashboard.status_label === "Disbursed") {
     milestones.push({ label: "Verification", state: "completed" });
     milestones.push({ label: "Approval", state: "completed" });
     milestones.push({ label: finalLabel, state: "completed" });
