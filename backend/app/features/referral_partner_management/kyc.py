@@ -203,7 +203,13 @@ class PartnerKycService:
         row = await self.db.partner_kyc_forms.find_one(query, sort=[("form_version", -1)], session=session)
         if not row:
             raise ConflictError("The Owner must publish a Partner KYC form and agreements first.")
-        return row
+        from app.features.referral_partner_management.kyc_schemas import default_fields
+
+        fields = list(row["fields"])
+        if not any(item["key"] == "upi_id" for item in fields):
+            upi = next(item for item in default_fields() if item.key == "upi_id")
+            fields.append(upi.model_dump())
+        return {**row, "fields": fields}
 
     async def publish(self, config: KycConfiguration, actor):
         if actor.role != "owner":
@@ -407,6 +413,13 @@ class PartnerKycService:
                     raise ConflictError("A new KYC configuration is available. Review and apply the updated form before submitting.")
             form = await self.configuration(payload.form_version_id, session=session)
             answers = dict(payload.answers)
+            from app.features.referral_partner_management.upi import normalize_upi
+
+            if submit or answers.get("upi_id"):
+                try:
+                    answers["upi_id"] = normalize_upi(answers.get("upi_id"))
+                except ValidationError as exc:
+                    raise field_error("upi_id", exc.message) from exc
             prior = json.loads(decrypt(old["answers_encrypted"])) if old and old.get("answers_encrypted") and not expired else {}
             for key in ("account_number", "pan_number"):
                 if str(answers.get(key, "")).startswith("*"):
@@ -704,6 +717,10 @@ class PartnerKycService:
                 form = await self.configuration(row["form_version_id"], session=session)
                 answers = json.loads(decrypt(row["answers_encrypted"]))
                 required = {item["key"] for item in form["fields"] if item["required"] and item["field_type"] not in FILE_TYPES and visible(KycField.model_validate(item), answers)}
+                if not answers.get("upi_id"):
+                    # Already-submitted historical KYC remains reviewable; every
+                    # new final submission is validated above and contains UPI.
+                    required.discard("upi_id")
                 if not required.issubset(request.verified_fields):
                     raise ValidationError("Verify every required KYC field before approving.")
                 for document_id in row["required_document_ids"]:

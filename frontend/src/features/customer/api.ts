@@ -543,11 +543,11 @@ export function startApplication(productCategory: string, productId: string, req
 
 export function listOwnApplications(status?: string) {
   const qs = status ? `?status=${status}` : "";
-  return apiRequest<ApplicationListItem[]>(`/applications/me${qs}`);
+  return apiRequest<ApplicationListItem[]>(`/applications/me${qs}`, {cache:"no-store"});
 }
 
 export function getApplication(applicationId: string) {
-  return apiRequest<ApplicationDetail>(`/applications/${applicationId}`);
+  return apiRequest<ApplicationDetail>(`/applications/${applicationId}`, {cache:"no-store"});
 }
 
 export function updateApplication(applicationId: string, payload: { form_data?: Record<string, unknown>; pending_profile?: Record<string, unknown> }) {
@@ -705,7 +705,7 @@ export interface MessageItem {
 }
 
 export function getOwnDashboard() {
-  return apiRequest<PortalDashboard>("/customers/me/dashboard");
+  return apiRequest<PortalDashboard>("/customers/me/dashboard", {cache:"no-store"});
 }
 
 export function getApplicationTimeline(applicationId: string) {

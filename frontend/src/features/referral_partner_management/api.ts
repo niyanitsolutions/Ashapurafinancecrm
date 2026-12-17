@@ -49,7 +49,7 @@ export interface CommissionEntry {
   rule_id: string;
   calculation_type: string;
   rate_or_amount: number;
-  base_amount: number;
+  base_amount?: number;
   commission_amount: number;
   status: string;
   approved_at: string | null;

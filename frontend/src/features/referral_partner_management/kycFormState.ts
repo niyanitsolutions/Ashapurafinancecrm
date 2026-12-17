@@ -1,3 +1,4 @@
+import { validUpi } from "./upi";
 import { ApiError } from "@/shared/api/client";
 import { normalizeFieldValue, validateField } from "@/components/forms/fieldValidation";
 import type { FormField } from "@/features/customer/api";
@@ -34,6 +35,7 @@ export function kycVersionChanges(old: KycForm, next: KycForm): string[] {
 
 export function kycErrors(record: KycRecord, form: KycForm, accepted: string[]) {
   const errors: Record<string, string> = {};
+  if(!validUpi(record.answers.upi_id))errors.upi_id="Enter a valid UPI ID such as name@bank or mobilenumber@bank.";
   for (const field of form.fields.filter(field => kycFieldVisible(field, record.answers))) {
     const value = fileKinds.includes(field.field_type) ? record.document_ids[field.key] : record.answers[field.key];
     const document = record.documents.find(doc => doc.id === value);

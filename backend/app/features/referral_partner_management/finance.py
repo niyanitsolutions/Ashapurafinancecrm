@@ -84,6 +84,7 @@ class PaymentDetails(BaseModel):
 
 class RecordPayout(PaymentDetails):
     version: int = Field(ge=1)
+    payment_type: Literal["full", "partial"] | None = None
 
 
 class PaymentAllocation(BaseModel):
@@ -442,9 +443,16 @@ class PartnerFinance:
         key = str(payload.request_key)
         prior = next((item for item in row["payments"] if item["request_key"] == key), None)
         if prior:
-            if prior["amount_minor"] != amount or prior["reference"] != payload.reference.strip():
+            if prior["amount_minor"] != amount or prior["reference"] != payload.reference.strip() or prior["method"] != payload.method or int(ensure_utc(prior["payment_date"]).timestamp()*1000) != int(ensure_utc(payload.payment_date).timestamp()*1000):
                 raise ConflictError("This payment request key was already used with different details.")
             return public_row(row)
+        if row["version"] != payload.version:
+            raise ConflictError("Balance changed. Reload before recording payment.")
+        outstanding = row["approved_minor"] - row["paid_minor"]
+        if payload.payment_type == "full" and amount != outstanding:
+            raise ConflictError("Full payment must equal the current approved outstanding balance.")
+        if payload.payment_type == "partial" and not 0 < amount < outstanding:
+            raise ValidationError("Partial payment must be greater than zero and less than the approved outstanding balance.")
         if row["on_hold"] or amount > row["approved_minor"] - row["paid_minor"]:
             raise ValidationError("Payment exceeds the approved outstanding balance or the commission is on hold.")
         if len(row["payments"]) >= 1000:

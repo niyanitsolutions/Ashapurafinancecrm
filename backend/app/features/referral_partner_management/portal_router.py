@@ -305,6 +305,14 @@ async def own_configuration(svc: Service, actor: Partner, version_id: str | None
     return ApiResponse.ok(public_row(await svc.configuration(version_id)))
 
 
+from app.features.referral_partner_management.payment_beneficiary import UpiUpdate, update_own_upi
+
+
+@router.put("/referral-partners/me/kyc/upi")
+async def update_partner_upi(payload: UpiUpdate, svc: Service, actor: Partner):
+    return ApiResponse.ok(await update_own_upi(svc.db, actor, payload))
+
+
 @router.get("/referral-partners/me/kyc")
 async def own_kyc(svc: Service, actor: Partner):
     return ApiResponse.ok(await svc.get(actor))

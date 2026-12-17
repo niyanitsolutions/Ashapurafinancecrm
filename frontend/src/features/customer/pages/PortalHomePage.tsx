@@ -1,3 +1,4 @@
+import { useFinancialPolicy } from "../financialPolicyContext";
 import { PortalFinancialAmounts } from "../components/PortalFinancialAmounts";
 import { PortalOverview } from "@/features/customer/components/PortalOverview";
 import { useEffect, useRef, useState } from "react";
@@ -74,6 +75,7 @@ function Hero({ customer, dashboard }: { customer: Customer; dashboard: PortalDa
 // awaiting upload, must be impossible to miss — not just another timeline entry. Shown
 // prominently at the TOP of the portal home page, above every other card.
 function ActionRequiredBanner({ dashboard }: { dashboard: PortalDashboard }) {
+  const policy=useFinancialPolicy();
   const [offer, setOffer] = useState<CustomerBankOffer | null>(null);
   const [selectedBankName, setSelectedBankName] = useState<string | null>(null);
   const [pendingDocs, setPendingDocs] = useState<AdditionalDocument[]>([]);
@@ -94,7 +96,7 @@ function ActionRequiredBanner({ dashboard }: { dashboard: PortalDashboard }) {
         }
       })
       .catch(() => {});
-  }, [dashboard.current_stage_label, dashboard.application_id]);
+  }, [dashboard.current_stage_label, dashboard.application_id, policy?.show_approved_amount]);
 
   if (dashboard.current_stage_label === "Offer Acceptance" && (offer || selectedBankName)) {
     return (
@@ -111,7 +113,7 @@ function ActionRequiredBanner({ dashboard }: { dashboard: PortalDashboard }) {
           </div>
           {offer && (
             <>
-              {offer.approved_amount != null && <div>
+              {(!policy || policy.show_approved_amount) && offer.approved_amount != null && <div>
                 <p className="text-[11px] uppercase tracking-wide text-text/40">Approved Amount</p>
                 <p className="font-semibold text-text">₹{offer.approved_amount.toLocaleString("en-IN")}</p>
               </div>}
@@ -323,8 +325,9 @@ export function PortalHomePage() {
     loadDashboard();
     const refresh = () => loadDashboard();
     window.addEventListener("focus", refresh);
+    window.addEventListener("afs-financial-visibility-changed",refresh);
     const timer = window.setInterval(refresh, 30000);
-    return () => { window.removeEventListener("focus", refresh); window.clearInterval(timer); };
+    return () => { window.removeEventListener("focus", refresh);window.removeEventListener("afs-financial-visibility-changed",refresh); window.clearInterval(timer); };
   }, [customer]);
 
   if (customer === undefined) {

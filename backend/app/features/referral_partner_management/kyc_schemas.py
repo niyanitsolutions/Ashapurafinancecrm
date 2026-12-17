@@ -41,6 +41,7 @@ def default_fields() -> list[KycField]:
         field("account_number", "Bank Account Number"), field("confirm_account_number", "Confirm Account Number"),
         field("ifsc", "IFSC Code", validation=FieldValidation(format="ifsc", auto_uppercase=True, trim=True)),
         field("bank_mobile", "Bank-linked Mobile", "mobile"), field("passbook", "Bank Passbook", "file"),
+        field("upi_id", "UPI ID", help_text="Name or mobile-based UPI ID. Format validation does not verify ownership."),
         field("aadhaar_type", "Aadhaar Document Type", "dropdown", options=["pdf", "images"]),
         field("aadhaar_pdf", "Masked e-Aadhaar PDF", "pdf", visible_when=condition("aadhaar_type", "pdf"), allowed_types=["application/pdf"]),
         field("aadhaar_front", "Masked Aadhaar Front", "image", visible_when=condition("aadhaar_type", "images"), allowed_types=["image/jpeg", "image/png"]),

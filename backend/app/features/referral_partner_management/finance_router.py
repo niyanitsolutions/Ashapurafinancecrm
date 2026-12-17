@@ -1,6 +1,7 @@
 """Owner financial authorization and scoped, read-only Partner statements."""
 
 from datetime import date
+from decimal import Decimal
 from typing import Literal
 
 from fastapi import APIRouter
@@ -25,6 +26,28 @@ from app.utils.datetime import utc_now
 from app.utils.helpers import to_object_id
 
 router = APIRouter(tags=["partner_finance"], route_class=PartnerRoute)
+
+
+@router.get("/referral-partners/portal/ledger/{entry_id}/payment-preparation")
+async def prepare_payment(entry_id: str, svc: Portal, actor: Owner, response: Response, amount: Decimal | None = None, method: Literal["bank_transfer", "upi", "cheque", "other"] = "bank_transfer"):
+    from app.features.referral_partner_management.finance import minor
+    from app.features.referral_partner_management.payment_beneficiary import beneficiary
+
+    response.headers["Cache-Control"] = "no-store"
+    row = await PartnerFinance._entry(svc.db, entry_id)
+    outstanding = max(0, row["approved_minor"] - row["paid_minor"])
+    selected = Decimal(outstanding)/100 if amount is None else amount
+    if amount is not None and (not amount.is_finite() or amount != Decimal(minor(amount))/100 or minor(amount) <= 0 or minor(amount) > outstanding):
+        raise ValidationError("Payment aid amount must be positive and no greater than the current approved outstanding balance.")
+    return ApiResponse.ok({"version": row["version"], "earned_minor": row["earned_minor"], "approved_minor": row["approved_minor"], "paid_minor": row["paid_minor"], "outstanding_minor": outstanding, "on_hold": row["on_hold"], "beneficiary": await beneficiary(svc.db, actor, row["partner_id"], amount=selected if outstanding else None, reference="Commission payment", method=method)})
+
+
+@router.get("/referral-partners/me/payment-details")
+async def own_payment_details(svc: Portal, actor: Partner, response: Response):
+    from app.features.referral_partner_management.payment_beneficiary import beneficiary
+
+    response.headers["Cache-Control"] = "no-store"
+    return ApiResponse.ok(await beneficiary(svc.db, actor))
 
 
 @router.post("/referral-partners/portal/commission-reconciliation")
@@ -146,12 +169,15 @@ async def owner_ledger(svc: Portal, actor: Owner, page: Page, partner_id: str | 
 
 
 @router.get("/referral-partners/me/ledger")
-async def own_ledger(svc: Portal, actor: Partner, page: Page):
+async def own_ledger(svc: Portal, actor: Partner, page: Page, response: Response):
+    response.headers["Cache-Control"] = "no-store"
     from app.features.referral_partner_management.kyc import PartnerKycService
 
     partner = await PartnerKycService(svc.db).partner(actor)
     rows, total = await ledger_page(svc, page, str(partner["_id"]))
-    return ApiResponse.ok([PartnerFinance.partner_view(row) for row in rows], meta=ResponseMeta(pagination=page.build_meta(total)))
+    from app.features.customer.financial_visibility import partner_financial_data
+
+    return ApiResponse.ok(await partner_financial_data(svc.db, str(partner["_id"]), [PartnerFinance.partner_view(row) for row in rows]), meta=ResponseMeta(pagination=page.build_meta(total)))
 
 
 @router.post("/referral-partners/portal/ledger/{entry_id}/action")
@@ -245,7 +271,9 @@ async def own_statement(entry_id: str, svc: Portal, actor: Partner):
 
     finance = PartnerFinance(svc.db)
     application = await finance.ledger_application(row)
-    context = await finance.display_context(row, application)
+    from app.features.customer.financial_visibility import partner_financial_data
+
+    context = await partner_financial_data(svc.db, str(partner["_id"]), await finance.display_context(row, application))
     output = io.StringIO()
     writer = csv.writer(output)
     def safe(value):
@@ -263,12 +291,12 @@ async def own_statement(entry_id: str, svc: Portal, actor: Partner):
     common = [context["customer_name"], context["partner_name"], context["application_code"], context["product_name"]]
     write(["Customer", "Partner", "Application", "Product", "Commission Rule", "Rule Version", "Calculation Basis", "Approved Amount INR", "Disbursed Amount INR", "Calculation Amount INR", "Commission Rate", "Amount INR", "Commission Status", "Payment Status", "Date (IST)", "Type", "Payment Reference"])
     if not row.get("portal_ledger") and not row.get("postings"):
-        write([*common, context["commission_rule_name"], row.get("rule_version", "Not recorded"), "Calculation basis not recorded", "Not recorded", "Not recorded", row.get("base_amount", "Not recorded"), str(row.get("rate_or_amount", "Not recorded")) + (" INR fixed" if row.get("calculation_type") == "flat" else "%"), row.get("commission_amount", "Not recorded"), context["commission_status_label"], context["payment_status_label"], display_date(row.get("created_at")), "Historical commission", ""])
+        write([*common, context["commission_rule_name"], row.get("rule_version", "Not recorded"), "Calculation basis not recorded", "Not recorded", "Not recorded", context.get("base_amount", ""), str(row.get("rate_or_amount", "Not recorded")) + (" INR fixed" if row.get("calculation_type") == "flat" else "%"), row.get("commission_amount", "Not recorded"), context["commission_status_label"], context["payment_status_label"], display_date(row.get("created_at")), "Historical commission", ""])
     for item in context.get("postings", []):
         approved = item.get("approved_amount_minor")
         if approved is None and item.get("amount_basis") == "approved_amount":
             approved = item.get("calculation_amount_minor")
-        write([*common, item["rule_name"], item.get("rule_version", "Not recorded"), "Approved Amount" if item.get("amount_basis") == "approved_amount" else "Disbursed Amount", f"{approved/100:.2f}" if approved is not None else "Not recorded", f"{item['eligible_amount_minor']/100:.2f}", f"{item.get('calculation_amount_minor', item['eligible_amount_minor'])/100:.2f}", str(item["rate"]) + (" INR fixed" if item.get("calculation_type") == "flat" else "%"), f"{item['amount_minor']/100:.2f}", context["commission_status_label"], context["payment_status_label"], display_date(item["calculated_at"]), "Commission", ""])
+        write([*common, item["rule_name"], item.get("rule_version", "Not recorded"), "Approved Amount" if item.get("amount_basis") == "approved_amount" else "Disbursed Amount", f"{approved/100:.2f}" if approved is not None else "", f"{item['eligible_amount_minor']/100:.2f}" if item.get("eligible_amount_minor") is not None else "", f"{item['calculation_amount_minor']/100:.2f}" if item.get("calculation_amount_minor") is not None else "", str(item["rate"]) + (" INR fixed" if item.get("calculation_type") == "flat" else "%"), f"{item['amount_minor']/100:.2f}", context["commission_status_label"], context["payment_status_label"], display_date(item["calculated_at"]), "Commission", ""])
     for item in row.get("payments", []):
         write([*common, "", "", "", "", "", "", "", f"{item['amount_minor']/100:.2f}", context["commission_status_label"], context["payment_status_label"], display_date(item["payment_date"]), "Confirmed payment", item["reference"]])
     for item in row.get("decisions", []):

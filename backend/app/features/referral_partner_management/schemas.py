@@ -118,7 +118,7 @@ class CommissionEntryResponse(BaseModel):
     rule_id: str
     calculation_type: str
     rate_or_amount: float
-    base_amount: float
+    base_amount: float | None = None
     commission_amount: float
     status: str
     approved_at: datetime | None

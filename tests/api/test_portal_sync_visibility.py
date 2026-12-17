@@ -375,7 +375,8 @@ async def test_nine_portals_sync_and_four_independent_visibility_combinations(
         detail = await request(client, "get", f"/applications/{app['id']}", headers)
         assert dashboard["processing_status"] == detail["processing_status"] == expected
         assert dashboard["pending_documents_count"] == 0
-        assert "approved_amount" not in dashboard and "disbursed_amount" not in detail
+        assert "approved_amount" not in dashboard
+        assert ("disbursed_amount" in detail) is (expected == "disbursed")
         listed = await request(client, "get", "/applications/me", headers)
         assert listed[0]["processing_status"] == expected
         refs = await request(
@@ -395,7 +396,7 @@ async def test_nine_portals_sync_and_four_independent_visibility_combinations(
         (3, (500000, 480000)),
     ]:
         app = apps[index]
-        endpoint = f"/applications/{app['id']}/customer-financial-visibility"
+        endpoint = "/company-settings/financial-visibility"
         for approved_on, disbursed_on in [
             (True, True),
             (True, False),
@@ -410,8 +411,12 @@ async def test_nine_portals_sync_and_four_independent_visibility_combinations(
                 owner_headers,
                 {
                     "version": state["version"],
-                    "show_approved_amount": approved_on,
-                    "show_disbursed_amount": disbursed_on,
+                    "customer": {
+                        **state["customer"],
+                        "show_approved_amount": approved_on,
+                        "show_disbursed_amount": disbursed_on,
+                    },
+                    "partner": state["partner"],
                 },
             )
             for path in [
@@ -520,25 +525,21 @@ async def test_nine_portals_sync_and_four_independent_visibility_combinations(
                 and original["case_id"] not in statement.text
             )
             assert next(iter(csv.reader(io.StringIO(statement.text))))[0] == "Customer"
-    # A stale Owner form cannot overwrite a newer preference or create an audit.
-    endpoint = f"/applications/{apps[0]['id']}/customer-financial-visibility"
+    # A stale Owner form cannot overwrite a newer global policy or create an audit.
+    endpoint = "/company-settings/financial-visibility"
     state = await request(client, "get", endpoint, owner_headers)
     audit_count = await mock_db.audit_logs.count_documents(
-        {"event_type": "customer_financial_visibility_updated"}
+        {"event_type": "global_financial_visibility_updated"}
     )
     stale = await client.put(
         "/api/v1" + endpoint,
         headers=owner_headers,
-        json={
-            "version": state["version"] - 1,
-            "show_approved_amount": True,
-            "show_disbursed_amount": True,
-        },
+        json={**state, "version": state["version"] - 1},
     )
     assert stale.status_code == 409
     assert (
         await mock_db.audit_logs.count_documents(
-            {"event_type": "customer_financial_visibility_updated"}
+            {"event_type": "global_financial_visibility_updated"}
         )
         == audit_count
     )

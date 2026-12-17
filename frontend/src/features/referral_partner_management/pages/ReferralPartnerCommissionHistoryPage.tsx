@@ -1,3 +1,5 @@
+import { usePortalRefresh } from "@/features/customer/usePortalRefresh";
+import { useFinancialPolicy } from "@/features/customer/financialPolicyContext";
 import { useEffect, useState } from "react";
 import { getErrorMessage } from "@/features/customer/errors";
 import { listOwnCommissionEntries, type CommissionEntry } from "@/features/referral_partner_management/api";
@@ -5,6 +7,9 @@ import { listOwnCommissionEntries, type CommissionEntry } from "@/features/refer
 const PAGE_SIZE = 20;
 
 export function ReferralPartnerCommissionHistoryPage() {
+  const policy=useFinancialPolicy();
+  const [revision,setRevision]=useState(0);
+  usePortalRefresh(()=>{setItems([]);setRevision(value=>value+1);});
   const [items, setItems] = useState<CommissionEntry[]>([]);
   const [total, setTotal] = useState(0);
   const [page, setPage] = useState(1);
@@ -21,7 +26,7 @@ export function ReferralPartnerCommissionHistoryPage() {
       })
       .catch((err) => setError(getErrorMessage(err)))
       .finally(() => setIsLoading(false));
-  }, [page, status]);
+  }, [page, status, revision]);
 
   const totalPages = Math.max(1, Math.ceil(total / PAGE_SIZE));
 
@@ -56,7 +61,7 @@ export function ReferralPartnerCommissionHistoryPage() {
             {items.map((entry) => (
               <tr key={entry.id} className="border-b border-border last:border-0">
                 <td className="px-4 py-3 capitalize">{entry.case_type}</td>
-                <td className="px-4 py-3">₹{entry.base_amount.toLocaleString()}</td>
+                <td className="px-4 py-3">{(!policy || (policy.show_approved_amount && policy.show_disbursed_amount)) && entry.base_amount != null ? `INR ${entry.base_amount.toLocaleString()}` : ""}</td>
                 <td className="px-4 py-3">₹{entry.commission_amount.toLocaleString()}</td>
                 <td className="px-4 py-3 capitalize">{entry.status}</td>
                 <td className="px-4 py-3">{entry.payment_reference || "—"}</td>

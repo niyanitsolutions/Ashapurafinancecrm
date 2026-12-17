@@ -12,11 +12,17 @@ path collision and zero lines change under app/features/employee/.
 
 from typing import Annotated, Any
 
-from fastapi import APIRouter, Depends
+from fastapi import APIRouter, Depends, Response
 
 from app.core.response import ApiResponse
 from app.features.access_control.permission_engine import require_permission
 from app.features.auth.models import User
+from app.features.customer.dependencies import CurrentUserDep
+from app.features.customer.financial_visibility import (
+    GlobalVisibilityUpdate,
+    global_settings,
+    identity_options,
+)
 from app.features.employee.schemas import BranchResponse, MasterDataResponse
 from app.features.system_settings import mappers
 from app.features.system_settings.dependencies import get_system_settings_service
@@ -48,6 +54,24 @@ router = APIRouter(tags=["system-settings"])
 
 ServiceDep = Annotated[SystemSettingsService, Depends(get_system_settings_service)]
 _MODULE = "system_settings"
+
+
+@router.get("/company-settings/financial-visibility")
+async def get_financial_visibility(service: ServiceDep, actor: CurrentUserDep, response: Response):
+    response.headers["Cache-Control"] = "no-store"
+    return ApiResponse.ok(await global_settings(service._db, actor))
+
+
+@router.put("/company-settings/financial-visibility")
+async def save_financial_visibility(payload: GlobalVisibilityUpdate, service: ServiceDep, actor: CurrentUserDep, response: Response):
+    response.headers["Cache-Control"] = "no-store"
+    return ApiResponse.ok(await global_settings(service._db, actor, payload))
+
+
+@router.get("/company-settings/financial-visibility/options")
+async def financial_visibility_options(service: ServiceDep, actor: CurrentUserDep, response: Response, kind: str, search: str = "", ids: str = ""):
+    response.headers["Cache-Control"] = "no-store"
+    return ApiResponse.ok(await identity_options(service._db, actor, kind, search, ids))
 
 
 def _perm(resource: str, action: str) -> Any:

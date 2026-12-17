@@ -1,3 +1,4 @@
+import { PortalFinancialVisibility } from "@/features/customer/components/PortalFinancialVisibility";
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { Link, Outlet, useLocation } from "react-router-dom";
 import { useAuth } from "@/features/auth/useAuth";
@@ -61,7 +62,7 @@ export function ReferralPartnerPortalLayout({ children }: { children?: ReactNode
       </aside>
       <div className="min-w-0 flex-1">
         <header className="flex items-center justify-between gap-3 border-b border-border bg-card p-4 md:hidden"><Link to="/referral-portal" className="font-bold text-primary-dark">AFS Partner Portal</Link><button ref={menuButton} type="button" aria-label="Open partner navigation" aria-expanded={menuOpen} aria-haspopup="dialog" onClick={() => setMenuOpen(true)} className="min-h-11 rounded-lg border border-border p-3 focus-visible:outline focus-visible:outline-primary"><Icon name="menu" className="h-5 w-5" /></button></header>
-        <main id="partner-content" className="min-w-0 p-4 sm:p-6">{children ?? <Outlet />}</main>
+        <main id="partner-content" className="min-w-0 p-4 sm:p-6"><PortalFinancialVisibility>{children ?? <Outlet />}</PortalFinancialVisibility></main>
       </div>
       <Modal solid open={menuOpen} onClose={closeMenu} title="Partner navigation" size="sm">{navigation}</Modal>
     </div>

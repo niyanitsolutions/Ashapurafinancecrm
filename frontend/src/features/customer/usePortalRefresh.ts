@@ -8,7 +8,8 @@ export function usePortalRefresh(refresh:()=>void, enabled=true) {
     if(!enabled)return;
     const run=()=>{if(document.visibilityState!=="hidden")latest.current();};
     window.addEventListener("focus",run);
+    window.addEventListener("afs-financial-visibility-changed",run);
     const timer=window.setInterval(run,30000);
-    return()=>{window.removeEventListener("focus",run);window.clearInterval(timer);};
+    return()=>{window.removeEventListener("focus",run);window.removeEventListener("afs-financial-visibility-changed",run);window.clearInterval(timer);};
   },[enabled]);
 }

@@ -1,3 +1,4 @@
+import { useFinancialPolicy } from "../financialPolicyContext";
 import { usePortalRefresh } from "../usePortalRefresh";
 import { useEffect, useState } from "react";
 import { useNavigate, useParams } from "react-router-dom";
@@ -23,6 +24,7 @@ import {
 // Acceptance but does NOT itself confirm acceptance — a separate, explicit Confirm
 // Acceptance action is always required (decision #129).
 export function LoanOffersPage() {
+  const policy=useFinancialPolicy();
   const { id: applicationId } = useParams<{ id: string }>();
   const navigate = useNavigate();
   const [loanCase, setLoanCase] = useState<LoanCaseDetail | null>(null);
@@ -90,7 +92,7 @@ export function LoanOffersPage() {
               <div className="text-xs text-text/50">Bank</div>
               <div className="text-sm font-medium text-text">{loanCase.selected_bank_name ?? "—"}</div>
             </div>
-            {loanCase.approved_amount != null && <div>
+            {(!policy || policy.show_approved_amount) && loanCase.approved_amount != null && <div>
               <div className="text-xs text-text/50">Approved Amount</div>
               <div className="text-sm font-medium text-text">{`₹${loanCase.approved_amount.toLocaleString("en-IN")}`}</div>
             </div>}
@@ -107,7 +109,7 @@ export function LoanOffersPage() {
               <div key={offer.id} className="rounded-card border border-border bg-card shadow-card p-5">
                 <h3 className="text-base font-semibold text-text">{offer.bank_name}</h3>
                 <div className="mt-3 grid grid-cols-2 gap-3">
-                  {offer.approved_amount != null && <div>
+                  {(!policy || policy.show_approved_amount) && offer.approved_amount != null && <div>
                     <div className="text-xs text-text/50">Approved Amount</div>
                     <div className="text-lg font-semibold text-text">₹{offer.approved_amount.toLocaleString("en-IN")}</div>
                   </div>}
@@ -163,6 +165,7 @@ export function LoanOffersPage() {
 // Requirement 8 — a full confirmation step showing every offer economics field before
 // the offer is actually selected, not a bare "are you sure?".
 function ConfirmOfferModal({ offer, onConfirm, onClose }: { offer: CustomerBankOffer | null; onConfirm: () => Promise<void>; onClose: () => void }) {
+  const policy=useFinancialPolicy();
   const [isSubmitting, setIsSubmitting] = useState(false);
   if (!offer) return null;
 
@@ -199,7 +202,7 @@ function ConfirmOfferModal({ offer, onConfirm, onClose }: { offer: CustomerBankO
           <div className="text-xs text-text/50">Bank</div>
           <div className="font-medium text-text">{offer.bank_name}</div>
         </div>
-        {offer.approved_amount != null && <div>
+        {(!policy || policy.show_approved_amount) && offer.approved_amount != null && <div>
           <div className="text-xs text-text/50">Approved Amount</div>
           <div className="font-medium text-text">₹{offer.approved_amount.toLocaleString("en-IN")}</div>
         </div>}

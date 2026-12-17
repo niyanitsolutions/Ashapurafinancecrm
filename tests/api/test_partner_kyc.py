@@ -5,12 +5,13 @@ from datetime import timedelta
 
 import fitz
 import pytest
-from bson import ObjectId
-from PIL import Image
-from test_partner_account_creation_mongo import partner_replica_db  # noqa: F401
-
 from app.features.referral_partner_management.kyc_schemas import default_fields
 from app.utils.datetime import utc_now
+from bson import ObjectId
+from PIL import Image
+from test_partner_account_creation_mongo import partner_replica_db as replica_fixture
+
+partner_replica_db = replica_fixture
 
 
 def pdf_bytes():
@@ -84,7 +85,7 @@ async def configured_kyc(client, owner_headers, mobile="9700030001", existing_pa
         "full_name": partner["full_name"], "mobile": mobile, "date_of_birth": "1990-01-01",
         "pan_number": "ABCDE1234F", "account_holder": partner["full_name"], "bank_name": "Synthetic Bank",
         "account_number": "123456789012", "confirm_account_number": "123456789012", "ifsc": "SBIN0000001",
-        "bank_mobile": mobile, "aadhaar_type": "pdf", "current_address": "Synthetic Current Address",
+        "upi_id": "synthetic.partner@upi", "bank_mobile": mobile, "aadhaar_type": "pdf", "current_address": "Synthetic Current Address",
         "permanent_address": "Synthetic Permanent Address", "residence_type": "own", "own_proof_type": "Electricity Bill", "consent": True,
     }
     documents = {}
@@ -96,6 +97,23 @@ async def configured_kyc(client, owner_headers, mobile="9700030001", existing_pa
         assert upload.status_code == 200, upload.text
         documents[key] = upload.json()["data"]["id"]
     return partner, headers, form, {"form_version_id": form["id"], "answers": answers, "document_ids": documents, "accepted_agreement_ids": [agreement_id] if agreement_id else [], "version": 1}
+
+
+async def test_upi_required_normalized_and_never_claimed_verified(client, mock_db, owner_headers, private_store):
+    _partner, headers, _form, payload = await configured_kyc(client, owner_headers)
+    payload["answers"].pop("upi_id")
+    rejected = await client.post("/api/v1/referral-partners/me/kyc/submit", headers=headers, json=payload)
+    assert rejected.status_code == 422
+    assert rejected.json()["error"]["details"]["field_errors"]["upi_id"]
+    payload["answers"]["upi_id"] = "  Name.Test_1@FutureHandle  "
+    saved = await client.post("/api/v1/referral-partners/me/kyc/submit", headers=headers, json=payload)
+    assert saved.status_code == 200, saved.text
+    assert saved.json()["data"]["answers"]["upi_id"] == "name.test_1@futurehandle"
+    details = await client.get("/api/v1/referral-partners/me/payment-details", headers=headers)
+    assert details.status_code == 200
+    assert details.json()["data"]["upi_verified"] is False
+    assert details.json()["data"]["upi_qr"] is None
+    assert "123456789012" not in details.text
 
 
 async def approve_existing_partner_kyc(client, owner_headers, partner, password="PartnerPass1!"):

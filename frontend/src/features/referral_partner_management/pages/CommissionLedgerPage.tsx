@@ -138,7 +138,7 @@ export function CommissionLedgerPage() {
                   <tr key={entry.id} className="border-b border-border last:border-0 hover:bg-background">
                     <td className="px-4 py-3">{entry.partner_name || entry.partner_id}</td>
                     <td className="px-4 py-3 capitalize">{entry.case_type}</td>
-                    <td className="px-4 py-3">₹{entry.base_amount.toLocaleString()}</td>
+                    <td className="px-4 py-3">{entry.base_amount != null ? `INR ${entry.base_amount.toLocaleString()}` : ""}</td>
                     <td className="px-4 py-3">₹{entry.commission_amount.toLocaleString()}</td>
                     <td className="px-4 py-3 capitalize">{entry.status}</td>
                     <td className="px-4 py-3">

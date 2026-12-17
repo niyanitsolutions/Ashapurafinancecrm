@@ -7,10 +7,10 @@ import socket
 from pathlib import Path
 
 import pytest
+from test_global_financial_visibility import global_world as world_fixture
 from test_portal_sync_visibility import mock_db as mongo_fixture
 from test_portal_sync_visibility import partner_replica_db as replica_fixture
 from test_portal_sync_visibility import private_store as store_fixture
-from test_portal_sync_visibility import sync_world as world_fixture
 
 mock_db = mongo_fixture
 partner_replica_db = replica_fixture
@@ -67,7 +67,10 @@ async def test_sync_production_bundle_at_four_widths(
             await asyncio.sleep(0.05)
         assert server.started
         apps = [
-            {key: app[key] for key in ("id", "application_code", "mobile", "name")}
+            {
+                key: app[key]
+                for key in ("id", "application_code", "mobile", "name", "customer_id")
+            }
             for app in sync_world["apps"]
         ]
         for width in [390, 768, 1366, 1920]:
@@ -96,7 +99,7 @@ async def test_sync_production_bundle_at_four_widths(
             output, _ = await asyncio.wait_for(browser.communicate(), 540)
             assert browser.returncode == 0, output.decode(errors="replace")
             result = json.loads(output)
-            assert result["visibility_checks"] == 12 and result["width"] == width
+            assert result["visibility_checks"] == 16 and result["width"] == width
     finally:
         if browser and browser.returncode is None:
             browser.kill()

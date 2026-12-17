@@ -1,3 +1,4 @@
+import { FinancialVisibilitySettings } from "../components/FinancialVisibilitySettings";
 import { CustomerDeletionSettings } from "@/features/customer/components/AccountDeletion";
 import { useEffect, useState } from "react";
 import { Button } from "@/components/buttons/Button";
@@ -124,6 +125,7 @@ export function CompanySettingsPage() {
       <ErrorBanner message={error} />
 
       <CustomerDeletionSettings />
+      <FinancialVisibilitySettings />
       <form onSubmit={onSave} className="max-w-2xl space-y-6">
         <div className="bg-card border border-border rounded-card shadow-card p-6">
           <FormField label="Company Name" value={companyName} onChange={(e) => setCompanyName(e.target.value)} />

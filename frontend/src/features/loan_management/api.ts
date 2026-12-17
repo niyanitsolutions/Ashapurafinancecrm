@@ -235,11 +235,11 @@ export function getLoanCase(caseId: string) {
 // Customer self-service ("mine") list/detail — used by the Portal to resolve which
 // Loan Case belongs to the customer's own application before showing bank offers.
 export function listOwnLoanCases() {
-  return apiRequest<LoanCaseListItem[]>("/loan-cases/mine");
+  return apiRequest<LoanCaseListItem[]>("/loan-cases/mine", {cache:"no-store"});
 }
 
 export function getOwnLoanCase(caseId: string) {
-  return apiRequest<LoanCaseDetail>(`/loan-cases/mine/${caseId}`);
+  return apiRequest<LoanCaseDetail>(`/loan-cases/mine/${caseId}`, {cache:"no-store"});
 }
 
 export function getLoanCaseTimeline(caseId: string) {
@@ -455,7 +455,7 @@ export function confirmOfferAcceptance(caseId: string) {
 
 // Customer self-service ("mine") — approved offers only, trimmed fields.
 export function listOwnBankOffers(caseId: string) {
-  return apiRequest<CustomerBankOffer[]>(`/loan-cases/mine/${caseId}/bank-offers`);
+  return apiRequest<CustomerBankOffer[]>(`/loan-cases/mine/${caseId}/bank-offers`, {cache:"no-store"});
 }
 
 export function selectOwnBankOffer(caseId: string, offerId: string) {

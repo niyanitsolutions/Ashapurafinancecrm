@@ -1,3 +1,4 @@
+import { PortalFinancialVisibility } from "@/features/customer/components/PortalFinancialVisibility";
 import { PortalDeletionSettingsLink } from "./AccountDeletion";
 import { useState, type ReactNode } from "react";
 import { Link, NavLink, Outlet } from "react-router-dom";
@@ -42,7 +43,7 @@ export function CustomerPortalLayout({ children }: { children?: ReactNode }) {
         <div className="portal-sidebar-help"><p>We're here to help with your application.</p><Link to="/portal/support">Contact support</Link>
           <button type="button" className="block" onClick={() => void logout()}>Sign out</button></div>
       </aside>
-      <main className="portal-shell-main" id="portal-main" tabIndex={-1}>{children ?? <Outlet />}</main>
+      <main className="portal-shell-main" id="portal-main" tabIndex={-1}><PortalFinancialVisibility>{children ?? <Outlet />}</PortalFinancialVisibility></main>
     </div>
     <DocumentRejectionAlert />
   </div>;

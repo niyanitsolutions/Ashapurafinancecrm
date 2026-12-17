@@ -112,9 +112,12 @@ async def application_state(db, application, *, customer=True):
     }
     if application.status != "draft":
         result["progress_percent"] = progress
-    if not customer or application.show_approved_amount_to_customer is True:
+    from app.features.customer.financial_visibility import effective_visibility
+
+    approved_visible, disbursed_visible = await effective_visibility(db, "customer", application.customer_id) if customer else (True, True)
+    if approved_visible:
         result["approved_amount"] = approved
-    if not customer or application.show_disbursed_amount_to_customer is True:
+    if disbursed_visible:
         result["disbursed_amount"] = disbursed
     return result, daily if use_daily else None
 

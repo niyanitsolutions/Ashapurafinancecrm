@@ -235,7 +235,8 @@ async def update_own_profile(
 
 
 @router.get("/customers/me/dashboard")
-async def get_own_dashboard(service: ServiceDep, current_user: CurrentUserDep, _customer: CustomerDep) -> ApiResponse[PortalDashboardResponse]:
+async def get_own_dashboard(service: ServiceDep, current_user: CurrentUserDep, _customer: CustomerDep, response: Response) -> ApiResponse[PortalDashboardResponse]:
+    response.headers["Cache-Control"] = "no-store"
     dashboard = await service.get_portal_dashboard(current_user)
     return ApiResponse[PortalDashboardResponse].ok(dashboard)
 
@@ -430,8 +431,9 @@ async def start_application(
 
 @router.get("/applications/me")
 async def list_own_applications(
-    service: ServiceDep, current_user: CurrentUserDep, _customer: CustomerDep, status: str | None = None
+    service: ServiceDep, current_user: CurrentUserDep, _customer: CustomerDep, response: Response, status: str | None = None
 ) -> ApiResponse[list[ApplicationListItem]]:
+    response.headers["Cache-Control"] = "no-store"
     applications = await service.list_own_applications(current_user, status=status)
     customer_map, product_map, employee_map = await service.resolve_names_for_applications(applications)
     items = []
@@ -554,13 +556,24 @@ async def get_customer_financial_visibility(application_id: str, service: Servic
     return ApiResponse.ok(await financial_visibility_settings(service, application_id, actor))
 
 
+@router.get("/portal-financial-visibility")
+async def own_financial_visibility(service: ServiceDep, actor: CurrentUserDep):
+    from fastapi.responses import JSONResponse
+
+    from app.features.customer.financial_visibility import own_visibility
+
+    return JSONResponse(ApiResponse.ok(await own_visibility(service._db, actor)).model_dump(mode="json"), headers={"Cache-Control": "no-store"})
+
+
 @router.put("/applications/{application_id}/customer-financial-visibility")
 async def update_customer_financial_visibility(application_id: str, payload: VisibilityUpdate, service: ServiceDep, actor: CurrentUserDep):
     return ApiResponse.ok(await financial_visibility_settings(service, application_id, actor, payload))
 
 
 @router.get("/applications/{application_id}")
-async def get_application(application_id: str, service: ServiceDep, current_user: CurrentUserDep) -> ApiResponse[ApplicationDetailResponse]:
+async def get_application(application_id: str, service: ServiceDep, current_user: CurrentUserDep, response: Response) -> ApiResponse[ApplicationDetailResponse]:
+    if current_user.role == CUSTOMER:
+        response.headers["Cache-Control"] = "no-store"
     # `CurrentUserDep` alone authenticates every role, including Referral Partner — the
     # role branch below must therefore end in an explicit deny, not fall through to the
     # staff path for anyone who isn't a Customer. `get_application_for_staff` only scopes

@@ -1,3 +1,4 @@
+import { PartnerPaymentDetails } from "../components/PartnerPaymentDetails";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { Link } from "react-router-dom";
 import { Button } from "@/components/buttons/Button";
@@ -113,6 +114,7 @@ export function PartnerKycPage() {
   });
   return <SimplePageLayout title="Complete Partner KYC" subtitle="Private document review. Uploading documents does not verify bank ownership or authenticate Aadhaar.">
     {previewId && <PrivateKycPreview id={previewId} onClose={() => setPreviewId(null)} />}
+    <PartnerPaymentDetails approved={record?.status === "approved"} revision={record?.version}/>
     <div ref={root}>
     <div data-kyc-summary tabIndex={-1}><ErrorBanner message={error} />
     {!!Object.keys(fieldErrors).length && <p role="alert" className="mb-4 text-danger">Check the highlighted fields below.</p>}</div>

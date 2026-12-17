@@ -101,6 +101,11 @@ class CompanySettings(BaseDocument):
     calls. See CompanySettingsRepository.get_or_create."""
 
     singleton_key: str = "default"
+    # Private policy fields; dedicated strict DTOs validate writes. Tolerant reads
+    # preserve malformed legacy values for explicit Owner repair without breaking
+    # unrelated company-profile reads or losing policy data during serialization.
+    financial_visibility: Any = Field(default_factory=dict, repr=False)
+    financial_visibility_version: Any = 0
     # Changed only through the dedicated Owner-only account deletion setting.
     allow_customer_deletion_requests: bool = False
     # Owner-managed billing configuration; deliberately excluded from the general

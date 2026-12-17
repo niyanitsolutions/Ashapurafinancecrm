@@ -104,7 +104,13 @@ async def list_own_commission_entries(
 ) -> ApiResponse[list[CommissionEntryResponse]]:
     entries, total = await service.list_own_commission_entries(actor, status=status, skip=page.skip, limit=page.page_size)
     items = [mappers.commission_entry_to_response(e, None) for e in entries]
-    return ApiResponse[list[CommissionEntryResponse]].ok(items, meta=ResponseMeta(pagination=page.build_meta(total)))
+    from fastapi.responses import JSONResponse
+
+    from app.features.customer.financial_visibility import partner_financial_data
+
+    partner = await service.get_own_partner(actor)
+    data = await partner_financial_data(service._db, partner.require_id(), [item.model_dump(mode="json") for item in items])
+    return JSONResponse(ApiResponse.ok(data, meta=ResponseMeta(pagination=page.build_meta(total))).model_dump(mode="json"), headers={"Cache-Control": "no-store"})
 
 
 # ---------------------------------------------------------------------- Owner: partner lifecycle
