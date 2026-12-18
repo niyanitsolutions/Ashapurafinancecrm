@@ -282,6 +282,9 @@ async def pipeline(
     ]
     if (not assigned or assigned == "__unassigned__") and await LeadService(db)._has_broad_visibility(actor):
         p.append(registration_rows())
+    from app.features.employee_transfers.placement import placement_stages
+
+    p += await placement_stages(db)
     lead_join = lookup("leads", "lead_id", "lead")
     lead_join[0]["$set"]["record_id"] = {"$toString": "$_id"}
     p += lead_join
@@ -610,7 +613,14 @@ async def pipeline(
         ]
     if criteria:
         p += [{"$match": criteria}]
-    return p
+    # Keep the deployment's existing stage budget when adding transfer placement.
+    compact = []
+    for stage in p:
+        if "$match" in stage and compact and "$match" in compact[-1]:
+            compact[-1] = {"$match": {"$and": [compact[-1]["$match"], stage["$match"]]}}
+        else:
+            compact.append(stage)
+    return compact
 
 
 @router.get("/document-collection/grouped")

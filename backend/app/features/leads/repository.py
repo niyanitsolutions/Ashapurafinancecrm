@@ -113,14 +113,16 @@ class LeadRepository(CustomerOwnedRead, BaseRepository[Lead]):
             assigned_to=assigned_to, created_by=created_by, status=status, stage=stage, exclude_stage=exclude_stage,
         )
         query = await self._ownership_scope(query)
-        total = await self.collection.count_documents(query)
+        from app.features.employee_transfers.placement import placement_stages
+
+        total_rows = await self.collection.aggregate([{"$match": query}, *await placement_stages(self._db), {"$count": "n"}]).to_list(1)
+        total = total_rows[0]["n"] if total_rows else 0
         if sort:
             # An explicit sort was requested (e.g. CSV export's created_at desc) — unchanged.
-            from app.shared.bounded_reads import page, stable_sort
+            from app.shared.bounded_reads import stable_sort
 
-            cursor = self.collection.find(query).skip(skip).limit(limit).sort(stable_sort(sort))
-
-            items = await self._owned_models(await page(cursor, limit))
+            docs = await self.collection.aggregate([{"$match": query}, *await placement_stages(self._db), {"$sort": dict(stable_sort(sort))}, {"$skip": skip}, {"$limit": limit}]).to_list(limit)
+            items = await self._owned_models(docs)
         else:
             items = await self._find_with_follow_up_priority(query, skip=skip, limit=limit)
         return items, total
@@ -158,6 +160,9 @@ class LeadRepository(CustomerOwnedRead, BaseRepository[Lead]):
             {"$skip": skip},
             {"$limit": limit},
         ]
+        from app.features.employee_transfers.placement import placement_stages
+
+        pipeline[1:1] = await placement_stages(self._db)
         docs = await self.collection.aggregate(pipeline).to_list(length=limit)
         return await self._owned_models(docs)
 
@@ -177,7 +182,10 @@ class LeadRepository(CustomerOwnedRead, BaseRepository[Lead]):
             assigned_to=assigned_to, created_by=created_by, status=None, stage=stage, exclude_stage=exclude_stage,
         )
         query = await self._ownership_scope(query)
-        return await self.collection.count_documents(query)
+        from app.features.employee_transfers.placement import placement_stages
+
+        rows = await self.collection.aggregate([{ "$match": query}, *await placement_stages(self._db), {"$count": "n"}]).to_list(1)
+        return rows[0]["n"] if rows else 0
 
 
 class LeadNoteRepository(BaseRepository[LeadNote]):

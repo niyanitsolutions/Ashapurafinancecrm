@@ -448,6 +448,17 @@ class LeadService:
             product_category="loan", skip=0, limit=1000, sort=[("created_at", -1)], lead_id_is_none=True, include_partner_drafts=True,
         )
         candidates = [a for a in candidates if a.status in (ApplicationStatus.DRAFT, ApplicationStatus.SUBMITTED) and a.customer_id]
+        from app.features.employee_transfers.placement import placement_stages
+
+        transfer_placement = await placement_stages(self._db)
+        if candidates and transfer_placement:
+            from bson import ObjectId
+
+            visible = {str(row["_id"]) for row in await self._db.applications.aggregate([
+                {"$match": {"_id": {"$in": [ObjectId(item.require_id()) for item in candidates]}}},
+                *transfer_placement, {"$project": {"_id": 1}},
+            ]).to_list(len(candidates))}
+            candidates = [item for item in candidates if item.require_id() in visible]
         if product_id:
             candidates = [a for a in candidates if a.product_id == product_id]
         if not candidates:
@@ -741,8 +752,11 @@ class LeadService:
         if dc_assigned_to:
             match["assigned_to"] = dc_assigned_to
         match = await self._applications._ownership_scope(match)
+        from app.features.employee_transfers.placement import placement_stages
+
         counted = await self._db.applications.aggregate([
             {"$match": match},
+            *await placement_stages(self._db),
             {"$set": {"_count_app_id": {"$toString": "$_id"}}},
             {"$lookup": {"from": "application_workflows", "localField": "_count_app_id", "foreignField": "application_id", "as": "_count_cases"}},
             {"$match": {"_count_cases": {"$not": {"$elemMatch": {"case_type": "loan", "is_deleted": False, "moved_to_loan_management_at": {"$ne": None}}}}}},

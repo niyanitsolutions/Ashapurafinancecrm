@@ -75,6 +75,23 @@ class Transfers:
 
     async def resolve(self, ref: Record, employee_id=None):
         entity, rid = ref.entity, ref.record_id
+        if entity == "daily":
+            workspace = await self.db.daily_follow_ups.find_one({"_id": ObjectId(rid), "is_deleted": False})
+            if not workspace or (employee_id and workspace.get("assigned_to") != employee_id):
+                raise NotFoundError("Record is unavailable or no longer assigned to you.")
+            if workspace.get("application_id") or workspace.get("lead_id"):
+                graph = await self.resolve(Record(entity="application" if workspace.get("application_id") else "lead", record_id=workspace.get("application_id") or workspace["lead_id"]), employee_id)
+                if not graph["workspace"] or graph["workspace"]["_id"] != workspace["_id"]:
+                    raise ConflictError("Existing follow-up linkage requires Owner review.")
+                # A linked workspace is a view of its canonical intake record;
+                # opening Transfer from Daily must not rewrite that source module.
+                return graph
+            if workspace.get("case_id") or not workspace.get("assigned_to"):
+                raise ConflictError("Linked ownership requires Owner review before transferring.")
+            customer = await self.db.customers.find_one({"_id": ObjectId(workspace["customer_id"]), "is_deleted": False}) if workspace.get("customer_id") else None
+            return {"entity": "daily", "record_id": rid, "key": f"daily:{rid}", "history_key": f"daily:{rid}", "tracking": workspace,
+                    "primary": workspace, "lead": None, "app": None, "customer": customer, "mirrors": [("daily_follow_ups", workspace)],
+                    "workspace": workspace, "source_module": "daily_follow_up"}
         lead = app = None
         if entity == "lead":
             lead = await self.db.leads.find_one({"_id": ObjectId(rid), "is_deleted": False})
@@ -198,17 +215,19 @@ class Transfers:
             "customer": customer,
             "mirrors": mirrors,
             "workspace": workspaces[0] if workspaces else None,
+            "source_module": {"fresh": "fresh_leads", "assigned": "my_leads", "document_collection": "document_collection"}.get((lead or {}).get("stage"), "document_collection"),
         }
 
     async def eligibility(self, records, actor):
-        own = await self.employee(actor)
+        own = await self.employee(actor, owner=True)
         from app.features.employee_transfers.eligibility_reads import snapshot
 
+        # Daily selections use the same bounded graph snapshot after resolving their exact links.
         reader = Transfers(await snapshot(self.db, records))
         result = []
         for ref in records:
             try:
-                graph = await reader.resolve(ref, str(own["_id"]))
+                graph = await reader.resolve(ref, str(own["_id"]) if own else None)
                 previous = (
                     await reader.db.employee_work_transfer_states.find_one(
                         {"_id": ObjectId(graph["tracking"]["active_work_transfer_id"])}
@@ -231,7 +250,7 @@ class Transfers:
                         "version": graph["primary"].get("version", 1),
                         "code": graph["primary"].get("application_code")
                         or graph["primary"].get("lead_code"),
-                        "name": source.get("full_name", ""),
+                        "name": source.get("full_name") or graph["primary"].get("customer_name", ""),
                     }
                 )
             except (ConflictError, NotFoundError, ValidationError) as exc:
@@ -246,8 +265,8 @@ class Transfers:
         return result
 
     async def create(self, payload: Create, actor):
-        own = await self.employee(actor)
-        sender = str(own["_id"])
+        own = await self.employee(actor, owner=True)
+        sender = str(own["_id"]) if own else None
         if sender == payload.destination_employee_id:
             raise ValidationError("Choose a different destination employee.")
         fingerprint = hashlib.sha256(
@@ -265,7 +284,7 @@ class Transfers:
             async with await self.db.client.start_session() as session, session.start_transaction():
                 bound = TransactionDB(self.db, session)
                 service = Transfers(bound)
-                await service.employee(actor)
+                await service.employee(actor, owner=True)
                 target = await service.destination(payload.destination_employee_id, touch=True)
                 graphs, seen = [], set()
                 for index, ref in enumerate(payload.records):
@@ -288,6 +307,10 @@ class Transfers:
                 ids = []
                 for graph in graphs:
                     primary = graph["primary"]
+                    sender = primary["assigned_to"]
+                    if sender == payload.destination_employee_id:
+                        raise ValidationError("Choose a different destination employee.")
+                    sender_profile = own or await bound.employees.find_one({"_id": ObjectId(sender)}, {"display_name": 1})
                     prior_id = graph["tracking"].get("active_work_transfer_id")
                     prior = (
                         await bound.employee_work_transfer_states.find_one(
@@ -303,6 +326,9 @@ class Transfers:
                     tid, now = ObjectId(), utc_now()
                     source = graph["customer"] or graph["lead"] or {}
                     sequence = graph["tracking"].get("work_transfer_sequence", 0) + 1
+                    origin = await bound.employee_work_transfers.find_one({"record_key": graph["history_key"]}, sort=[("sequence", 1)])
+                    original_employee = (origin or {}).get("original_employee_id") or (origin or {}).get("sender_id") or sender
+                    source_module = (origin or {}).get("source_module") or graph["source_module"]
                     row = {
                         "_id": tid,
                         "record_key": graph["history_key"],
@@ -311,9 +337,9 @@ class Transfers:
                         "record_oid": primary["_id"],
                         "customer_oid": (graph["customer"] or {}).get("_id"),
                         "code": primary.get("application_code") or primary.get("lead_code"),
-                        "customer_name": source.get("full_name", ""),
+                        "customer_name": source.get("full_name") or primary.get("customer_name", ""),
                         "sender_id": sender,
-                        "sender_name": own["display_name"],
+                        "sender_name": (sender_profile or {}).get("display_name", "Owner"),
                         "recipient_id": payload.destination_employee_id,
                         "recipient_name": target["display_name"],
                         "reason": payload.reason.strip(),
@@ -321,6 +347,8 @@ class Transfers:
                         "initiated_by": actor.require_id(),
                         "sequence": sequence,
                         "previous_transfer_id": prior_id,
+                        "source_module": source_module,
+                        "original_employee_id": original_employee,
                         "batch_id": str(payload.request_key),
                     }
                     for collection, document in graph["mirrors"]:
@@ -343,6 +371,7 @@ class Transfers:
                                     "auto_assignment_eligible": False,
                                     "active_work_transfer_id": str(tid),
                                     "work_transfer_sequence": sequence,
+                                    **({"employee_name": target["display_name"]} if collection == "daily_follow_ups" else {}),
                                 },
                                 "$inc": {"version": 1},
                             },
@@ -351,7 +380,7 @@ class Transfers:
                             raise ConflictError(
                                 "Ownership changed during transfer. No records were transferred."
                             )
-                    if graph["workspace"]:
+                    if graph["workspace"] and graph["entity"] != "daily":
                         workspace = graph["workspace"]
                         changed = await bound.daily_follow_ups.update_one(
                             {"_id": workspace["_id"], "version": workspace.get("version", 1)},
@@ -359,6 +388,8 @@ class Transfers:
                                 "$set": {
                                     "assigned_to": payload.destination_employee_id,
                                     "employee_name": target["display_name"],
+                                    "active_work_transfer_id": str(tid),
+                                    "assignment_origin": "employee_transfer",
                                 },
                                 "$inc": {"version": 1},
                             },
@@ -446,6 +477,10 @@ class Transfers:
 
     async def work(self, tid, actor, preview=True):
         _row, _own, graph, _state = await self.current(tid, actor)
+        if graph["entity"] == "daily":
+            from app.features.daily_operations.service import public
+
+            return public(graph["workspace"])
         service = TransferDaily(self.db, tid)
         from app.features.customer.models import Application
         from app.features.leads.models import Lead
@@ -481,7 +516,7 @@ class Transfers:
                 if payload.version != expected:
                     raise ConflictError("The follow-up changed. Reload before updating.")
                 primary = graph["primary"]
-                collection = bound.applications if graph["app"] else bound.leads
+                collection = bound.daily_follow_ups if graph["entity"] == "daily" else bound.applications if graph["app"] else bound.leads
                 changed = await collection.update_one(
                     {
                         "_id": primary["_id"],
@@ -504,6 +539,10 @@ class Transfers:
                     actor,
                     record_id=workspace["id"],
                     version=workspace["version"],
+                )
+                await bound.daily_follow_ups.update_one(
+                    {"_id": ObjectId(updated["id"])},
+                    {"$set": {"active_work_transfer_id": tid, "assignment_origin": "employee_transfer"}},
                 )
                 now = utc_now()
                 if state["status"] == "pending":

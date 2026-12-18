@@ -2,7 +2,9 @@
 
 import re
 
+from app.features.daily_operations.follow_status import status_stage
 from app.features.employee_transfers.service import Transfers
+from app.utils.datetime import utc_now
 
 
 def dto(row, own, state, current=False, daily=None):
@@ -23,6 +25,8 @@ def dto(row, own, state, current=False, daily=None):
                 "created_at",
                 "sequence",
                 "batch_id",
+                "source_module",
+                "original_employee_id",
             ]
         },
         "status": state.get("status", "pending"),
@@ -35,7 +39,7 @@ def dto(row, own, state, current=False, daily=None):
         "can_update": current and state.get("status") in {"pending", "accepted"},
         "can_transfer": current and state.get("status") == "accepted",
     }
-    if daily and current:
+    if daily is not None:
         result["daily"] = {
             key: daily.get(key)
             for key in [
@@ -47,13 +51,15 @@ def dto(row, own, state, current=False, daily=None):
                 "remarks",
                 "due_date",
                 "date",
+                "reeligible_date",
+                "employee_name",
             ]
         }
     return result
 
 
 async def listing(
-    db, actor, direction="all", status="", search="", daily=False, page=1, page_size=25
+    db, actor, direction="all", status="", search="", daily=False, page=1, page_size=25, *, active_only=False, count_only=False, filters=None
 ):
     service = Transfers(db)
     employee = await service.employee(actor, owner=True)
@@ -61,8 +67,6 @@ async def listing(
     scope = {"$or": [{"sender_id": own}, {"recipient_id": own}]} if own else {}
     if own and direction != "all":
         scope = {"recipient_id" if direction == "incoming" else "sender_id": own}
-    if daily:
-        scope = {"recipient_id": own} if own else {"_id": {"$exists": False}}
     pipeline = [
         {"$match": scope},
         {
@@ -103,14 +107,6 @@ async def listing(
         },
         {
             "$lookup": {
-                "from": "daily_follow_ups",
-                "localField": "state.daily_oid",
-                "foreignField": "_id",
-                "as": "daily",
-            }
-        },
-        {
-            "$lookup": {
                 "from": "customers",
                 "localField": "customer_oid",
                 "foreignField": "_id",
@@ -120,18 +116,32 @@ async def listing(
     ]
     if status:
         pipeline.append({"$match": {"state.status": status}})
-    if daily:
-        pipeline.append(
-            {
-                "$match": {
-                    "state.status": "accepted",
-                    "state.accepted_at": {"$ne": None},
-                    "source.assigned_to": own,
-                    "source.is_deleted": False,
-                    "$expr": {"$eq": ["$source.active_work_transfer_id", {"$toString": "$_id"}]},
-                }
-            }
-        )
+    pipeline += [
+        {"$lookup": {"from": "daily_follow_ups", "localField": "record_oid", "foreignField": "_id", "as": "standalone"}},
+        {"$set": {"source": {"$cond": [{"$eq": ["$entity", "daily"]}, {"$first": "$standalone"}, "$source"]}}},
+        {"$lookup": {"from": "daily_follow_ups", "let": {"rid": "$record_id", "kind": "$entity", "did": "$state.daily_oid", "oid": "$record_oid"},
+                     "pipeline": [{"$match": {"is_deleted": False, "$expr": {"$or": [
+                         {"$eq": ["$_id", "$$did"]},
+                         {"$and": [{"$eq": ["$$kind", "daily"]}, {"$eq": ["$_id", "$$oid"]}]},
+                         {"$and": [{"$eq": ["$$kind", "application"]}, {"$eq": ["$application_id", "$$rid"]}]},
+                         {"$and": [{"$eq": ["$$kind", "lead"]}, {"$eq": ["$lead_id", "$$rid"]}]},
+                     ]}}}, {"$sort": {"created_at": 1}}, {"$limit": 1}, status_stage(utc_now())], "as": "daily"}},
+        {"$lookup": {"from": "loan_products", "let": {"pid": {"$convert": {"input": "$source.product_id", "to": "objectId", "onError": None, "onNull": None}}},
+                     "pipeline": [{"$match": {"$expr": {"$eq": ["$_id", "$$pid"]}}}, {"$project": {"name": 1}}], "as": "product"}},
+        {"$lookup": {"from": "employees", "let": {"eid": {"$convert": {"input": "$source.assigned_to", "to": "objectId", "onError": None, "onNull": None}}},
+                     "pipeline": [{"$match": {"$expr": {"$eq": ["$_id", "$$eid"]}}}, {"$project": {"display_name": 1}}], "as": "employee"}},
+        {"$lookup": {"from": "employee_work_transfers", "let": {"key": "$record_key"},
+                     "pipeline": [{"$match": {"$expr": {"$eq": ["$record_key", "$$key"]}}}, {"$sort": {"sequence": 1}}, {"$limit": 1}, {"$project": {"sender_id": 1, "source_module": 1}}], "as": "origin"}},
+    ]
+    # Standalone records must be resolved before checking active placement.
+    if active_only:
+        pipeline.append({"$match": {"state.status": {"$in": ["pending", "accepted"]}, "source.is_deleted": False,
+            **({"source.assigned_to": own, "recipient_id": own} if own else {}),
+            "$expr": {"$and": [
+                {"$eq": ["$source.assigned_to", "$recipient_id"]},
+                {"$eq": ["$source.active_work_transfer_id", {"$toString": "$_id"}]},
+                {"$ne": ["$source.assigned_to", {"$ifNull": ["$original_employee_id", {"$first": "$origin.sender_id"}]}]},
+            ]}}})
     if search.strip():
         regex = {"$regex": re.escape(search.strip()), "$options": "i"}
         pipeline.append(
@@ -141,9 +151,9 @@ async def listing(
                         {"code": regex},
                         {"customer_name": regex},
                         {
-                            "source.assigned_to": own,
+                            **({"source.assigned_to": own} if own else {}),
                             "source.is_deleted": False,
-                            "$or": [{"source.mobile": regex}, {"customer.mobile": regex}],
+                            "$or": [{"source.mobile": regex}, {"customer.mobile": regex}, {"daily.customer_number": regex}, {"source.form_data.mobile": regex}],
                         },
                     ]
                 }
@@ -158,7 +168,27 @@ async def listing(
             }
         },
     ]
+    if filters:
+        live = {}
+        for key, target in [("status", "daily.status")]:
+            if filters.get(key): live[target] = filters[key]
+        if filters.get("bank"): live["$or"] = [{"daily.bank": filters["bank"]}, {"daily.banks.name": filters["bank"]}]
+        if filters.get("loan_type"): live.setdefault("$and", []).append({"$or": [{"daily.loan_type": filters["loan_type"]}, {"product.name": filters["loan_type"]}]})
+        if filters.get("overdue"):
+            from app.utils.datetime import ist_date_to_utc_midnight, to_ist
+            live["daily.due_date"] = {"$ne": None, "$lt": ist_date_to_utc_midnight(to_ist(utc_now()).date())}
+            live["daily.status"] = {"$in": ["FOLLOW UP PENDING", "NEXT FOLLOW UP"]}
+        if filters.get("employee"): live["source.assigned_to"] = filters["employee"]
+        if filters.get("employee_name"): live["employee.display_name"] = {"$regex": re.escape(filters["employee_name"]), "$options": "i"}
+        if filters.get("date_from") or filters.get("date_to"):
+            from app.utils.datetime import ist_date_to_utc_midnight
+            live["daily.date"] = {op: ist_date_to_utc_midnight(filters[key]) for key, op in [("date_from", "$gte"), ("date_to", "$lte")] if filters.get(key)}
+        if live: pipeline.insert(-2, {"$match": live})
+    if count_only:
+        pipeline[-1]["$facet"] = {"total": [{"$group": {"_id": "$record_key"}}, {"$count": "count"}]}
     result = (await db.employee_work_transfers.aggregate(pipeline).to_list(1))[0]
+    if count_only:
+        return {"total": (result["total"] or [{"count": 0}])[0]["count"]}
     items = []
     for row in result["items"]:
         source = row.get("source") or {}
@@ -169,7 +199,19 @@ async def listing(
             and source.get("active_work_transfer_id") == str(row["_id"])
             and not source.get("is_deleted")
         )
-        items.append(dto(row, own, row["state"], current, (row.get("daily") or [None])[0]))
+        workspace = (row.get("daily") or [{}])[0]
+        visible = current or own is None
+        display = {
+            "date": workspace.get("date") or row["created_at"],
+            "loan_type": workspace.get("loan_type") or next(iter(row.get("product", [])), {}).get("name"),
+            "employee_name": next(iter(row.get("employee", [])), {}).get("display_name", "Owner" if own is None else "Unavailable"),
+            **({key: workspace.get(key) for key in ["bank", "banks", "status", "remarks", "due_date", "reeligible_date"]} if visible else {}),
+            "customer_number": (workspace.get("customer_number") or source.get("mobile") or next(iter(row.get("customer", [])), {}).get("mobile") or (source.get("form_data") or {}).get("mobile")) if visible else None,
+        }
+        item = dto(row, own, row["state"], current, display)
+        if visible:
+            item["customer_name"] = workspace.get("customer_name") or next(iter(row.get("customer", [])), {}).get("full_name") or source.get("full_name") or item["customer_name"]
+        items.append(item)
     return {
         "items": items,
         "total": (result["total"] or [{"count": 0}])[0]["count"],
@@ -203,13 +245,26 @@ async def detail(db, tid, actor):
     return {**result, "events": events}
 
 
-async def history(db, tid, actor):
+async def history(db, tid, actor, page=None, page_size=25):
+    from app.shared.bounded_reads import selected
+
     service = Transfers(db)
     row, own = await service.transfer(tid, actor)
     scope = {"record_key": row["record_key"]}
     if own:
         scope["$or"] = [{"sender_id": str(own["_id"])}, {"recipient_id": str(own["_id"])}]
-    result = []
-    async for item in db.employee_work_transfers.find(scope).sort("sequence", 1):
-        result.append(await detail(db, str(item["_id"]), actor))
-    return result
+    if page is None:
+        documents = await selected(db.employee_work_transfers, scope, {})
+        documents.sort(key=lambda item: item["sequence"])
+    else:
+        documents = await db.employee_work_transfers.find(scope).sort("sequence", 1).skip((page-1)*page_size).limit(page_size).to_list(page_size)
+    ids = [item["_id"] for item in documents]
+    states = {item["_id"]: item for item in await selected(db.employee_work_transfer_states, {"_id": {"$in": ids}}, {})} if ids else {}
+    events = await selected(db.employee_work_transfer_events, {"transfer_id": {"$in": [str(value) for value in ids]}}, {"next_transfer_id": 0}) if ids else []
+    grouped = {}
+    for event in sorted(events, key=lambda item: item["created_at"]):
+        grouped.setdefault(event["transfer_id"], []).append({key: value for key, value in event.items() if key != "_id"})
+    items = [{**dto(item, str(own["_id"]) if own else None, states.get(item["_id"], {})), "events": grouped.get(str(item["_id"]), [])} for item in documents]
+    if page is None:
+        return items
+    return {"items": items, "total": await db.employee_work_transfers.count_documents(scope), "page": page, "page_size": page_size}

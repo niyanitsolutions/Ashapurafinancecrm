@@ -546,6 +546,7 @@ class DailyOperationsService:
         sort: str = "-date",
         workflow: str = "normal",
         customer_view: bool = False,
+        count_only: bool = False,
     ) -> dict[str, Any]:
         await self.authorize(actor, kind)
         now = utc_now()
@@ -793,6 +794,7 @@ class DailyOperationsService:
                                 "$cond": [
                                     {
                                         "$and": [
+                                            {"$ne": [{"$ifNull": ["$linked_customer._id", None]}, None]},
                                             {"$ne": ["$linked_customer.is_deleted", True]},
                                             {
                                                 "$or": [
@@ -828,7 +830,7 @@ class DailyOperationsService:
             scope = await CustomerOwnership(self.db).employee_scope(eid)
             permitted = scope["$or"][0]["customer_id"]["$in"]
             pending_users = await CustomerOwnership(self.db).pending_user_ids(eid)
-            pipeline.append({"$set": {"assigned_to": {"$cond": [
+            pipeline.append({"$set": {"assigned_to": {"$cond": [{"$and": [{"$eq": ["$assignment_origin", "employee_transfer"]}, {"$ne": [{"$ifNull": ["$active_work_transfer_id", None]}, None]}]}, "$assigned_to", {"$cond": [
                 {"$ne": [{"$ifNull": ["$linked_customer._id", None]}, None]},
                 {"$cond": [
                     {"$and": [{"$eq": ["$linked_application.assignment_origin", "employee_transfer"]}, {"$ne": [{"$ifNull": ["$linked_application.active_work_transfer_id", None]}, None]}]},
@@ -836,7 +838,14 @@ class DailyOperationsService:
                     {"$ifNull": ["$linked_customer.primary_employee_id", {"$cond": [{"$in": [{"$toString": "$linked_customer._id"}, permitted]}, eid, None]}]},
                 ]},
                 {"$cond": [{"$in": ["$linked_application.user_id", pending_users]}, eid, "$assigned_to"]},
-            ]}}})
+            ]}]}}})
+        if kind == "follow-ups" and workflow == "normal":
+            from app.features.employee_transfers.placement import placement_stages
+
+            pipeline.extend(await placement_stages(self.db,
+                {"$ifNull": ["$active_work_transfer_id", {"$ifNull": ["$linked_application.active_work_transfer_id", "$lead.active_work_transfer_id"]}]},
+                module="daily_follow_up",
+            ))
         customer_groups = []
         if kind == "follow-ups" and customer_view and workflow not in {"disburse", "topup", "topup_upcoming"}:
             # A customer working row is a presentation over preserved application
@@ -880,6 +889,7 @@ class DailyOperationsService:
                             {
                                 "$project": {
                                     "_status_priority": 0,
+                                    "_transfer_placement": 0,
                                     "history": 0,
                                     "lead": 0,
                                     "lead_oid": 0,
@@ -922,6 +932,10 @@ class DailyOperationsService:
                 },
             ]
         )
+        if count_only:
+            pipeline[-1]["$facet"] = {"total": pipeline[-1]["$facet"]["total"]}
+            result = (await self.db[COLLECTIONS[kind]].aggregate(pipeline).to_list(1))[0]
+            return {"total": result["total"][0]["value"] if result["total"] else 0}
         result = (await self.db[COLLECTIONS[kind]].aggregate(pipeline).to_list(1))[0]
         if kind == "follow-ups":
             from app.features.daily_operations.identity import resolve_rows

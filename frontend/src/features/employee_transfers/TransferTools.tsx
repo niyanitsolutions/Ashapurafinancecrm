@@ -18,10 +18,11 @@ export function TransferTools({ children, onTransferred }: {
     const [eligibilityError, setEligibilityError] = useState<string | null>(null);
     useEffect(() => { let active = true; apiRequest<{
         employee_id: string | null;
+        can_transfer?: boolean;
     }>(`${base}/identity`).then(row => { if (active)
-        setEmployee(Boolean(row.employee_id)); }).catch(() => { }); return () => { active = false; }; }, []);
+        setEmployee(row.can_transfer ?? Boolean(row.employee_id)); }).catch(() => { }); return () => { active = false; }; }, []);
     const register = useCallback((record: Ref) => { const key = refKey(record); setRefs(old => old[key] ? old : { ...old, [key]: refOnly(record) }); return () => { setRefs(old => { const next = { ...old }; delete next[key]; return next; }); setSelected(old => { const next = new Set(old); next.delete(key); return next; }); }; }, []);
-    useEffect(() => { const refresh = () => setRevision(value => value + 1); const timer = window.setInterval(refresh, 15000); window.addEventListener("focus", refresh); return () => { window.clearInterval(timer); window.removeEventListener("focus", refresh); }; }, []);
+    useEffect(() => { const refresh = () => setRevision(value => value + 1); const timer = window.setInterval(refresh, 15000); window.addEventListener("focus", refresh); window.addEventListener("afs-work-transfer-changed", refresh); return () => { window.clearInterval(timer); window.removeEventListener("focus", refresh); window.removeEventListener("afs-work-transfer-changed", refresh); }; }, []);
     const signature = JSON.stringify(Object.values(refs).sort((a, b) => refKey(a).localeCompare(refKey(b))));
     useEffect(() => {
         if (!employee || signature === "[]") return;

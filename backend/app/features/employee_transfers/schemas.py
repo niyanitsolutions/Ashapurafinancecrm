@@ -8,7 +8,7 @@ from app.features.daily_operations.schemas import FollowUpUpdate
 
 class Record(BaseModel):
     model_config = ConfigDict(extra="forbid")
-    entity: Literal["lead", "application"]
+    entity: Literal["lead", "application", "daily"]
     record_id: str = Field(pattern=r"^[a-f0-9]{24}$")
     version: int | None = Field(default=None, ge=1)
 

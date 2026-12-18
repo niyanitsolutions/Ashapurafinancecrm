@@ -20,6 +20,12 @@ from bson import ObjectId
 partner_replica_db = replica.partner_replica_db
 
 
+@pytest.fixture
+async def mock_db(partner_replica_db):
+    """Transfer joins and transactions must run on real isolated MongoDB."""
+    return partner_replica_db
+
+
 async def seed(db):
     await install(db)
     await ensure_daily_operations_indexes(db)
@@ -99,6 +105,27 @@ def update(ref, version=1):
     )
 
 
+async def test_owner_uses_existing_transfer_validation_and_preserves_sender(mock_db):
+    people, refs = await seed(mock_db)
+    owner = User(id=str(ObjectId()), mobile="9810000099", role="owner", status="active")
+    service = Transfers(mock_db)
+    eligible = await service.eligibility(refs[:1], owner)
+    assert eligible[0]["eligible"] is True
+    assert eligible[0]["version"] == 1
+    with pytest.raises(ValidationError):
+        await service.create(request(refs[:1], people[0][1]), owner)
+    with pytest.raises(ValidationError):
+        await service.create(request(refs[:1], str(ObjectId())), owner)
+    payload = request(refs[:1], people[1][1])
+    result = await service.create(payload, owner)
+    assert await service.create(payload, owner) == result
+    transfer = await mock_db.employee_work_transfers.find_one({"_id": ObjectId(result["transfer_ids"][0])})
+    assert transfer["sender_id"] == people[0][1]
+    assert transfer["initiated_by"] == owner.require_id()
+    assert transfer["recipient_id"] == people[1][1]
+    assert await mock_db.leads.count_documents({}) == 3
+
+
 async def test_bulk_visibility_validation_and_idempotency(mock_db):
     db = mock_db
     people, refs = await seed(db)
@@ -132,7 +159,7 @@ async def test_bulk_visibility_validation_and_idempotency(mock_db):
             ),
             c,
         )
-    assert (await views.listing(db, c, daily=True))["total"] == 0
+    assert (await views.listing(db, c, daily=True))["items"] == (await views.listing(db, c))["items"]
     assert await db.leads.count_documents({}) == 3
 
 
@@ -188,8 +215,8 @@ async def test_replica_acceptance_reuse_retransfer_and_privacy(partner_replica_d
     assert workspace["id"] == saved["id"]
     await service.save(second, update(refs[0], workspace["version"]), b)
     assert await db.daily_follow_ups.count_documents({}) == 1
-    assert (await views.listing(db, c, daily=True))["total"] == 0
-    assert (await views.listing(db, b, daily=True))["total"] == 1
+    assert (await views.listing(db, c, daily=True))["items"] == (await views.listing(db, c))["items"]
+    assert (await views.listing(db, b, daily=True))["items"] == (await views.listing(db, b))["items"]
     assert (
         await db.employee_work_transfer_events.count_documents({"event": "accepted"})
         == 2

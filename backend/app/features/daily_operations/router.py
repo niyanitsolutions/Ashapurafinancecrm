@@ -121,6 +121,21 @@ async def list_area(
     return await service.list_records(kind, actor, **values)
 
 
+@router.get("/follow-up-counts")
+async def follow_up_counts(actor: Actor, db: Db, criteria: Annotated[Filters, Depends(filters)]):
+    service = DailyOperationsService(db)
+    await service.authorize(actor, "follow-ups")
+    values = criteria.model_dump(exclude={"month", "old_days", "workflow", "customer_view"})
+    values.update(page=1, page_size=1, count_only=True)
+    counts = {}
+    for workflow in ("normal", "reeligible", "disburse", "topup", "rejected"):
+        counts[workflow] = (await service.list_records("follow-ups", actor, **values, workflow=workflow, customer_view=workflow not in {"disburse", "topup"}))["total"]
+    from app.features.employee_transfers.views import listing
+
+    counts["transferred"] = (await listing(db, actor, search=criteria.search, active_only=True, count_only=True, filters=criteria.model_dump()))["total"]
+    return ApiResponse.ok(counts)
+
+
 @router.get("/lookups")
 async def lookups(
     actor: Actor,

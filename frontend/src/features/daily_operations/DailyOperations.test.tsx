@@ -1,4 +1,4 @@
-import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { MemoryRouter } from "react-router-dom";
 import { beforeEach, describe, expect, it, vi } from "vitest";
@@ -120,4 +120,27 @@ describe("daily operations", () => {
     fireEvent.click(screen.getByRole("checkbox", { name: /I reviewed these rows/ })); expect(confirm).toBeEnabled(); fireEvent.click(confirm);
     await waitFor(() => expect(screen.getByRole("status")).toHaveTextContent("Inserted: 1"));
   });
+});
+
+
+it("shows all six backend counts in order and refreshes them after a transfer",async()=>{
+ const original=mocks.request.getMockImplementation()!;let transferred=4;
+ mocks.request.mockImplementation((path:string,...args:unknown[])=>path.includes("/follow-up-counts")?Promise.resolve({normal:25,transferred,reeligible:6,disburse:3,topup:2,rejected:5}):original(path,...args));
+ mount(<DailyOperationsPage area="follow-ups"/>);
+ await waitFor(()=>expect(screen.getByLabelText("normal count")).toHaveTextContent("25"));
+ const names=["Daily Follow-up Data","Transferred","Re-Eligible","Disburse","Top-up","Rejected"];
+ const values=[25,4,6,3,2,5];
+ names.forEach((name,index)=>expect(screen.getByRole("button",{name})).toHaveTextContent(String(values[index])));
+ for(let i=1;i<names.length;i++)expect(screen.getByRole("button",{name:names[i-1]}).compareDocumentPosition(screen.getByRole("button",{name:names[i]}))&Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+ transferred=5;act(()=>window.dispatchEvent(new Event("afs-work-transfer-changed")));
+ await waitFor(()=>expect(screen.getByLabelText("transferred count")).toHaveTextContent("5"));
+});
+
+it("reports unavailable counts without inventing zero badges",async()=>{
+ const original=mocks.request.getMockImplementation()!;
+ mocks.request.mockImplementation((path:string,...args:unknown[])=>path.includes("/follow-up-counts")?Promise.reject(new Error("Counts unavailable")):original(path,...args));
+ mount(<DailyOperationsPage area="follow-ups"/>);
+ await screen.findByText("Unable to load badge counts.");
+ expect(screen.getByLabelText("normal count")).toHaveTextContent("!");
+ expect(screen.getByRole("button",{name:"Retry counts"})).toBeEnabled();
 });

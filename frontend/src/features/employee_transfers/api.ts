@@ -1,7 +1,7 @@
 import { apiRequest } from "@/shared/api/client";
 export const base = "/leads/employee-transfers";
 export interface Ref {
-    entity: "lead" | "application";
+    entity: "lead" | "application" | "daily";
     record_id: string;
     version?: number;
 }
@@ -29,6 +29,8 @@ export interface Transfer {
     sequence: number;
     can_update: boolean;
     can_transfer: boolean;
+    source_module?: string;
+    original_employee_id?: string;
     daily?: {
         customer_number?: string;
         loan_type?: string;
@@ -36,6 +38,9 @@ export interface Transfer {
         status?: string;
         remarks?: string;
         due_date?: string;
+        date?: string;
+        reeligible_date?: string;
+        employee_name?: string;
     };
     events?: {
         event: string;

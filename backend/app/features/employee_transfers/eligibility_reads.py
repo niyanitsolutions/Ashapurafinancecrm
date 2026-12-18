@@ -54,6 +54,10 @@ async def snapshot(db, records):
 
     lead_ids = {ObjectId(ref.record_id) for ref in records if ref.entity == "lead"}
     app_ids = {ObjectId(ref.record_id) for ref in records if ref.entity == "application"}
+    daily_ids = [ObjectId(ref.record_id) for ref in records if ref.entity == "daily"]
+    daily_rows = await selected(db.daily_follow_ups, {"_id": {"$in": daily_ids}, "is_deleted": False}, {key: 1 for key in ["application_id", "lead_id", "customer_id", "working_key", "case_id", "is_deleted", "assigned_to", "version", "active_work_transfer_id", "assignment_origin", "customer_name", "customer_number"]}) if daily_ids else []
+    lead_ids.update(ObjectId(row["lead_id"]) for row in daily_rows if row.get("lead_id"))
+    app_ids.update(ObjectId(row["application_id"]) for row in daily_rows if row.get("application_id"))
     app_fields = {key: 1 for key in ["user_id", "customer_id", "lead_id", "product_category", "status", "assigned_to", "assignment_event_pending", "active_work_transfer_id", "assignment_origin", "application_code", "version", "partner_attribution", "is_deleted"]}
     apps, per_lead_apps = [], {}
     async for rows in batches(db.applications, {"is_deleted": False, "$or": [{"_id": {"$in": list(app_ids)}}, {"lead_id": {"$in": [str(value) for value in lead_ids]}}]}, app_fields):
@@ -78,8 +82,10 @@ async def snapshot(db, records):
             per_app[aid] = per_app.get(aid, 0) + 1
             per_lead[lid] = per_lead.get(lid, 0) + 1
     cids = [ObjectId(row["customer_id"]) for row in apps if row.get("customer_id")]
+    cids.extend(ObjectId(row["customer_id"]) for row in daily_rows if row.get("customer_id"))
     customers = await selected(db.customers, {"_id": {"$in": cids}, "is_deleted": False}, {"user_id": 1, "full_name": 1, "is_deleted": 1})
     users = await selected(db.users, {"_id": {"$in": [ObjectId(row["user_id"]) for row in apps if not row.get("customer_id")]}, "role": "customer", "is_deleted": False, "status": "active"}, {"role": 1, "status": 1, "is_deleted": 1})
-    tids = [ObjectId(row["active_work_transfer_id"]) for row in [*apps, *leads] if row.get("active_work_transfer_id")]
+    workspaces.extend(row for row in daily_rows if row["_id"] not in {item["_id"] for item in workspaces})
+    tids = [ObjectId(row["active_work_transfer_id"]) for row in [*apps, *leads, *daily_rows] if row.get("active_work_transfer_id")]
     states = await selected(db.employee_work_transfer_states, {"_id": {"$in": tids}}, {"status": 1})
     return SimpleNamespace(applications=Records(apps, counts), leads=Records(leads), application_workflows=Records(cases), daily_follow_ups=Records(workspaces), customers=Records(customers), users=Records(users), employee_work_transfer_states=Records(states))

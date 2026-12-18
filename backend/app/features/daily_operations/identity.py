@@ -311,7 +311,7 @@ async def resolve_rows(db: Any, rows: list[dict[str, Any]]) -> None:
             row["assignment_subject_id"] = str(customer["_id"])
             row["assignment_subject_kind"] = "customer"
             try:
-                transferred = application or maps["lead_id"].get(row.get("lead_id") or "")
+                transferred = application or maps["lead_id"].get(row.get("lead_id") or "") or row
                 if transferred and transferred.get("active_work_transfer_id") and transferred.get("assignment_origin") == "employee_transfer":
                     row["assigned_to"] = transferred.get("assigned_to")
                     row["operational_transfer"] = True

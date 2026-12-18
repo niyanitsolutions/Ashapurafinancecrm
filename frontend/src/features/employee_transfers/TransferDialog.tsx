@@ -38,13 +38,14 @@ export function TransferDialog({ records, onClose, onDone }: {
         setError(err.message); }); }, 200); return () => { active = false; window.clearTimeout(timer); }; }, [search]);
     async function submit() { if (lock.current)
         return; lock.current = true; setBusy(true); setError(null); try {
-        const payload = { records: preview.map(refOnly), destination_employee_id: destination, reason, confirmed };
+        const payload = { records: preview.map(row => refOnly({ ...row, entity: row.requested_entity, record_id: row.requested_id })), destination_employee_id: destination, reason, confirmed };
         const body = JSON.stringify(payload);
         if (operation.current?.body !== body)
             operation.current = { body, key: crypto.randomUUID() };
         const response = await apiRequest<{
             count: number;
         }>(base, { method: "POST", body: JSON.stringify({ ...payload, request_key: operation.current.key }) });
+        window.dispatchEvent(new Event("afs-work-transfer-changed"));
         onDone(response.count);
     }
     catch (err) {

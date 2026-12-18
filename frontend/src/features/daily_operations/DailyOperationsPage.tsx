@@ -1,3 +1,4 @@
+import { TransferTools, TransferRowAction } from "@/features/employee_transfers/TransferTools";
 import { CommentHistory } from "./CommentHistory";
 import { StaffApplicationDetailsPage } from "@/features/customer/pages/StaffApplicationDetailsPage";
 import { FollowUpIdentitySearch } from "./FollowUpIdentitySearch";
@@ -64,6 +65,9 @@ export function DailyOperationsPage({ area, rejectedView = false }: { area: Area
   const [bulkOpen, setBulkOpen] = useState(false);
   useEffect(() => { setSelectedCustomers([]); }, [selectionScope]);
   const query = useQuery({ queryKey: ["daily-operations", userId, area, params.toString()], queryFn: () => listRecords(area, params.toString()), enabled: !loading && allowed, refetchInterval: area === "sessions" || area === "follow-ups" ? 30000 : false });
+  const badgeParams = new URLSearchParams(Object.entries(filters).filter(([key,value]) => !!value && key !== "workflow")).toString();
+  const badges = useQuery({queryKey:["daily-operations","follow-up-counts",userId,badgeParams],queryFn:()=>apiRequest<Record<string,number>>(`${base}/follow-up-counts?${badgeParams}`),enabled:area==="follow-ups"&&!rejectedView&&!loading&&allowed,refetchInterval:30000});
+  const countBadge = (key:string) => <span className="ml-2 rounded-full bg-primary/10 px-2 py-0.5 text-xs" aria-label={`${key} count`}>{badges.isFetching ? "..." : badges.error ? "!" : badges.data?.[key] ?? "..."}</span>;
   const lookup = useQuery({ queryKey: ["daily-lookups", userId, area, ""], queryFn: () => getLookups("", area === "progress"), enabled: !loading && allowed });
   const [editing, setEditing] = useState<Row | null | undefined>(undefined);
   const [history, setHistory] = useState<Row | null>(null);
@@ -91,6 +95,7 @@ export function DailyOperationsPage({ area, rejectedView = false }: { area: Area
   }
   const filterField = (key: string, label: string, type = "text") => <FormField label={label} type={type} value={filters[key] ?? ""} onChange={event => filter(key, event.target.value)} />;
   const refresh = () => { void client.invalidateQueries({ queryKey: ["daily-operations"] }); void client.invalidateQueries({ queryKey: ["daily-disbursement-summary"] }); void client.invalidateQueries({ queryKey: ["application-disbursement"] }); };
+  useEffect(() => {const changed=()=>{void client.invalidateQueries({queryKey:["daily-operations"]});};window.addEventListener("afs-work-transfer-changed",changed);return()=>window.removeEventListener("afs-work-transfer-changed",changed);},[client]);
   async function inspect(row: Row, edit: boolean) {
     setError(null);
     try {
@@ -116,12 +121,16 @@ export function DailyOperationsPage({ area, rejectedView = false }: { area: Area
     if (key === "status" || key === "priority") return pretty(value);
     return text(value);
   }
-  return <SimplePageLayout title={rejectedView ? "Rejected" : financialView ? financialView === "disburse" ? "Disburse" : "Top-up" : reeligibleView ? "Re-Eligible" : areas[area]} subtitle={area === "sessions" ? "Login and logout are recorded automatically. Request a correction if something is missing." : "Add a row, update it as work progresses, and keep your daily notes together."} actions={<>
+  const content = <SimplePageLayout title={rejectedView ? "Rejected" : financialView ? financialView === "disburse" ? "Disburse" : "Top-up" : reeligibleView ? "Re-Eligible" : areas[area]} subtitle={area === "sessions" ? "Login and logout are recorded automatically. Request a correction if something is missing." : "Add a row, update it as work progresses, and keep your daily notes together."} actions={<>
     {can(`daily_operations:${area}`, "export") && <details ref={exportMenu} className="relative"><summary className="cursor-pointer rounded-lg border border-border bg-card px-4 py-2.5 text-sm">Export</summary><div className="absolute right-0 z-10 mt-1 grid rounded-lg border border-border bg-card shadow-card p-1"><Button variant="ghost" onClick={() => void exportFile("xlsx")}>Excel</Button><Button variant="ghost" onClick={() => void exportFile("csv")}>CSV</Button></div></details>}
-    {area === "follow-ups" && allowed && !rejectedView && <Button variant={reeligibleView ? "primary" : "secondary"} aria-pressed={reeligibleView} onClick={() => filter("workflow", "reeligible")}>Re-Eligible</Button>}
-    {area === "follow-ups" && allowed && !rejectedView && <>{["disburse", "topup"].map(view => <Button key={view} variant={financialView === view ? "primary" : "secondary"} aria-pressed={financialView === view} onClick={() => filter("workflow", view)}>{view === "disburse" ? "Disburse" : "Top-up"}</Button>)}</>}
-    {area === "follow-ups" && allowed && !rejectedView && <Button variant="secondary" onClick={() => navigate("/daily-operations/rejected")}>Rejected</Button>}
-    {(reeligibleView || financialView) && <Button variant="secondary" onClick={() => filter("workflow", "")}>Daily Follow-up Data</Button>}
+    {area === "follow-ups" && allowed && !rejectedView && <>
+      <Button aria-label="Daily Follow-up Data" variant={!reeligibleView&&!financialView&&!rejectedView?"primary":"secondary"} onClick={()=>rejectedView?navigate("/daily-operations/follow-ups"):filter("workflow","")}>Daily Follow-up Data{countBadge("normal")}</Button>
+      <Button aria-label="Transferred" variant="secondary" onClick={()=>navigate(`/daily-operations/transferred?${new URLSearchParams(Object.entries(filters).filter(([key,value])=>!!value&&key!=="workflow").map(([key,value])=>[key==="status"?"follow_up_status":key,value])).toString()}`)}>Transferred{countBadge("transferred")}</Button>
+      <Button aria-label="Re-Eligible" aria-pressed={reeligibleView} variant={reeligibleView?"primary":"secondary"} onClick={()=>rejectedView?navigate("/daily-operations/follow-ups?workflow=reeligible"):filter("workflow","reeligible")}>Re-Eligible{countBadge("reeligible")}</Button>
+      {["disburse","topup"].map(view=><Button aria-pressed={financialView===view} aria-label={view==="disburse"?"Disburse":"Top-up"} key={view} variant={financialView===view?"primary":"secondary"} onClick={()=>rejectedView?navigate(`/daily-operations/follow-ups?workflow=${view}`):filter("workflow",view)}>{view==="disburse"?"Disburse":"Top-up"}{countBadge(view)}</Button>)}
+      <Button aria-label="Rejected" variant={rejectedView?"primary":"secondary"} onClick={()=>navigate("/daily-operations/rejected")}>Rejected{countBadge("rejected")}</Button>
+    </>}
+    {area === "follow-ups" && rejectedView && <Button variant="secondary" onClick={()=>navigate("/daily-operations/follow-ups")}>Daily Follow-up Data</Button>}
     {area !== "sessions" && can(`daily_operations:${area}`, "create") && <Button onClick={() => { setNotice(""); setStandaloneIdentity(undefined); if(area === "follow-ups")setIdentitySearch(true);else setEditing(null); }}>+ Add record</Button>}
   </>}>
     {!loading && !allowed ? <p role="alert">You do not have permission to view this work area.</p> : <>
@@ -129,6 +138,7 @@ export function DailyOperationsPage({ area, rejectedView = false }: { area: Area
       {isOwner && area === "follow-ups" && <div className="my-3 flex flex-wrap items-center gap-3"><span className="text-sm">{selectedCustomers.length} Customers selected</span><Button variant="secondary" disabled={!selectedCustomers.length} onClick={() => setBulkOpen(true)}>Assign Customers</Button></div>}
       {bulkOpen && <CustomerBulkAssignment customerIds={selectedCustomers} employees={lookup.data?.employees ?? []} onClose={() => setBulkOpen(false)} onChanged={refresh} />}
       {identityReview && <IdentityReview onClose={()=>setIdentityReview(false)} onChanged={refresh} />}
+      {area === "follow-ups" && !rejectedView && badges.error && <p role="alert" className="mb-3 text-sm text-danger">Unable to load badge counts. <Button size="sm" variant="secondary" onClick={()=>void badges.refetch()}>Retry counts</Button></p>}
       <ErrorBanner message={error ?? (query.error instanceof Error ? query.error.message : null)} />
       {notice && <p role="status" className="mb-3 rounded-lg bg-primary/5 p-3 text-sm">{notice}</p>}
       <div className="flex flex-wrap items-start gap-x-4 mb-2">
@@ -152,6 +162,7 @@ export function DailyOperationsPage({ area, rejectedView = false }: { area: Area
             {visibleColumns.map(([key]) => <Td key={key} className="py-2.5 max-w-xs"><span title={key==="bank"&&area==="follow-ups"?cell("banks",row.banks):undefined} className={key === "status" ? "inline-block rounded-md bg-primary/5 px-2 py-1 text-xs font-medium" : key==="bank"?"line-clamp-2":""}>{cell(key, area==="follow-ups"&&key==="status"?(row.status_display||row.status):area==="follow-ups"&&key==="bank"?(row.banks||row.bank):row[key])}</span>{key === "customer_name" && area === "follow-ups" && <span className="mt-1 block text-xs font-medium">{row.application_id ? "Linked Application" : row.customer_id ? "Linked Customer" : row.lead_id ? "Linked Lead" : "Standalone - Unlinked"}</span>}{key === "customer_name" && Boolean(row.application_code || (Array.isArray(row.related_applications) && row.related_applications[0]?.code)) && <span className="block text-xs text-textSecondary">{String(row.application_code || (row.related_applications as {code:string}[])[0].code)}</span>}{key === "customer_name" && Boolean(row.identity_warning) && <span role="status" className="block text-xs text-orange-700">{String(row.identity_warning)}</span>}{area === "progress" && key === "customer_name" && row.source === "manual" && <span className="block text-xs text-textSecondary">Daily entry</span>}</Td>)}
             <Td className={`sticky right-0 py-2 ${area === "follow-ups" ? "bg-inherit" : "bg-card"}`}><div className="flex items-center gap-1">
               {area === "follow-ups" && Boolean(row.application_id) && can("customer:customers","view") && <Button variant="ghost" size="sm" onClick={()=>setViewApplication(String(row.application_id))}>View</Button>}
+              {area === "follow-ups" && !rejectedView && <TransferRowAction entity="daily" recordId={row.id} code={text(row.customer_name)}/>}
               {(area !== "sessions" && can(`daily_operations:${area}`, "edit")) && <Button variant="ghost" size="sm" className={area === "follow-ups" ? "!text-inherit focus-visible:!outline-current" : ""} onClick={() => void inspect(row, true)}>Edit</Button>}
               <Button variant="ghost" size="sm" className={area === "follow-ups" ? "!text-inherit focus-visible:!outline-current" : ""} onClick={() => void inspect(row, false)}>{area === "sessions" ? "Session history" : "History"}</Button>
               {area === "sessions" && !isOwner && <Button variant="ghost" size="sm" onClick={() => { setRequesting(row); setRequestReason(""); }}>Request correction</Button>}
@@ -202,4 +213,5 @@ export function DailyOperationsPage({ area, rejectedView = false }: { area: Area
       </form>
     </Modal>
   </SimplePageLayout>;
+  return area === "follow-ups" && !rejectedView ? <TransferTools onTransferred={refresh}>{content}</TransferTools> : content;
 }

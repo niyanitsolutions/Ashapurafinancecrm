@@ -1,3 +1,4 @@
+import { MemoryRouter } from "react-router-dom";
 import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { beforeEach, expect, it, vi } from "vitest";
 import { StrictMode } from "react";
@@ -99,14 +100,34 @@ it("shows only eligible transfer actions and supports bulk selection", async () 
     expect(await screen.findByText("1 selected record")).toBeInTheDocument();
 });
 it("shows empty state and incoming pending actions with the existing update form", async () => {
-    const { unmount } = render(<TransferredPage />);
+    const { unmount } = render(<MemoryRouter><TransferredPage /></MemoryRouter>);
     expect(await screen.findByText("No incoming or outgoing transfers.")).toBeInTheDocument();
     unmount();
     mocks.request.mockImplementation(async (url: string) => url.endsWith("/follow-up") ? { id: "workspace" } : { items: [{ id: "transfer", ...ref, customer_name: "P3", direction: "Incoming", status: "pending", can_update: true, can_transfer: false, created_at: "2026-12-08T10:00:00Z" }], total: 1 });
-    render(<TransferredPage />);
+    render(<MemoryRouter><TransferredPage /></MemoryRouter>);
     await screen.findByRole("button", { name: "Update" });
     expect(screen.getAllByText("Pending Acceptance").length).toBeGreaterThan(0);
     fireEvent.click(screen.getByRole("button", { name: "Update" }));
     expect(await screen.findByText("Existing follow-up form")).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "Transfer" })).not.toBeInTheDocument();
+});
+
+
+it("enables Owner transfer controls using server eligibility",async()=>{
+ const original=mocks.request.getMockImplementation()!;
+ mocks.request.mockImplementation((path:string,...args:unknown[])=>path.endsWith("/identity")?Promise.resolve({employee_id:null,can_transfer:true}):original(path,...args));
+ render(<TransferTools onTransferred={vi.fn()}><TransferRowAction entity="lead" recordId={ref.record_id} code="OWNER"/></TransferTools>);
+ expect(await screen.findByRole("button",{name:"Transfer"})).toBeEnabled();
+});
+
+it("uses identical shared transfer queries and exact columns for both routes",async()=>{
+ const first=render(<MemoryRouter><TransferredPage/></MemoryRouter>);
+ await screen.findByText("No incoming or outgoing transfers.");
+ const query=mocks.request.mock.calls.find(([path])=>path.includes("active_only=true"))![0];
+ expect(screen.getAllByRole("columnheader").map(item=>item.textContent)).toEqual(["Date","Loan Type","Bank / NBFC","CX Name","CX Number","Today Case Status","Employee Name","Next Follow-up","Re-Eligible Date","Actions"]);
+ first.unmount();mocks.request.mockClear();
+ render(<MemoryRouter><TransferredPage daily/></MemoryRouter>);
+ await screen.findByText("No incoming or outgoing transfers.");
+ expect(mocks.request).toHaveBeenCalledWith(query);
+ expect(screen.getByRole("button",{name:"All transfer history"})).toBeEnabled();
 });
