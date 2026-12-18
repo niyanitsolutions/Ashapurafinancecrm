@@ -159,17 +159,10 @@ class LoanCaseService:
         )
 
     async def _sync_new_cases(self) -> None:
-        # `include_deleted=True`: a submitted Application whose case is currently in the
-        # Bin must NOT be re-synced into a fresh case (see
-        # `ApplicationWorkflowRepository.find_existing_application_ids`).
-        existing = await self._workflows.find_existing_application_ids(CaseType.LOAN, include_deleted=True)
-        submitted = await self._applications.find_many(
-            {"status": "submitted", "product_category": "loan", "customer_id": {"$ne": None},
-             "$or": [{"partner_attribution": None}, {"partner_attribution.released_at": {"$ne": None}}]}, limit=1000
-        )
-        for application in submitted:
-            if application.require_id() not in existing:
-                await self._create_case_for_application(application)
+        from app.features.workflow_engine.sync_reads import missing_applications
+
+        async for application in missing_applications(self._db, "loan"):
+            await self._create_case_for_application(application)
 
     async def _get_or_create_for_application_id(self, application_id: str) -> ApplicationWorkflow | None:
         """Returns the live case for `application_id`, creating one if the application is a
@@ -288,12 +281,8 @@ class LoanCaseService:
         assigned_to: str | None = None
         if actor.role == EMPLOYEE:
             assigned_to = await self._acting_employee_id(actor)
-        counts = {
-            status: await self._workflows.count_filtered(
-                case_type=CaseType.LOAN, status=status, assigned_to=assigned_to, extra_filter=self._LOAN_MANAGEMENT_GATE,
-            )
-            for status in LoanStatus.ALL
-        }
+        grouped = await self._workflows.counts_by_status(case_type=CaseType.LOAN, assigned_to=assigned_to, extra_filter=self._LOAN_MANAGEMENT_GATE)
+        counts = {status: grouped.get(status, 0) for status in LoanStatus.ALL}
         counts["top_up_eligible"] = await self._workflows.count_filtered(
             case_type=CaseType.LOAN, status=LoanStatus.DISBURSED, assigned_to=assigned_to,
             extra_filter={**self._LOAN_MANAGEMENT_GATE, **self._top_up_eligible_filter()},
@@ -1292,13 +1281,11 @@ class LoanCaseService:
         product_ids = {c.product_id for c in cases}
         employee_ids = {c.assigned_to for c in cases if c.assigned_to}
 
-        customers = await self._customers.find_many({}, limit=1000) if customer_ids else []
-        products = await self._products.find_many({}, limit=500)
-        employees = await self._employees.find_many({}, limit=500) if employee_ids else []
+        from app.shared.bounded_reads import names
 
-        customer_map = {c.require_id(): c.full_name for c in customers if c.require_id() in customer_ids}
-        product_map = {p.require_id(): p.name for p in products if p.require_id() in product_ids}
-        employee_map = {e.require_id(): e.display_name for e in employees if e.require_id() in employee_ids}
+        customer_map = await names(self._customers.collection, customer_ids, "full_name")
+        product_map = await names(self._products.collection, product_ids, "name")
+        employee_map = await names(self._employees.collection, employee_ids, "display_name")
         return customer_map, product_map, employee_map
 
     # ---------------------------------------------------------------- disbursements report

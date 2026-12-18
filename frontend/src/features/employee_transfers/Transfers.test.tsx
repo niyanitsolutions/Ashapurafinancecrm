@@ -1,5 +1,6 @@
 import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { beforeEach, expect, it, vi } from "vitest";
+import { StrictMode } from "react";
 import { TransferDialog } from "./TransferDialog";
 import { TransferTools, TransferRowAction } from "./TransferTools";
 import { TransferredPage } from "./TransferredPage";
@@ -8,6 +9,28 @@ const mocks = vi.hoisted(() => ({ request: vi.fn() }));
 vi.mock("@/shared/api/client", () => ({ apiRequest: mocks.request }));
 vi.mock("@/features/daily_operations/RecordForm", () => ({ RecordForm: () => <p>Existing follow-up form</p> }));
 const ref = { entity: "lead" as const, record_id: "123456789012345678901234" };
+
+it("coalesces StrictMode row registration into one eligibility request", async () => {
+    render(<StrictMode><TransferTools onTransferred={vi.fn()}>{Array.from({ length: 20 }, (_, index) => <TransferRowAction key={index} entity="lead" recordId={String(index).padStart(24, "0")} code={`ROW-${index}`} />)}</TransferTools></StrictMode>);
+    await waitFor(() => expect(mocks.request.mock.calls.filter(([url]) => url.endsWith("/eligibility"))).toHaveLength(1));
+    const call = mocks.request.mock.calls.find(([url]) => url.endsWith("/eligibility"))!;
+    expect(JSON.parse(call[1].body).records).toHaveLength(20);
+});
+
+it("shows eligibility failures and retries without pretending a transfer succeeded", async () => {
+    const implementation = mocks.request.getMockImplementation()!;
+    let attempts = 0;
+    mocks.request.mockImplementation(async (url, options) => {
+        if (url.endsWith("/eligibility") && attempts++ === 0) throw new Error("Eligibility temporarily unavailable");
+        return implementation(url, options);
+    });
+    render(<TransferTools onTransferred={vi.fn()}><TransferRowAction entity="lead" recordId={ref.record_id} code="RETRY" /></TransferTools>);
+    expect(await screen.findByRole("alert")).toHaveTextContent("Eligibility temporarily unavailable");
+    fireEvent.click(screen.getByRole("button", { name: "Retry eligibility" }));
+    await screen.findByRole("button", { name: /^Transfer$/ });
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+    expect(screen.queryByText(/transferred successfully/)).not.toBeInTheDocument();
+});
 beforeEach(() => {
     vi.clearAllMocks();
     mocks.request.mockImplementation(async (url: string, options?: {

@@ -202,12 +202,15 @@ class Transfers:
 
     async def eligibility(self, records, actor):
         own = await self.employee(actor)
+        from app.features.employee_transfers.eligibility_reads import snapshot
+
+        reader = Transfers(await snapshot(self.db, records))
         result = []
         for ref in records:
             try:
-                graph = await self.resolve(ref, str(own["_id"]))
+                graph = await reader.resolve(ref, str(own["_id"]))
                 previous = (
-                    await self.db.employee_work_transfer_states.find_one(
+                    await reader.db.employee_work_transfer_states.find_one(
                         {"_id": ObjectId(graph["tracking"]["active_work_transfer_id"])}
                     )
                     if graph["tracking"].get("active_work_transfer_id")

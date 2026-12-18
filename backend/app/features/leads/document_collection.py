@@ -704,24 +704,30 @@ async def grouped(
         ]
     rows = await db.applications.aggregate(p, allowDiskUse=True).to_list(1)
     data = rows[0] if rows else {"items": [], "count": []}
-    from app.features.customer.ownership import CustomerOwnership
+    from app.features.customer.ownership_reads import OwnershipReadBatch
+    from app.shared.bounded_reads import selected
     from app.utils.helpers import to_object_id
 
-    employees = {}
-    for item in data["items"]:
-        detail = item if group_key else item.get("primary")
-        if not detail or not detail.get("id") or detail.get("record_kind") == "account":
-            continue
-        source = await db["leads" if detail.get("record_kind") == "lead" else "applications"].find_one({"_id": to_object_id(detail["id"]), "is_deleted": False})
+    details = [item if group_key else item.get("primary") for item in data["items"]]
+    details = [row for row in details if row and row.get("id") and row.get("record_kind") != "account"]
+    sources = {}
+    for kind, collection in (("lead", "leads"), ("application", "applications")):
+        ids = [to_object_id(row["id"]) for row in details if (row.get("record_kind") == "lead") == (kind == "lead")]
+        if ids:
+            sources.update({(kind, str(row["_id"])): row for row in await selected(db[collection], {"_id": {"$in": ids}, "is_deleted": False}, {"customer_id": 1, "user_id": 1, "assigned_to": 1, "assignment_origin": 1, "active_work_transfer_id": 1})})
+    ownership = await OwnershipReadBatch(db).load(list(sources.values()))
+    projected = {}
+    for detail in details:
+        source = sources.get(("lead" if detail.get("record_kind") == "lead" else "application", detail["id"]))
         if source and source.get("customer_id"):
-            effective = await CustomerOwnership(db).project(source)
+            effective = ownership.project(source)
             detail["assigned_to"] = effective["assigned_to"]
             detail["assignment_review_required"] = effective["assignment_review_required"]
-            eid = effective["assigned_to"]
-            if eid and eid not in employees:
-                employee = await db.employees.find_one({"_id": to_object_id(eid)}, {"display_name": 1})
-                employees[eid] = (employee or {}).get("display_name")
-            detail["assigned_to_name"] = employees.get(eid)
+            projected[detail["id"]] = detail
+    ids = {row.get("assigned_to") for row in projected.values()} - {None}
+    employees = {str(row["_id"]): row.get("display_name") for row in await selected(db.employees, {"_id": {"$in": [to_object_id(eid) for eid in ids]}}, {"display_name": 1})} if ids else {}
+    for detail in projected.values():
+        detail["assigned_to_name"] = employees.get(detail.get("assigned_to"))
     return ApiResponse[dict[str, Any]].ok(
         {
             "items": data["items"],

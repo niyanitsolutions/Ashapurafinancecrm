@@ -159,13 +159,10 @@ class InsuranceCaseService:
         )
 
     async def _sync_new_cases(self) -> None:
-        existing = await self._workflows.find_existing_application_ids(CaseType.INSURANCE, include_deleted=True)
-        submitted = await self._applications.find_many(
-            {"status": "submitted", "product_category": "insurance", "customer_id": {"$ne": None}}, limit=1000
-        )
-        for application in submitted:
-            if application.require_id() not in existing:
-                await self._create_case_for_application(application)
+        from app.features.workflow_engine.sync_reads import missing_applications
+
+        async for application in missing_applications(self._db, "insurance"):
+            await self._create_case_for_application(application)
 
     async def _get_or_create_for_application_id(self, application_id: str) -> ApplicationWorkflow | None:
         existing = await self._workflows.find_by_application_id(application_id)
@@ -231,10 +228,11 @@ class InsuranceCaseService:
         application_clauses: list[dict[str, Any]] = [{"created_by": actor.require_id()}]
         if employee_id is not None and employee_id != _NO_ASSIGNMENT_SENTINEL:
             application_clauses.append({"assigned_to": employee_id})
-        cursor = self._db["applications"].find(
-            {"is_deleted": {"$ne": True}, "$or": application_clauses}, {"_id": 1}
-        )
-        application_ids = [str(row["_id"]) async for row in cursor]
+        from app.shared.bounded_reads import batches
+
+        application_ids = []
+        async for rows in batches(self._db.applications, {"is_deleted": {"$ne": True}, "$or": application_clauses}, {"_id": 1}):
+            application_ids.extend(str(row["_id"]) for row in rows)
         clauses: list[dict[str, Any]] = [{"created_by": actor.require_id()}]
         if application_ids:
             clauses.append({"application_id": {"$in": application_ids}})
@@ -272,12 +270,8 @@ class InsuranceCaseService:
         extra_filter: dict[str, Any] | None = None
         if actor.role == EMPLOYEE:
             extra_filter = await self._employee_scope_filter(actor)
-        return {
-            status: await self._workflows.count_filtered(
-                case_type=CaseType.INSURANCE, status=status, extra_filter=extra_filter,
-            )
-            for status in InsuranceStatus.ALL
-        }
+        grouped = await self._workflows.counts_by_status(case_type=CaseType.INSURANCE, extra_filter=extra_filter)
+        return {status: grouped.get(status, 0) for status in InsuranceStatus.ALL}
 
     async def list_own_cases(self, actor: User) -> list[ApplicationWorkflow]:
         applications = await self._applications.find_for_user(actor.require_id(), status="submitted")
@@ -1184,15 +1178,15 @@ class InsuranceCaseService:
         product_ids = {c.product_id for c in cases}
         assignee_ids = {c.assigned_to for c in cases if c.assigned_to}
 
-        customers = await self._customers.find_many({}, limit=1000) if customer_ids else []
-        products = await self._products.find_many({}, limit=500)
-        # `assigned_to` is an Advisor now; a legacy value may still be an employee id.
-        advisors = await self._advisors.find_many({}, limit=1000) if assignee_ids else []
-        employees = await self._employees.find_many({}, limit=500) if assignee_ids else []
+        from bson import ObjectId
 
-        customer_map = {c.require_id(): c.full_name for c in customers if c.require_id() in customer_ids}
-        product_map = {p.require_id(): p.name for p in products if p.require_id() in product_ids}
-        assignee_map: dict[str, str] = {e.require_id(): e.display_name for e in employees if e.require_id() in assignee_ids}
-        assignee_map.update({a.require_id(): a.full_name for a in advisors if a.require_id() in assignee_ids})
-        assignee_channel_map = {a.require_id(): a.channel for a in advisors if a.require_id() in assignee_ids}
+        from app.shared.bounded_reads import names, selected
+
+        customer_map = await names(self._customers.collection, customer_ids, "full_name")
+        product_map = await names(self._products.collection, product_ids, "name")
+        # Advisor names override legacy employee names, as in the existing view.
+        assignee_map = await names(self._employees.collection, assignee_ids, "display_name")
+        advisors = await selected(self._advisors.collection, {"_id": {"$in": [to_object_id(value) for value in assignee_ids if ObjectId.is_valid(value)]}, "is_deleted": False}, {"full_name": 1, "channel": 1}) if assignee_ids else []
+        assignee_map.update({str(row["_id"]): row["full_name"] for row in advisors})
+        assignee_channel_map = {str(row["_id"]): row.get("channel", self._advisors.model.model_fields["channel"].default) for row in advisors}
         return customer_map, product_map, assignee_map, assignee_channel_map

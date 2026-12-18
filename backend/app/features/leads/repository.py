@@ -116,8 +116,11 @@ class LeadRepository(CustomerOwnedRead, BaseRepository[Lead]):
         total = await self.collection.count_documents(query)
         if sort:
             # An explicit sort was requested (e.g. CSV export's created_at desc) — unchanged.
-            cursor = self.collection.find(query).skip(skip).limit(limit).sort(sort)
-            items = [await self._owned_model(doc) async for doc in cursor]
+            from app.shared.bounded_reads import page, stable_sort
+
+            cursor = self.collection.find(query).skip(skip).limit(limit).sort(stable_sort(sort))
+
+            items = await self._owned_models(await page(cursor, limit))
         else:
             items = await self._find_with_follow_up_priority(query, skip=skip, limit=limit)
         return items, total
@@ -151,12 +154,12 @@ class LeadRepository(CustomerOwnedRead, BaseRepository[Lead]):
                     }
                 }
             },
-            {"$sort": {"_follow_up_rank": 1, "next_follow_up_date": 1, "created_at": -1}},
+            {"$sort": {"_follow_up_rank": 1, "next_follow_up_date": 1, "created_at": -1, "_id": 1}},
             {"$skip": skip},
             {"$limit": limit},
         ]
         docs = await self.collection.aggregate(pipeline).to_list(length=limit)
-        return [await self._owned_model(doc) for doc in docs]
+        return await self._owned_models(docs)
 
     async def count_filtered(
         self,

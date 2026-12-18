@@ -245,6 +245,13 @@ async def resolve_rows(db: Any, rows: list[dict[str, Any]]) -> None:
     from app.features.customer.identity_name import actual_name, batch_application_names
 
     application_names = await batch_application_names(db, list(maps["application_id"]))
+    from app.features.customer.ownership_reads import OwnershipReadBatch
+    from app.shared.bounded_reads import selected
+
+    ownership = await OwnershipReadBatch(db).load([*maps["application_id"].values(), *[{"customer_id": cid} for cid in customers]])
+    missing = [ObjectId(cid) for cid in ownership.customers if cid not in customers]
+    if missing:
+        customers.update({str(row["_id"]): row for row in await selected(db.customers, {"_id": {"$in": missing}, "is_deleted": False}, {"user_id": 1, "full_name": 1, "mobile": 1})})
     for row in rows:
         if "_identity_original_name" in row:
             row["customer_name"] = row.pop("_identity_original_name")
@@ -290,9 +297,7 @@ async def resolve_rows(db: Any, rows: list[dict[str, Any]]) -> None:
             )
             continue
         if application and not customer:
-            from app.features.customer.ownership import CustomerOwnership
-
-            effective = await CustomerOwnership(db).project(application)
+            effective = ownership.project(application)
             row["assigned_to"] = effective.get("assigned_to")
             if effective.get("assignment_review_required"):
                 row["identity_warning"] = "The registered Customer assignment needs review. Historical records are preserved."
@@ -300,20 +305,21 @@ async def resolve_rows(db: Any, rows: list[dict[str, Any]]) -> None:
                 row["assignment_subject_id"] = effective.get("assignment_subject_id")
                 row["assignment_subject_kind"] = effective.get("assignment_subject_kind")
                 if effective.get("customer_id"):
-                    customer = await db.customers.find_one({"_id": ObjectId(effective["customer_id"]), "is_deleted": False})
+                    customer = customers.get(effective["customer_id"])
         if customer:
             row["customer_id"] = str(customer["_id"])
             row["assignment_subject_id"] = str(customer["_id"])
             row["assignment_subject_kind"] = "customer"
-            from app.features.customer.ownership import CustomerOwnership
-
             try:
                 transferred = application or maps["lead_id"].get(row.get("lead_id") or "")
                 if transferred and transferred.get("active_work_transfer_id") and transferred.get("assignment_origin") == "employee_transfer":
                     row["assigned_to"] = transferred.get("assigned_to")
                     row["operational_transfer"] = True
                 else:
-                    _, row["assigned_to"] = await CustomerOwnership(db).inspect(str(customer["_id"]))
+                    key = ("customer", str(customer["_id"]))
+                    if key in ownership.conflicts:
+                        raise ConflictError("Customer ownership requires review.")
+                    row["assigned_to"] = ownership.owners.get(key)
             except ConflictError:
                 row["assigned_to"] = None
                 row["assignment_review_required"] = True

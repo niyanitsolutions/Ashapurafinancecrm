@@ -15,24 +15,38 @@ export function TransferTools({ children, onTransferred }: {
     const [dialog, setDialog] = useState<Ref[] | null>(null);
     const [notice, setNotice] = useState("");
     const [revision, setRevision] = useState(0);
+    const [eligibilityError, setEligibilityError] = useState<string | null>(null);
     useEffect(() => { let active = true; apiRequest<{
         employee_id: string | null;
     }>(`${base}/identity`).then(row => { if (active)
         setEmployee(Boolean(row.employee_id)); }).catch(() => { }); return () => { active = false; }; }, []);
     const register = useCallback((record: Ref) => { const key = refKey(record); setRefs(old => old[key] ? old : { ...old, [key]: refOnly(record) }); return () => { setRefs(old => { const next = { ...old }; delete next[key]; return next; }); setSelected(old => { const next = new Set(old); next.delete(key); return next; }); }; }, []);
     useEffect(() => { const refresh = () => setRevision(value => value + 1); const timer = window.setInterval(refresh, 15000); window.addEventListener("focus", refresh); return () => { window.clearInterval(timer); window.removeEventListener("focus", refresh); }; }, []);
-    const signature = JSON.stringify(Object.values(refs));
-    useEffect(() => { if (!employee || signature === "[]")
-        return; let active = true; const rows: Ref[] = JSON.parse(signature); void (async () => { const values: Eligible[] = []; for (let i = 0; i < rows.length; i += 100)
-        values.push(...await eligibility(rows.slice(i, i + 100))); if (active)
-        setEligible(Object.fromEntries(values.map(row => [`${row.requested_entity}:${row.requested_id}`, row]))); })().catch(() => { if (active)
-        setEligible({}); }); return () => { active = false; }; }, [employee, signature, revision]);
+    const signature = JSON.stringify(Object.values(refs).sort((a, b) => refKey(a).localeCompare(refKey(b))));
+    useEffect(() => {
+        if (!employee || signature === "[]") return;
+        let active = true;
+        // Row registration and StrictMode mounts settle before one bounded request.
+        const timer = window.setTimeout(() => {
+            setEligibilityError(null);
+            const rows: Ref[] = JSON.parse(signature);
+            void (async () => {
+                const values: Eligible[] = [];
+                for (let i = 0; active && i < rows.length; i += 100) values.push(...await eligibility(rows.slice(i, i + 100)));
+                if (active) setEligible(Object.fromEntries(values.map(row => [`${row.requested_entity}:${row.requested_id}`, row])));
+            })().catch(err => {
+                if (active) { setEligible({}); setEligibilityError(err instanceof Error ? err.message : "Unable to check transfer eligibility."); }
+            });
+        }, 150);
+        return () => { active = false; window.clearTimeout(timer); };
+    }, [employee, signature, revision]);
     const toggle = (key: string) => setSelected(old => { const next = new Set(old); if (next.has(key))
         next.delete(key);
     else if (next.size < 100)
         next.add(key); return next; });
     return <TransferContext.Provider value={{ register, eligible, selected, toggle, open: setDialog }}>
  {employee && Object.values(eligible).some(row => row.eligible) && <div className="m-4 flex flex-wrap items-center gap-3 rounded-xl border border-border bg-card p-3 text-sm"><label className="flex items-center gap-2"><input type="checkbox" checked={selected.size > 0 && Object.entries(eligible).filter(([, row]) => row.eligible).slice(0, 100).every(([key]) => selected.has(key))} onChange={() => setSelected(selected.size ? new Set() : new Set(Object.entries(eligible).filter(([, row]) => row.eligible).slice(0, 100).map(([key]) => key)))}/>Select eligible records for transfer (maximum 100)</label><Button variant="secondary" disabled={!selected.size} onClick={() => setDialog([...selected].map(key => refs[key]))}>Bulk Transfer ({selected.size})</Button>{selected.size > 0 && <Button variant="ghost" onClick={() => setSelected(new Set())}>Clear Transfer Selection</Button>}</div>}
+ {eligibilityError && <div role="alert" className="mx-4 my-3 text-sm text-danger">{eligibilityError} <Button variant="secondary" size="sm" onClick={() => setRevision(value => value + 1)}>Retry eligibility</Button></div>}
  {notice && <p role="status" className="mx-4 my-3 text-sm text-green-800">{notice}</p>}{children}
  {dialog && <TransferDialog records={dialog} onClose={() => setDialog(null)} onDone={count => { setDialog(null); setSelected(new Set()); setNotice(`${count} records transferred successfully.`); setRevision(value => value + 1); onTransferred(); }}/>}
  </TransferContext.Provider>;

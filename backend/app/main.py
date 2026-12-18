@@ -94,6 +94,7 @@ from app.features.workflow_engine.indexes import ensure_workflow_engine_indexes
 from app.logging_config import configure_logging
 from app.middleware.cors import setup_cors
 from app.middleware.logging import RequestLoggingMiddleware
+from app.middleware.read_scope import OwnershipReadScopeMiddleware
 from app.middleware.request_id import RequestIdMiddleware
 from app.middleware.security_headers import SecurityHeadersMiddleware
 
@@ -142,6 +143,7 @@ def create_app() -> FastAPI:
     setup_cors(app)
     app.add_middleware(RequestLoggingMiddleware)
     app.add_middleware(RequestIdMiddleware)
+    app.add_middleware(OwnershipReadScopeMiddleware)
     app.add_middleware(SecurityHeadersMiddleware)
     app.add_middleware(VoiceUploadLimitsMiddleware, api_prefix=settings.api_v1_prefix)
     app.add_middleware(DailyUploadLimitsMiddleware, api_prefix=settings.api_v1_prefix)

@@ -2372,11 +2372,15 @@ class CustomerService:
         # `find_for_user` is already sorted newest-first — the most recently submitted
         # application is "the" application this customer is tracking; if none has been
         # submitted yet, fall back to their most recent draft.
-        applications = await self._applications.find_for_user(actor.require_id())
-        if not applications:
+        from app.shared.bounded_reads import page
+
+        # Preserve the existing newest-200 selection window, but fetch only IDs
+        # and status instead of enriching 200 full applications for one RM card.
+        candidates = await page(self._db.applications.find({"user_id": actor.require_id(), "is_deleted": False}, {"status": 1}).sort([("created_at", -1), ("_id", 1)]).limit(200), 200)
+        if not candidates:
             return None
-        submitted = [a for a in applications if a.status == ApplicationStatus.SUBMITTED]
-        return submitted[0] if submitted else applications[0]
+        selected = next((row for row in candidates if row.get("status") == ApplicationStatus.SUBMITTED), candidates[0])
+        return await self._applications.find_by_id(str(selected["_id"]))
 
     def _status_bucket(self, current_status: str) -> str:
         if current_status == "rejected":

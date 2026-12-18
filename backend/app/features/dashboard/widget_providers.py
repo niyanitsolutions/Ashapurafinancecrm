@@ -306,9 +306,16 @@ async def _filtered_disbursed_amount(db: AsyncIOMotorDatabase[Any], user: User, 
         return {"available": True, "value": 0}
     query = await _filtered_case_query(db, user, filters, "loan", "loan_details.disbursed_at")
     query["current_status"] = "disbursed"
-    total = 0.0
-    async for row in db["application_workflows"].find(query, {"loan_details": 1}):
-        total += _disbursed_value(row)
+    amount = {"$ifNull": ["$loan_details.disbursed_amount", {"$ifNull": ["$loan_details.offered_amount", 0]}]}
+    rows = await db.application_workflows.aggregate([
+        {"$match": query},
+        {"$group": {"_id": None, "total": {"$sum": amount}, "invalid": {"$sum": {"$cond": [{"$isNumber": amount}, 0, 1]}}}},
+    ]).to_list(1)
+    if rows and rows[0]["invalid"]:
+        from app.core.exceptions import ValidationError
+
+        raise ValidationError("Stored financial amounts require review; the total is unavailable.")
+    total = rows[0]["total"] if rows else 0.0
     return {"available": True, "value": round(total, 2)}
 
 
@@ -355,9 +362,12 @@ async def _filtered_revenue_trend(db: AsyncIOMotorDatabase[Any], user: User, fil
     query = await _filtered_case_query(db, user, filters, "loan", "loan_details.disbursed_at")
     query["current_status"] = "disbursed"
     totals: dict[str, float] = {}
-    async for row in db["application_workflows"].find(query):
-        day = to_ist((row.get("loan_details") or {})["disbursed_at"]).date().isoformat()
-        totals[day] = totals.get(day, 0) + _disbursed_value(row)
+    from app.shared.bounded_reads import batches
+
+    async for rows in batches(db.application_workflows, query, {"loan_details.disbursed_at": 1, "loan_details.disbursed_amount": 1, "loan_details.offered_amount": 1}):
+        for row in rows:
+            day = to_ist((row.get("loan_details") or {})["disbursed_at"]).date().isoformat()
+            totals[day] = totals.get(day, 0) + _disbursed_value(row)
     return {"available": True, "items": [{"label": day, "value": round(value, 2)} for day, value in sorted(totals.items())]}
 
 

@@ -40,9 +40,11 @@ class CustomerRepository(CustomerOwnedRead, BaseRepository[Customer]):
         query = await self._ownership_scope(query)
         total = await self.collection.count_documents(query)
         cursor = self.collection.find(query).skip(skip).limit(limit)
-        if sort:
-            cursor = cursor.sort(sort)
-        items = [await self._owned_model(doc) async for doc in cursor]
+        from app.shared.bounded_reads import page, stable_sort
+
+        cursor = cursor.sort(stable_sort(sort))
+
+        items = await self._owned_models(await page(cursor, limit))
         return items, total
 
 
@@ -195,9 +197,11 @@ class ApplicationRepository(CustomerOwnedRead, BaseRepository[Application]):
         query = await self._ownership_scope(query)
         total = await self.collection.count_documents(query)
         cursor = self.collection.find(query).skip(skip).limit(limit)
-        if sort:
-            cursor = cursor.sort(sort)
-        items = [await self._owned_model(doc) async for doc in cursor]
+        from app.shared.bounded_reads import page, stable_sort
+
+        cursor = cursor.sort(stable_sort(sort))
+
+        items = await self._owned_models(await page(cursor, limit))
         return items, total
 
 

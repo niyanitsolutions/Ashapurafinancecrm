@@ -34,6 +34,16 @@ class ApplicationWorkflowRepository(CustomerOwnedRead, BaseRepository[Applicatio
     collection_name = "application_workflows"
     model = ApplicationWorkflow
 
+    async def counts_by_status(self, *, case_type, assigned_to=None, extra_filter=None):
+        query = {"is_deleted": False, "case_type": case_type}
+        if assigned_to:
+            query["assigned_to"] = assigned_to
+        if extra_filter:
+            query.update(extra_filter)
+        query = await self._ownership_scope(query)
+        rows = await self.collection.aggregate([{"$match": query}, {"$group": {"_id": "$current_status", "count": {"$sum": 1}}}]).to_list(None)
+        return {row["_id"]: row["count"] for row in rows}
+
     async def update_if_current(
         self, workflow: ApplicationWorkflow, updates: dict[str, Any], *,
         expected: dict[str, Any], updated_by: str | None,
@@ -103,9 +113,11 @@ class ApplicationWorkflowRepository(CustomerOwnedRead, BaseRepository[Applicatio
         query = await self._ownership_scope(query)
         total = await self.collection.count_documents(query)
         cursor = self.collection.find(query).skip(skip).limit(limit)
-        if sort:
-            cursor = cursor.sort(sort)
-        items = [await self._owned_model(doc) async for doc in cursor]
+        from app.shared.bounded_reads import page, stable_sort
+
+        cursor = cursor.sort(stable_sort(sort))
+
+        items = await self._owned_models(await page(cursor, limit))
         return items, total
 
     async def find_for_customer(self, customer_id: str, case_type: str) -> list[ApplicationWorkflow]:

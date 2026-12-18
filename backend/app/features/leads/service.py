@@ -737,10 +737,18 @@ class LeadService:
         )
         # Production fix "DC vs LM" — same merged set `list_document_collection` returns
         # (minus pagination), so this badge can never disagree with the list beneath it.
-        document_collection_lead_less = await self._lead_less_document_collection_items(
-            actor, search=None, source_id=None, product_category=None, product_id=None, assigned_to=None,
-        )
-        document_collection = document_collection_leads + len(document_collection_lead_less)
+        match = {"is_deleted": False, "lead_id": None, "customer_id": {"$ne": None}, "product_category": "loan", "status": {"$in": [ApplicationStatus.DRAFT, ApplicationStatus.SUBMITTED]}}
+        if dc_assigned_to:
+            match["assigned_to"] = dc_assigned_to
+        match = await self._applications._ownership_scope(match)
+        counted = await self._db.applications.aggregate([
+            {"$match": match},
+            {"$set": {"_count_app_id": {"$toString": "$_id"}}},
+            {"$lookup": {"from": "application_workflows", "localField": "_count_app_id", "foreignField": "application_id", "as": "_count_cases"}},
+            {"$match": {"_count_cases": {"$not": {"$elemMatch": {"case_type": "loan", "is_deleted": False, "moved_to_loan_management_at": {"$ne": None}}}}}},
+            {"$count": "total"},
+        ]).to_list(1)
+        document_collection = document_collection_leads + (counted[0]["total"] if counted else 0)
 
         rej_assigned_to, rej_created_by = await self._scope_query(actor, None, LeadStage.REJECTED)
         rejected = await self._leads.count_filtered(assigned_to=rej_assigned_to, created_by=rej_created_by, stage=LeadStage.REJECTED)

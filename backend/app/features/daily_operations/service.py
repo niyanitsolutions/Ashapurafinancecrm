@@ -919,20 +919,9 @@ class DailyOperationsService:
 
             await resolve_rows(self.db, result["items"])
             if customer_view:
-                for item in result["items"]:
-                    if item.get("assignment_subject_id") and not item.get("identity_warning"):
-                        from app.features.customer.ownership import CustomerOwnership
-                        from app.features.customer.registration_ownership import (
-                            RegistrationOwnership,
-                        )
+                from app.features.daily_operations.related_reads import attach_related
 
-                        subject = RegistrationOwnership(self.db) if item.get("assignment_subject_kind") == "registered_user" else CustomerOwnership(self.db)
-                        related = await self.db.applications.find({**await subject.application_scope(item["assignment_subject_id"]), "is_deleted": False}, {"application_code": 1, "product_id": 1, "status": 1, "customer_id": 1, "user_id": 1, "assigned_to": 1, "assignment_origin": 1, "active_work_transfer_id": 1}).sort("created_at", 1).to_list(None)
-                        if actor.role != OWNER:
-                            from app.features.customer.ownership import CustomerOwnership
-
-                            related = [app for app in related if (await CustomerOwnership(self.db).project(app))["assigned_to"] == await self.employee_id(actor)]
-                        item["related_applications"] = [{"id": str(app["_id"]), "code": app["application_code"], "product_id": app["product_id"], "status": app["status"]} for app in related]
+                await attach_related(self.db, result["items"], None if actor.role == OWNER else await self.employee_id(actor))
         ids = {item.get("assigned_to") for item in result["items"]} | {
             item.get("employee_id") for item in result["items"]
         }

@@ -3,6 +3,7 @@
 from app.core.exceptions import ConflictError, ForbiddenError, NotFoundError, ValidationError
 from app.features.referral_partner_management.kyc import audit
 from app.features.referral_partner_management.session_db import PartnerSessionDB
+from app.middleware.read_scope import reuse_scope
 from app.utils.datetime import utc_now
 from app.utils.helpers import to_object_id
 
@@ -38,41 +39,56 @@ class CustomerOwnership:
             # Conflicting legacy graphs have no safely inferable employee.
             return {**row, "assigned_to": None, "assignment_review_required": True}
 
+    @reuse_scope
     async def employee_scope(self, employee_id):
         """Read-time compatibility: exact canonical references, never mobile matching."""
-        candidates = {str(row["_id"]) async for row in self.db.customers.find({"primary_employee_id": employee_id, "is_deleted": False}, {"_id": 1})}
+        from app.features.customer.ownership_reads import OwnershipReadBatch
+        from app.shared.bounded_reads import batches
+
+        candidates = set()
+        async for rows in batches(self.db.customers, {"primary_employee_id": employee_id, "is_deleted": False}, {"_id": 1}):
+            candidates.update(str(row["_id"]) for row in rows)
         for name in ("applications", "leads"):
-            async for row in self.db[name].find({"assigned_to": employee_id, "customer_id": {"$ne": None}, "is_deleted": False}, {"customer_id": 1}):
-                candidates.add(row["customer_id"])
+            async for rows in batches(self.db[name], {"assigned_to": employee_id, "customer_id": {"$ne": None}, "is_deleted": False}, {"customer_id": 1}):
+                candidates.update(row["customer_id"] for row in rows)
         permitted = []
         identities = []
-        for cid in candidates:
-            try:
-                customer, owner = await self.inspect(cid)
-                if owner == employee_id:
+        candidates = list(candidates)
+        for offset in range(0, len(candidates), 100):
+            resolved = await OwnershipReadBatch(self.db).load([{"customer_id": cid} for cid in candidates[offset:offset + 100]])
+            for cid, customer in resolved.customers.items():
+                if resolved.owners.get(("customer", cid)) == employee_id and ("customer", cid) not in resolved.conflicts:
                     permitted.append(cid)
                     identities.append({"customer_id": cid, "user_id": {"$in": [customer.get("user_id"), None]}})
-            except (ConflictError, NotFoundError, ValidationError):
-                continue
         pending = await self.pending_user_ids(employee_id)
-        other = [str(row["_id"]) async for row in self.db.users.find({"registration_primary_employee_id": {"$exists": True, "$nin": [None, employee_id]}, "is_deleted": False}, {"_id": 1})]
+        orphan_users = set()
+        for name in ("applications", "leads"):
+            async for rows in batches(self.db[name], {"customer_id": None, "assigned_to": employee_id, "is_deleted": False}, {"user_id": 1}):
+                orphan_users.update(row["user_id"] for row in rows if row.get("user_id"))
+        other = []
+        orphan_users = list(orphan_users)
+        for offset in range(0, len(orphan_users), 100):
+            async for rows in batches(self.db.users, {"_id": {"$in": [to_object_id(uid) for uid in orphan_users[offset:offset + 100]]}, "registration_primary_employee_id": {"$exists": True, "$nin": [None, employee_id]}, "is_deleted": False}, {"_id": 1}):
+                other.extend(str(row["_id"]) for row in rows)
         return {"$or": [{"customer_id": {"$in": permitted}}, {"customer_id": None, "$or": [{"user_id": {"$in": pending}}, {"assigned_to": employee_id, "user_id": {"$nin": other}}]}], "$and": [{"$or": [*identities, {"customer_id": None}]}]}
 
+    @reuse_scope
     async def pending_user_ids(self, employee_id):
-        from app.features.customer.registration_ownership import subject_for_record
+        from app.features.customer.ownership_reads import OwnershipReadBatch
+        from app.shared.bounded_reads import batches
 
-        ids = {str(row["_id"]) async for row in self.db.users.find({"registration_primary_employee_id": employee_id, "is_deleted": False}, {"_id": 1})}
+        ids = set()
+        async for rows in batches(self.db.users, {"registration_primary_employee_id": employee_id, "is_deleted": False}, {"_id": 1}):
+            ids.update(str(row["_id"]) for row in rows)
         for name in ("applications", "leads"):
-            async for row in self.db[name].find({"customer_id": None, "assigned_to": employee_id, "user_id": {"$ne": None}, "is_deleted": False}, {"user_id": 1}):
-                ids.add(row["user_id"])
+            async for rows in batches(self.db[name], {"customer_id": None, "assigned_to": employee_id, "user_id": {"$ne": None}, "is_deleted": False}, {"user_id": 1}):
+                ids.update(row["user_id"] for row in rows)
         result = []
-        for user_id in ids:
-            try:
-                subject = await subject_for_record(self.db, {"user_id": user_id})
-                if subject and (await subject[0].inspect(subject[1]))[1] == employee_id:
-                    result.append(user_id)
-            except (ConflictError, NotFoundError, ValidationError):
-                continue
+        ids = list(ids)
+        for offset in range(0, len(ids), 100):
+            rows = [{"user_id": uid} for uid in ids[offset:offset + 100]]
+            resolved = await OwnershipReadBatch(self.db).load(rows)
+            result.extend(row["user_id"] for row in rows if resolved.project(row).get("assigned_to") == employee_id)
         return result
 
 
@@ -240,6 +256,36 @@ class CustomerOwnedRead:
                 doc = {**doc, "assigned_to": effective["assigned_to"], "assignment_review_required": effective["assignment_review_required"]}
         return self.model.model_validate(doc) if doc else None
 
+    async def _owned_models(self, docs):
+        from app.features.customer.ownership_reads import OwnershipReadBatch
+        from app.shared.bounded_reads import selected
+
+        sources = docs
+        if self.collection_name == "customers":
+            sources = [{"customer_id": str(doc["_id"]), "user_id": doc.get("user_id")} for doc in docs if not doc.get("is_deleted")]
+        elif self.collection_name == "application_workflows":
+            ids = [to_object_id(doc["application_id"]) for doc in docs if doc.get("case_type") == "loan" and not doc.get("is_deleted")]
+            sources = await selected(self._db.applications, {"_id": {"$in": ids}, "is_deleted": False}, {"customer_id": 1, "user_id": 1, "assigned_to": 1, "assignment_origin": 1, "active_work_transfer_id": 1, "application_code": 1}) if ids else []
+        resolved = await OwnershipReadBatch(self._db).load(sources) if sources else None
+        applications = {str(row["_id"]): row for row in sources if row.get("_id")}
+        result = []
+        for doc in docs:
+            view = doc
+            if resolved and not doc.get("is_deleted"):
+                if self.collection_name == "customers":
+                    cid = str(doc["_id"])
+                    view = {**doc, "primary_employee_id": resolved.owners.get(("customer", cid)), "assignment_review_required": ("customer", cid) in resolved.conflicts}
+                elif self.collection_name == "application_workflows":
+                    source = applications.get(doc["application_id"])
+                    if doc.get("case_type") == "loan" and source:
+                        effective = resolved.project(source)
+                        view = {**doc, "assigned_to": effective.get("assigned_to"), "assignment_review_required": effective["assignment_review_required"]}
+                else:
+                    effective = resolved.project(doc)
+                    view = {**doc, "assigned_to": effective.get("assigned_to"), "assignment_review_required": effective["assignment_review_required"]}
+            result.append(self.model.model_validate(view))
+        return result
+
     async def _ownership_scope(self, query):
         employee = query.get("assigned_to")
         if isinstance(employee, str) and len(employee) == 24 and (self.collection_name != "application_workflows" or query.get("case_type") == "loan"):
@@ -265,5 +311,8 @@ class CustomerOwnedRead:
         cursor = self.collection.find(query)
         if sort:
             cursor = cursor.sort(sort)
-        return [await self._owned_model(doc) async for doc in cursor.skip(skip).limit(limit)]
+        from app.shared.bounded_reads import page
+
+        cursor = cursor.sort([*(sort or []), ("_id", 1)] if not sort or not any(key == "_id" for key, _ in sort) else sort)
+        return await self._owned_models(await page(cursor.skip(skip).limit(limit), limit))
 
