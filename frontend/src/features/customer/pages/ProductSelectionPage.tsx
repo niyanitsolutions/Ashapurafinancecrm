@@ -1,4 +1,6 @@
 import { apiRequest } from "@/shared/api/client";
+import { useAuth } from "@/features/auth/useAuth";
+import { pendingApplicationIntent } from "../applicationIntent";
 import { useEffect, useRef, useState } from "react";
 import { useNavigate, useSearchParams } from "react-router-dom";
 import { ErrorBanner } from "@/components/forms/ErrorBanner";
@@ -21,6 +23,7 @@ import type { NamedMasterData } from "@/features/system_settings/api";
 const loanOrder = ["Personal Loan", "Business Loan", "Property Loan", "Home Loan", "Used Bike Loan", "Used Car Loan", "New Car Loan", "Machinery Loan", "FD Based Credit Card", "Education Loan"];
 
 export function ProductSelectionPage({onStaffSelect}: {onStaffSelect?:(id:string)=>void} = {}) {
+  const { userId } = useAuth();
   const [searchParams] = useSearchParams();
   const category = !onStaffSelect && searchParams.get("category") === "insurance" ? "insurance" : "loan";
   const navigate = useNavigate();
@@ -54,7 +57,7 @@ export function ProductSelectionPage({onStaffSelect}: {onStaffSelect?:(id:string
 
   const requestKeys = useRef<Record<string, string>>({});
   const starting = useRef(false);
-  const onSelect = async (productId: string) => {
+  const onSelect = async (productId: string, createNew = false) => {
     if (starting.current) return;
     starting.current = true;
     const key = `${category}:${productId}`;
@@ -62,8 +65,10 @@ export function ProductSelectionPage({onStaffSelect}: {onStaffSelect?:(id:string
     setError(null);
     setIsStarting(productId);
     try {
-      const application = await startApplication(category, productId, requestKeys.current[key]);
+      const intent = createNew ? await pendingApplicationIntent(`portal:${userId}:${category}:${productId}`) : null;
+      const application = intent ? await startApplication(category, productId, intent.requestKey, true) : await startApplication(category, productId, requestKeys.current[key]);
       navigate(`/portal/applications/${application.id}`);
+      intent?.complete();
     } catch (err) {
       setError(getErrorMessage(err));
     } finally {
@@ -84,8 +89,8 @@ export function ProductSelectionPage({onStaffSelect}: {onStaffSelect?:(id:string
           (app) => app.product_category === category && app.product_id === product.id && app.status === "draft",
         );
         return (
+          <div key={product.id}>
           <button
-            key={product.id}
             type="button"
             disabled={!!isStarting}
             onClick={() => onStaffSelect ? onStaffSelect(product.id) : onSelect(product.id)}
@@ -101,6 +106,8 @@ export function ProductSelectionPage({onStaffSelect}: {onStaffSelect?:(id:string
               {isStarting === product.id ? "Starting…" : draft ? "Continue Application →" : "Apply Now →"}
             </span>
           </button>
+          {draft && !onStaffSelect && <button type="button" disabled={!!isStarting} className="mt-2 min-h-10 rounded-lg border border-primary px-4 py-2 text-sm font-semibold text-primary-dark" onClick={() => onSelect(product.id, true)}>Start another {product.name} application</button>}
+          </div>
         );
       })}
     </div>

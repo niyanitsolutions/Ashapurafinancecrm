@@ -13,6 +13,7 @@ from app.core.response import ApiResponse, ResponseMeta
 from app.features.referral_partner_management.finance import (
     BatchPayout,
     FinancialRule,
+    FinancialRuleBatch,
     LedgerAction,
     PartnerFinance,
     RecordPayout,
@@ -124,6 +125,28 @@ async def owner_report(svc: Portal, actor: Owner, page: Page, partner_id: str | 
 @router.post("/referral-partners/portal/financial-rules")
 async def publish_rule(payload: FinancialRule, svc: Portal, actor: Owner):
     return ApiResponse.ok(await PartnerFinance(svc.db).publish_rule(payload, actor))
+
+
+@router.post("/referral-partners/portal/financial-rules/batch")
+async def publish_rules(payload: FinancialRuleBatch, svc: Portal, actor: Owner):
+    return ApiResponse.ok(await PartnerFinance(svc.db).publish_rules(payload, actor))
+
+
+@router.get("/referral-partners/portal/{partner_id}/commission-coverage")
+async def commission_coverage(partner_id: str, svc: Portal, actor: Owner):
+    partner = await svc.db.referral_partners.find_one({"_id": to_object_id(partner_id), "is_deleted": False})
+    if not partner:
+        raise NotFoundError("Partner not found.")
+    query = {"status": "active", "is_deleted": False}
+    if partner.get("allowed_product_ids"):
+        query["_id"] = {"$in": [to_object_id(value) for value in partner["allowed_product_ids"]]}
+    service = PartnerFinance(svc.db)
+    at = utc_now()
+    products = []
+    async for product in svc.db.loan_products.find(query).sort("name", 1):
+        rule = await service.matching_rule(partner_id, str(product["_id"]), at)
+        products.append({"product_id": str(product["_id"]), "product_name": product["name"], "configured": bool(rule), "rule_id": str(rule["_id"]) if rule else None})
+    return ApiResponse.ok({"partner_id": partner_id, "kyc_status": partner.get("kyc_status"), "products": products})
 
 
 @router.get("/referral-partners/portal/financial-rules")

@@ -4,6 +4,7 @@ from typing import Annotated, Literal
 
 from fastapi import APIRouter, Depends, File, Form, Request, UploadFile
 from fastapi.responses import Response
+from pydantic import BaseModel, Field
 
 from app.config.database import get_database
 from app.config.redis import get_redis
@@ -41,6 +42,7 @@ from app.features.referral_partner_management.portal_service import (
 from app.features.referral_partner_management.session_db import PartnerRoute
 from app.middleware.rate_limit import enforce_rate_limit
 from app.utils.datetime import utc_now
+from app.utils.helpers import to_object_id
 
 router = APIRouter(tags=["partner_portal"], route_class=PartnerRoute)
 Owner = Annotated[User, Depends(require_owner)]
@@ -261,14 +263,20 @@ async def review_queue(svc: Service, actor: Owner, page: Page, status: str | Non
 
     query = {"is_deleted": False}
     if status:
+        updates = [to_object_id(row["partner_id"]) async for row in svc.db.partner_kyc.find({"status": status, "approved_baseline": {"$exists": True}}, {"partner_id": 1})]
         if status == "pending":
-            query["$and"] = [{"$or": [{"kyc_status": "pending"}, {"kyc_status": {"$exists": False}}]}]
+            query["$and"] = [{"$or": [{"kyc_status": "pending"}, {"kyc_status": {"$exists": False}}, {"_id": {"$in": updates}}]}]
         else:
-            query["kyc_status"] = status
+            query["$and"] = [{"$or": [{"kyc_status": status}, {"_id": {"$in": updates}}]}]
     if search:
         query["$or"] = [{key: {"$regex": re.escape(search), "$options": "i"}} for key in ("full_name", "mobile", "partner_code")]
     count = await svc.db.referral_partners.count_documents(query)
     items = await svc.db.referral_partners.find(query).sort("updated_at", -1).skip(page.skip).limit(page.page_size).to_list(page.page_size)
+    for item in items:
+        candidate = await svc.db.partner_kyc.find_one({"partner_id": str(item["_id"]), "approved_baseline": {"$exists": True}}, {"status": 1})
+        if candidate:
+            item["effective_kyc_status"] = item.get("kyc_status")
+            item["kyc_status"] = candidate["status"]
     return ApiResponse.ok([public_row(item) for item in items], meta=ResponseMeta(pagination=page.build_meta(count)))
 
 
@@ -316,6 +324,15 @@ async def update_partner_upi(payload: UpiUpdate, svc: Service, actor: Partner):
 @router.get("/referral-partners/me/kyc")
 async def own_kyc(svc: Service, actor: Partner):
     return ApiResponse.ok(await svc.get(actor))
+
+
+class KycUpdateStart(BaseModel):
+    version: int = Field(ge=1)
+
+
+@router.post("/referral-partners/me/kyc/update")
+async def begin_kyc_update(payload: KycUpdateStart, svc: Service, actor: Partner):
+    return ApiResponse.ok(await svc.begin_update(actor, payload.version))
 
 
 async def kyc_history_page(svc, actor, page, kind, partner_id=None):

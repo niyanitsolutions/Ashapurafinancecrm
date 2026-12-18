@@ -4,6 +4,8 @@ import {beforeEach,expect,it,vi} from "vitest";
 import {PartnerLinkPage} from "./PartnerLinkPage";
 import * as customer from "@/features/customer/api";
 import * as api from "../portalApi";
+import {webcrypto} from "node:crypto";
+vi.stubGlobal("crypto",webcrypto);
 const state=vi.hoisted(()=>({role:null as string|null}));
 vi.mock("@/features/auth/useAuth",()=>({useAuth:()=>({role:state.role,userId:"customer",isBootstrapping:false,registerPreLogoutFlush:vi.fn()})}));
 vi.mock("@/features/customer/api",async()=>({...await vi.importActual("@/features/customer/api"),getApplication:vi.fn(),getOwnCustomerProfile:vi.fn().mockResolvedValue(null),getFormDefinition:vi.fn().mockResolvedValue({fields:[],repeatable_groups:[],required_documents:[]}),updateApplication:vi.fn()}));

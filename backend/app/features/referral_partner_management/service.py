@@ -142,8 +142,9 @@ class ReferralPartnerManagementService:
         if partner.approval_status == ApprovalStatus.ACTIVE:
             raise ValidationError("This Referral Partner is already active.")
         async with await self._db.client.start_session() as session, session.start_transaction():
-            state = await self._db.partner_kyc.find_one({"partner_id": partner_id, "status": "approved"}, session=session)
-            if partner.kyc_status != "approved" or not state:
+            state = await self._db.partner_kyc.find_one({"partner_id": partner_id}, session=session)
+            state = (state or {}).get("approved_baseline") or state
+            if partner.kyc_status != "approved" or not state or state.get("status") != "approved":
                 raise ValidationError("Complete KYC approval before activating this Partner.")
             from app.utils.datetime import ensure_utc
 
@@ -203,8 +204,9 @@ class ReferralPartnerManagementService:
         partner = await self.get_own_partner(actor)
         if actor.role != REFERRAL_PARTNER_ROLE or actor.status != ACCOUNT_STATUS_ACTIVE or partner.approval_status != ApprovalStatus.ACTIVE:
             raise ForbiddenError("Customer referrals require approved KYC and an active Partner account. Contact the administrator for assistance.")
-        state = await self._db.partner_kyc.find_one({"partner_id": partner.require_id(), "status": "approved"})
-        if partner.kyc_status != "approved" or not state:
+        state = await self._db.partner_kyc.find_one({"partner_id": partner.require_id()})
+        state = (state or {}).get("approved_baseline") or state
+        if partner.kyc_status != "approved" or not state or state.get("status") != "approved":
             raise ForbiddenError("Approved KYC is required before referral activity.")
         from app.utils.datetime import ensure_utc
 

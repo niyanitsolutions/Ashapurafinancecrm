@@ -62,6 +62,21 @@ class FinancialRule(BaseModel):
         return self
 
 
+class FinancialRuleBatch(BaseModel):
+    rules: list[FinancialRule] = Field(min_length=1, max_length=50)
+
+    @model_validator(mode="after")
+    def independent_products(self):
+        if any(not row.product_id for row in self.rules):
+            raise ValueError("Select an explicit product for each rule in a multi-product operation.")
+        scopes = [(row.partner_id, row.product_id) for row in self.rules]
+        if len(scopes) != len(set(scopes)):
+            raise ValueError("Each Partner/product can appear only once in this operation.")
+        if len({row.request_key for row in self.rules}) != len(self.rules):
+            raise ValueError("Each independent rule requires its own request key.")
+        return self
+
+
 class LedgerAction(BaseModel):
     request_key: UUID
     version: int = Field(ge=1)
@@ -118,48 +133,61 @@ class PartnerFinance:
         import json
 
         fingerprint = hashlib.sha256(json.dumps(payload.model_dump(mode="json", exclude={"request_key"}), sort_keys=True).encode()).hexdigest()
+        if isinstance(self.db, PartnerSessionDB):
+            return await self._publish_rule(payload, actor, fingerprint, self.db, self.db.session)
         async with await self.db.client.start_session() as session, session.start_transaction():
-            db = PartnerSessionDB(self.db, session)
-            await db.partner_financial_fences.update_one({"_id": "rules"}, {"$inc": {"revision": 1}}, upsert=True)
-            existing = await db.commission_rules.find_one({"portal_rule": True, "request_key": str(payload.request_key)})
-            if existing:
-                legacy_fingerprint = hashlib.sha256(json.dumps(payload.model_dump(mode="json", exclude={"request_key", "amount_basis"}), sort_keys=True).encode()).hexdigest()
-                legacy_retry = "amount_basis" not in existing and payload.amount_basis == "disbursed_amount" and existing.get("request_fingerprint") == legacy_fingerprint
-                if existing.get("request_fingerprint") != fingerprint and not legacy_retry:
-                    raise ConflictError("This rule request key already has different terms.")
-                return public_row(existing)
-            if payload.partner_id and not await db.referral_partners.find_one({"_id": to_object_id(payload.partner_id), "is_deleted": False}):
-                raise ValidationError("Partner is unavailable.")
-            if payload.product_id and not await db.loan_products.find_one({"_id": to_object_id(payload.product_id), "is_deleted": False}):
-                raise ValidationError("Loan product is unavailable.")
-            start = ensure_utc(payload.effective_from)
-            # Existing versions may already have been used. They are never edited;
-            # supersession is a separate append-only interval boundary.
-            previous = None
-            if payload.supersedes_id:
-                previous = await db.commission_rules.find_one({"_id": to_object_id(payload.supersedes_id), "portal_rule": True, "partner_id": payload.partner_id, "product_id": payload.product_id})
-                if not previous or start <= ensure_utc(previous["effective_from"]):
-                    raise ValidationError("A replacement must follow a matching existing version.")
-                if start < utc_now():
-                    raise ValidationError("Rule replacements must apply prospectively.")
-                if await db.partner_rule_supersessions.find_one({"rule_id": payload.supersedes_id}):
-                    raise ConflictError("This rule version already has a replacement.")
-                await db.partner_rule_supersessions.insert_one({"rule_id": payload.supersedes_id, "ends_at": start, "created_at": utc_now(), "created_by": actor.require_id()})
-            if payload.status == "active":
-                candidates = await db.commission_rules.find({"portal_rule": True, "status": "active", "partner_id": payload.partner_id, "product_id": payload.product_id, "is_deleted": False}).to_list(None)
-                for row in candidates:
-                    boundary = await db.partner_rule_supersessions.find_one({"rule_id": str(row["_id"])})
-                    end = min([ensure_utc(v) for v in (row.get("effective_until"), boundary.get("ends_at") if boundary else None) if v], default=None)
-                    if (end is None or start < end) and (payload.effective_until is None or ensure_utc(row["effective_from"]) < ensure_utc(payload.effective_until)):
-                        raise ConflictError("An active rule overlaps this Partner/product effective period.")
-            data = payload.model_dump(mode="json", exclude={"request_key"})
-            row = {**data, "_id": ObjectId(), "request_key": str(payload.request_key), "request_fingerprint": fingerprint, "portal_rule": True,
-                   "effective_from": start, "effective_until": payload.effective_until,
-                   "product_category": "loan", "trigger_event": "loan_disbursed", "calculation_base": "approved_amount" if payload.amount_basis == "approved_amount" else "actual_eligible_disbursed",
-                   "rate_or_amount": str(payload.rate_or_amount), "rule_version": previous.get("rule_version", 1) + 1 if previous else 1,
-                   "created_at": utc_now(), "updated_at": utc_now(), "created_by": actor.require_id(), "is_deleted": False, "version": 1}
-            await db.commission_rules.insert_one(row)
-            await audit(db, session, actor, "partner_financial_rule_published", rule_id=str(row["_id"]), previous_id=payload.supersedes_id)
+            return await self._publish_rule(payload, actor, fingerprint, PartnerSessionDB(self.db, session), session)
+
+    async def publish_rules(self, payload: FinancialRuleBatch, actor):
+        self.owner(actor)
+        async with await self.db.client.start_session() as session, session.start_transaction():
+            service = PartnerFinance(PartnerSessionDB(self.db, session))
+            return [await service.publish_rule(rule, actor) for rule in payload.rules]
+
+    async def _publish_rule(self, payload, actor, fingerprint, db, session):
+        import hashlib
+        import json
+
+        await db.partner_financial_fences.update_one({"_id": "rules"}, {"$inc": {"revision": 1}}, upsert=True)
+        existing = await db.commission_rules.find_one({"portal_rule": True, "request_key": str(payload.request_key)})
+        if existing:
+            legacy_fingerprint = hashlib.sha256(json.dumps(payload.model_dump(mode="json", exclude={"request_key", "amount_basis"}), sort_keys=True).encode()).hexdigest()
+            legacy_retry = "amount_basis" not in existing and payload.amount_basis == "disbursed_amount" and existing.get("request_fingerprint") == legacy_fingerprint
+            if existing.get("request_fingerprint") != fingerprint and not legacy_retry:
+                raise ConflictError("This rule request key already has different terms.")
+            return public_row(existing)
+        if payload.partner_id and not await db.referral_partners.find_one({"_id": to_object_id(payload.partner_id), "is_deleted": False}):
+            raise ValidationError("Partner is unavailable.")
+        if payload.product_id and not await db.loan_products.find_one({"_id": to_object_id(payload.product_id), "is_deleted": False}):
+            raise ValidationError("Loan product is unavailable.")
+        start = ensure_utc(payload.effective_from)
+        # Existing versions may already have been used. They are never edited;
+        # supersession is a separate append-only interval boundary.
+        previous = None
+        if payload.supersedes_id:
+            previous = await db.commission_rules.find_one({"_id": to_object_id(payload.supersedes_id), "portal_rule": True, "partner_id": payload.partner_id, "product_id": payload.product_id})
+            if not previous or start <= ensure_utc(previous["effective_from"]):
+                raise ValidationError("A replacement must follow a matching existing version.")
+            if start < utc_now():
+                raise ValidationError("Rule replacements must apply prospectively.")
+            if await db.partner_rule_supersessions.find_one({"rule_id": payload.supersedes_id}):
+                raise ConflictError("This rule version already has a replacement.")
+            await db.partner_rule_supersessions.insert_one({"rule_id": payload.supersedes_id, "ends_at": start, "created_at": utc_now(), "created_by": actor.require_id()})
+        if payload.status == "active":
+            candidates = await db.commission_rules.find({"portal_rule": True, "status": "active", "partner_id": payload.partner_id, "product_id": payload.product_id, "is_deleted": False}).to_list(None)
+            for row in candidates:
+                boundary = await db.partner_rule_supersessions.find_one({"rule_id": str(row["_id"])})
+                end = min([ensure_utc(v) for v in (row.get("effective_until"), boundary.get("ends_at") if boundary else None) if v], default=None)
+                if (end is None or start < end) and (payload.effective_until is None or ensure_utc(row["effective_from"]) < ensure_utc(payload.effective_until)):
+                    raise ConflictError("An active rule overlaps this Partner/product effective period.")
+        data = payload.model_dump(mode="json", exclude={"request_key"})
+        row = {**data, "_id": ObjectId(), "request_key": str(payload.request_key), "request_fingerprint": fingerprint, "portal_rule": True,
+               "effective_from": start, "effective_until": payload.effective_until,
+               "product_category": "loan", "trigger_event": "loan_disbursed", "calculation_base": "approved_amount" if payload.amount_basis == "approved_amount" else "actual_eligible_disbursed",
+               "rate_or_amount": str(payload.rate_or_amount), "rule_version": previous.get("rule_version", 1) + 1 if previous else 1,
+               "created_at": utc_now(), "updated_at": utc_now(), "created_by": actor.require_id(), "is_deleted": False, "version": 1}
+        await db.commission_rules.insert_one(row)
+        await audit(db, session, actor, "partner_financial_rule_published", rule_id=str(row["_id"]), previous_id=payload.supersedes_id)
         return public_row(row)
 
     async def matching_rule(self, partner_id, product_id, at):

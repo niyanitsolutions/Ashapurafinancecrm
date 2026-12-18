@@ -317,7 +317,7 @@ async def test_reassigning_via_application_propagates_to_loan_case(client, mock_
     assert case["assigned_to_name"] == "Staff Member"
 
 
-async def test_two_applications_same_customer_keep_independent_assignments(client, mock_db, owner_headers, master_data):
+async def test_customer_shares_employee_across_products_preserving_insurance_advisor(client, mock_db, owner_headers, master_data):
     await _seed_workflow_definitions(mock_db)
     loan_product = await _seed_product_and_form(mock_db, category="loan", product_name="Independent Loan")
     insurance_product = await _seed_product_and_form(mock_db, category="insurance", product_name="Independent Cover")
@@ -350,11 +350,13 @@ async def test_two_applications_same_customer_keep_independent_assignments(clien
     employee_a = await _create_employee(client, owner_headers, master_data, mobile="9700000108", email="employee.a@example.com")
     employee_b = await _create_employee(client, owner_headers, master_data, mobile="9700000109", email="employee.b@example.com")
 
-    await client.post(f"/api/v1/applications/{app_a}/assign", json={"employee_id": employee_a["id"]}, headers=owner_headers)
-    await client.post(f"/api/v1/applications/{app_b}/assign", json={"employee_id": employee_b["id"]}, headers=owner_headers)
+    assigned = await client.post(f"/api/v1/applications/{app_a}/assign", json={"employee_id": employee_a["id"]}, headers=owner_headers)
+    assert assigned.status_code == 200, assigned.text
+    reassigned = await client.post(f"/api/v1/applications/{app_b}/assign", json={"employee_id": employee_b["id"]}, headers=owner_headers)
+    assert reassigned.status_code == 200, reassigned.text
 
     r = await client.get(f"/api/v1/applications/{app_a}", headers=owner_headers)
-    assert r.json()["data"]["assigned_to"] == employee_a["id"]
+    assert r.json()["data"]["assigned_to"] == employee_b["id"]
     r = await client.get(f"/api/v1/applications/{app_b}", headers=owner_headers)
     assert r.json()["data"]["assigned_to"] == employee_b["id"]
 
@@ -377,7 +379,7 @@ async def test_two_applications_same_customer_keep_independent_assignments(clien
         assert preserved["assigned_to_name"] == "Independent Advisor"
     r = await client.get("/api/v1/loan-cases", headers=owner_headers)
     loan_case = next(c for c in r.json()["data"] if c["application_id"] == app_a)
-    assert loan_case["assigned_to"] == employee_a["id"]
+    assert loan_case["assigned_to"] == employee_b["id"]
 
 
 async def test_case_reassign_authorization_unchanged(client, mock_db, owner_headers, master_data):

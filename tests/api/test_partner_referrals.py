@@ -1,5 +1,6 @@
 """Partner referral integration with canonical identity, application and loan services."""
 
+from datetime import timedelta
 from uuid import uuid4
 
 import test_partner_kyc as kyc
@@ -10,13 +11,23 @@ from test_referral_partner_management import _create_and_approve_partner
 
 private_store = kyc.private_store
 
-async def setup_referral(client, mock_db, owner_headers, private_store, monkeypatch):
+async def setup_referral(client, mock_db, owner_headers, private_store, monkeypatch, *, configure_contract=True):
     from app.features.referral_partner_management import portal_service
 
     monkeypatch.setattr(portal_service, "get_s3_client", lambda: private_store)
     partner, headers = await _create_and_approve_partner(client, mock_db, owner_headers)
     product = await _seed_product_and_form(mock_db)
     await _seed_workflow_definitions(mock_db)
+    # New referral intake requires a real, effective contract. Keep this
+    # default less specific than each financial test's explicit contract.
+    from app.utils.datetime import utc_now
+
+    if configure_contract and not await mock_db.commission_rules.find_one({"label": "Referral test intake contract"}):
+        response = await client.post("/api/v1/referral-partners/portal/financial-rules", headers=owner_headers, json={
+            "request_key": str(uuid4()), "label": "Referral test intake contract", "rate_or_amount": "1",
+            "effective_from": (utc_now() - timedelta(days=1)).isoformat(), "terms": "Disposable referral intake contract",
+        })
+        assert response.status_code == 200, response.text
     return partner, headers, product
 
 
@@ -75,14 +86,39 @@ async def test_manual_single_confirmation_even_with_direct_mode_preserves_identi
     assert locked.status_code == 409, locked.text
 
 
-async def test_existing_active_application_is_not_reattributed_or_duplicated(client, mock_db, owner_headers, private_store, monkeypatch):
+async def test_intentional_same_product_application_preserves_original_and_retries(client, mock_db, owner_headers, private_store, monkeypatch):
     _, headers, product = await setup_referral(client, mock_db, owner_headers, private_store, monkeypatch)
     record, _ = await manual_draft(client, headers, product)
     before = await mock_db.applications.find_one({"_id": ObjectId(record["id"])})
-    duplicate = await client.post("/api/v1/referral-partners/me/referrals", headers=headers, json={"request_key": str(uuid4()), "full_name": "Synthetic Customer", "mobile": "9700050001", "product_id": product["product_id"], "customer_consent": True})
-    assert duplicate.status_code == 409, duplicate.text
+    payload = {"request_key": str(uuid4()), "full_name": "Synthetic Customer", "mobile": "9700050001", "product_id": product["product_id"], "customer_consent": True}
+    duplicate = await client.post("/api/v1/referral-partners/me/referrals", headers=headers, json=payload)
+    assert duplicate.status_code == 200, duplicate.text
+    new = duplicate.json()["data"]
+    assert new["id"] != record["id"] and new["customer_id"] == record["customer_id"]
+    assert new["partner_attribution"]["partner_id"] == record["partner_attribution"]["partner_id"]
+    retry = await client.post("/api/v1/referral-partners/me/referrals", headers=headers, json=payload)
+    assert retry.status_code == 200 and retry.json()["data"]["id"] == new["id"], retry.text
+    changed = await client.post("/api/v1/referral-partners/me/referrals", headers=headers, json={**payload, "form_data": {"loan_amount": 999999}})
+    assert changed.status_code == 409, changed.text
     assert await mock_db.applications.find_one({"_id": before["_id"]}) == before
-    assert await mock_db.applications.count_documents({}) == 1
+    assert await mock_db.applications.count_documents({}) == 2
+
+
+async def test_simultaneous_same_request_creates_one_application(client, mock_db, owner_headers, private_store, monkeypatch):
+    import asyncio
+
+    _, headers, product = await setup_referral(client, mock_db, owner_headers, private_store, monkeypatch)
+    # Establish the identity through its normal workflow first; no fixture identity merge.
+    original, _ = await manual_draft(client, headers, product)
+    payload = {"request_key": str(uuid4()), "full_name": "Synthetic Customer", "mobile": "9700050001", "product_id": product["product_id"], "customer_consent": True}
+    responses = await asyncio.gather(*(client.post("/api/v1/referral-partners/me/referrals", headers=headers, json=payload) for _ in range(2)))
+    assert all(response.status_code in {200, 409} for response in responses), [response.text for response in responses]
+    retry = await client.post("/api/v1/referral-partners/me/referrals", headers=headers, json=payload)
+    assert retry.status_code == 200, retry.text
+    created = retry.json()["data"]["id"]
+    assert created != original["id"]
+    assert all(response.json()["data"]["id"] == created for response in responses if response.status_code == 200)
+    assert await mock_db.applications.count_documents({}) == 2
 
 
 async def test_customer_link_mode_snapshot_claim_reuse_and_direct_submission(client, mock_db, owner_headers, private_store, monkeypatch):

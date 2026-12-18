@@ -15,6 +15,7 @@ from app.features.auth.models import User
 from app.features.bulk_import.files import MAX_BYTES
 from app.features.daily_operations import entries, transfers, views
 from app.features.daily_operations.bank_options import BankEdit, BankName, BankOptions
+from app.features.daily_operations.customer_assignment import BulkCustomerAssignment, bulk_assign
 from app.features.daily_operations.linked import OpenLinkedRequest, open_linked
 from app.features.daily_operations.loan_options import LoanOptions
 from app.features.daily_operations.schemas import (
@@ -42,6 +43,7 @@ Kind = Literal["follow-ups", "issues"]
 
 
 class Filters(BaseModel):
+    customer_view: bool = False
     page: int = 1
     page_size: int = 200
     search: str = ""
@@ -62,6 +64,7 @@ class Filters(BaseModel):
 
 
 def filters(
+    customer_view: bool = False,
     page: Annotated[int, Query(ge=1, le=100000)] = 1,
     page_size: Annotated[int, Query(ge=1, le=200)] = 200,
     search: Annotated[str, Query(max_length=200)] = "",
@@ -108,6 +111,7 @@ async def list_area(
         )
     values.pop("month")
     if kind == "progress":
+        values.pop("customer_view")
         values.pop("workflow")
         values.pop("overdue")
         if values["sort"] == "-date":
@@ -127,6 +131,11 @@ async def lookups(
     return ApiResponse[dict[str, Any]].ok(
         await entries.lookups(DailyOperationsService(db), actor, search, include_crm)
     )
+
+
+@router.post("/customer-assignments")
+async def assign_customers(payload: BulkCustomerAssignment, actor: Actor, db: Db):
+    return ApiResponse.ok(await bulk_assign(db, actor, payload))
 
 
 @router.get("/follow-up-identities")
@@ -282,7 +291,7 @@ async def export(
 ) -> Response:
     service = DailyOperationsService(db)
     await service.authorize(actor, kind, "export")
-    criteria = criteria.model_copy(update={"page": 1, "page_size": 501})
+    criteria = criteria.model_copy(update={"page": 1, "page_size": 501, "customer_view": False})
     result = await list_area(service, kind, actor, criteria)
     if result["total"] > 500:
         raise ValidationError("Export is limited to 500 rows. Narrow the date range or filters.")
@@ -375,7 +384,7 @@ async def progress(
     db: Db,
     criteria: Annotated[Filters, Depends(filters)],
 ) -> ApiResponse[dict[str, Any]]:
-    values = criteria.model_dump(exclude={"overdue", "month", "workflow"})
+    values = criteria.model_dump(exclude={"overdue", "month", "workflow", "customer_view"})
     if values["sort"] == "-date":
         values["sort"] = "-updated_at"
     return ApiResponse[dict[str, Any]].ok(

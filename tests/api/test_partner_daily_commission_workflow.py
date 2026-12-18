@@ -660,6 +660,7 @@ async def test_six_direct_sources_use_employee_daily_disbursement_without_partne
     _, partner_headers, product = await setup_referral(
         client, mock_db, owner_headers, private_store, monkeypatch
     )
+    await mock_db.commission_rules.delete_many({"label": "Referral test intake contract"})
     assert (await rule(client, owner_headers, rate_or_amount="9"))[0].status_code == 200
     _, employees = await seed_team(mock_db)
     headers = await _login(client, employees[0][1].mobile, "InitialPass1!")

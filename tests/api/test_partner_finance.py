@@ -30,6 +30,8 @@ async def ready_case(client, mock_db, owner_headers, private_store, monkeypatch)
     reviewed = (await client.post(f"/api/v1/referral-partners/me/referrals/{app['id']}/action", headers=headers, json={"version": detail["version"], "action": "review"})).json()["data"]
     released = await client.post(f"/api/v1/referral-partners/me/referrals/{app['id']}/action", headers=headers, json={"version": reviewed["version"], "action": "submit_to_afs"})
     assert released.status_code == 200, released.text
+    # Exercise rule loss after intake (existing cases must remain processable).
+    await mock_db.commission_rules.delete_many({"label": "Referral test intake contract"})
     case = await mock_db.application_workflows.find_one({"application_id": app["id"]})
     # Staff processing is separately regression-tested; start the financial test
     # at its final authorized stage, never infer a confirmed financial event.

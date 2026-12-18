@@ -10,6 +10,7 @@ from app.features.customer.models import (
     FormTemplateMaster,
     SecureLink,
 )
+from app.features.customer.ownership import CustomerOwnedRead
 from app.shared.base_repository import BaseRepository
 from app.utils.datetime import utc_now
 from app.utils.helpers import to_object_id
@@ -17,17 +18,17 @@ from app.utils.helpers import to_object_id
 _SEARCH_FIELDS = ("customer_code", "full_name", "mobile", "email")
 
 
-class CustomerRepository(BaseRepository[Customer]):
+class CustomerRepository(CustomerOwnedRead, BaseRepository[Customer]):
     collection_name = "customers"
     model = Customer
 
     async def find_by_user_id(self, user_id: str) -> Customer | None:
         doc = await self.collection.find_one({"user_id": user_id, "is_deleted": False})
-        return self.model.model_validate(doc) if doc else None
+        return await self._owned_model(doc)
 
     async def find_by_lead_id(self, lead_id: str) -> Customer | None:
         doc = await self.collection.find_one({"converted_from_lead_id": lead_id, "is_deleted": False})
-        return self.model.model_validate(doc) if doc else None
+        return await self._owned_model(doc)
 
     async def search_and_filter(
         self, *, search: str | None, skip: int, limit: int, sort: list[tuple[str, int]] | None
@@ -36,11 +37,12 @@ class CustomerRepository(BaseRepository[Customer]):
         if search:
             pattern = re.compile(re.escape(search), re.IGNORECASE)
             query["$or"] = [{field: pattern} for field in _SEARCH_FIELDS]
+        query = await self._ownership_scope(query)
         total = await self.collection.count_documents(query)
         cursor = self.collection.find(query).skip(skip).limit(limit)
         if sort:
             cursor = cursor.sort(sort)
-        items = [self.model.model_validate(doc) async for doc in cursor]
+        items = [await self._owned_model(doc) async for doc in cursor]
         return items, total
 
 
@@ -88,7 +90,7 @@ class FormTemplateMasterRepository(BaseRepository[FormTemplateMaster]):
         return self.model.model_validate(doc) if doc else None
 
 
-class ApplicationRepository(BaseRepository[Application]):
+class ApplicationRepository(CustomerOwnedRead, BaseRepository[Application]):
     collection_name = "applications"
     model = Application
 
@@ -190,11 +192,12 @@ class ApplicationRepository(BaseRepository[Application]):
             pattern = re.compile(re.escape(search), re.IGNORECASE)
             query["$or"] = [{"application_code": pattern}]
 
+        query = await self._ownership_scope(query)
         total = await self.collection.count_documents(query)
         cursor = self.collection.find(query).skip(skip).limit(limit)
         if sort:
             cursor = cursor.sort(sort)
-        items = [self.model.model_validate(doc) async for doc in cursor]
+        items = [await self._owned_model(doc) async for doc in cursor]
         return items, total
 
 

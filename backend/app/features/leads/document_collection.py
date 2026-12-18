@@ -219,10 +219,15 @@ async def pipeline(
     if assigned:
         # Use the same actor-derived employee scope as the existing intake list.
         match["assigned_to"] = None if assigned == "__unassigned__" else assigned
+    from app.features.customer.repository import ApplicationRepository
+    from app.features.leads.repository import LeadRepository
+
+    match = await ApplicationRepository(db)._ownership_scope(match)
     p: list[dict[str, Any]] = [{"$match": match}]
     lead_match = {"is_deleted": False, "stage": "document_collection"}
     if assigned:
         lead_match["assigned_to"] = None if assigned == "__unassigned__" else assigned
+    lead_match = await LeadRepository(db)._ownership_scope(lead_match)
     p += [
         {
             "$unionWith": {
@@ -699,6 +704,24 @@ async def grouped(
         ]
     rows = await db.applications.aggregate(p, allowDiskUse=True).to_list(1)
     data = rows[0] if rows else {"items": [], "count": []}
+    from app.features.customer.ownership import CustomerOwnership
+    from app.utils.helpers import to_object_id
+
+    employees = {}
+    for item in data["items"]:
+        detail = item if group_key else item.get("primary")
+        if not detail or not detail.get("id") or detail.get("record_kind") == "account":
+            continue
+        source = await db["leads" if detail.get("record_kind") == "lead" else "applications"].find_one({"_id": to_object_id(detail["id"]), "is_deleted": False})
+        if source and source.get("customer_id"):
+            effective = await CustomerOwnership(db).project(source)
+            detail["assigned_to"] = effective["assigned_to"]
+            detail["assignment_review_required"] = effective["assignment_review_required"]
+            eid = effective["assigned_to"]
+            if eid and eid not in employees:
+                employee = await db.employees.find_one({"_id": to_object_id(eid)}, {"display_name": 1})
+                employees[eid] = (employee or {}).get("display_name")
+            detail["assigned_to_name"] = employees.get(eid)
     return ApiResponse[dict[str, Any]].ok(
         {
             "items": data["items"],

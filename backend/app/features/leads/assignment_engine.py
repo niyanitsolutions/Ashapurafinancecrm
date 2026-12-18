@@ -182,11 +182,32 @@ class AssignmentEngine:
             raise ConflictError("Linked ownership requires Owner review.")
         return result
 
+    async def inherit_customer(self, db, collection, row, actor):
+        from app.features.customer.registration_ownership import subject_for_record
+
+        if row.get("assignment_origin") == "employee_transfer" and row.get("active_work_transfer_id"):
+            return {"status": "preserved", "employee_id": row.get("assigned_to")}
+        subject = await subject_for_record(db, row)
+        if not subject:
+            return None
+        ownership, subject_id = subject
+        _, owner = await ownership.inspect(subject_id)
+        if not owner:
+            return None
+        await ownership.establish(subject_id, owner, actor, source="existing_assignment")
+        await ownership.mirror(subject_id, owner, actor, preserve_transfers=True)
+        await db[collection].update_one({"_id": row["_id"]}, {"$set": {"auto_assignment_eligible": False, "assignment_pending": False, "assignment_error": None}})
+        return {"status": "preserved", "employee_id": owner}
+
     async def allocate(self, db, collection, rid, token, actor, source):
         from app.features.leads.auto_assignment import AutoAssignment
 
         facade = AutoAssignment(db)
         row = await db[collection].find_one({"_id": ObjectId(rid), "is_deleted": False})
+        if row:
+            inherited = await self.inherit_customer(db, collection, row, actor)
+            if inherited:
+                return inherited
         if not row or row.get("assigned_to") or not row.get("auto_assignment_eligible"):
             return {"status": "preserved", "employee_id": (row or {}).get("assigned_to")}
         if row.get("assignment_token") != token or not await eligible_record(db, collection, row):
@@ -331,6 +352,12 @@ class AssignmentEngine:
         )
         if fenced.matched_count != 1:
             raise ConflictError("Assignment settings changed concurrently.")
+        from app.features.customer.registration_ownership import subject_for_record
+
+        subject = await subject_for_record(db, row)
+        if subject:
+            ownership, subject_id = subject
+            await ownership.establish(subject_id, selected, actor, source="rotation")
         await facade.deliver_event(collection, rid)
         return {
             "status": "assigned",
@@ -342,6 +369,12 @@ class AssignmentEngine:
     async def assign(self, collection, rid, actor, source):
         records = self.db[collection]
         row = await records.find_one({"_id": ObjectId(rid), "is_deleted": False})
+        if row and row.get("active_work_transfer_id") and row.get("assignment_origin") == "employee_transfer":
+            return {"status": "preserved", "employee_id": row.get("assigned_to")}
+        if row:
+            inherited = await self.transaction(lambda db: self.inherit_customer(db, collection, row, actor))
+            if inherited:
+                return inherited
         if not row or row.get("assigned_to") or not row.get("auto_assignment_eligible"):
             return {"status": "preserved", "employee_id": (row or {}).get("assigned_to")}
         if not await eligible_record(self.db, collection, row):

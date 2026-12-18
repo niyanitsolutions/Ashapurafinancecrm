@@ -24,6 +24,10 @@ export interface KycDocument {
   replaces_document_id?: string; retention_until?: string; purged_at?: string | null;
 }
 export interface KycRecord {
+  has_approved_baseline?: boolean;
+  approved_baseline_current?: boolean;
+  changed_fields?: { key: string; before: unknown; after: unknown }[];
+  changed_documents?: string[];
   submission_number?: number; submission_id?: string | null; submitted_documents?: KycDocument[]; submitted_document_ids?: Record<string, string>; draft_document_ids?: Record<string, string>;
   review_reason?: string;
   version: number; status: string; partner_id: string; form_version_id?: string;
@@ -36,6 +40,7 @@ export interface PartnerAgreements { form_version_id: string; agreement_ids: str
 export const getPartnerAgreements = () => apiRequest<PartnerAgreements>("/referral-partners/me/kyc/terms");
 export const acceptPartnerAgreements = (terms: PartnerAgreements) => apiRequest<PartnerAgreements>("/referral-partners/me/kyc/terms", { method: "POST", body: JSON.stringify({ form_version_id: terms.form_version_id, agreement_ids: terms.agreement_ids }) });
 export const getKyc = (partnerId?: string) => apiRequest<KycRecord>(partnerId ? `/referral-partners/kyc/review/${partnerId}` : "/referral-partners/me/kyc");
+export const beginKycUpdate = (version: number) => apiRequest<KycRecord>("/referral-partners/me/kyc/update", { method: "POST", body: JSON.stringify({ version }) });
 export const revealKycReviewValues = (id: string) => apiRequest<Record<string, unknown>>(`/referral-partners/kyc/review/${id}/sensitive`);
 export const getKycForm = (owner = false, versionId?: string) => apiRequest<KycForm>(`${owner ? "/referral-partners/kyc/configuration" : "/referral-partners/me/kyc/configuration"}${versionId ? `?version_id=${encodeURIComponent(versionId)}` : ""}`);
 export const getKycDefaults = () => apiRequest<KycForm>("/referral-partners/kyc/configuration/defaults");

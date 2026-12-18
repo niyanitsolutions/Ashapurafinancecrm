@@ -552,7 +552,26 @@ class CustomerService:
             # `account_created`/`user_id` were already set at claim time (see
             # `claim_secure_link`) — `customer_id` becomes known only now.
             await self._leads.update(pending.lead_id, {"customer_id": customer.require_id()})
-        return customer
+        await self._bind_customer_assignment(customer.require_id(), actor)
+        return await self._customers.find_by_id(customer.require_id()) or customer
+
+    async def _bind_customer_assignment(self, customer_id: str, actor: User) -> None:
+        from app.features.customer.ownership import CustomerOwnership
+        from app.features.leads.assignment_engine import AssignmentEngine
+        from app.features.leads.auto_assignment import AutoAssignment
+
+        async def bind(db):
+            service = CustomerOwnership(db)
+            owner = await service.establish(customer_id, None, actor, source="profile_binding")
+            if owner:
+                await service.mirror(customer_id, owner, actor, preserve_transfers=True)
+
+        try:
+            await AssignmentEngine(AutoAssignment(self._db)).transaction(bind)
+        except ConflictError as exc:
+            # Profile completion remains valid; no partial assignment transaction
+            # commits when genuinely conflicting historical references need review.
+            await write_audit_log(self._db, event_type="customer_assignment_review_required", user_id=actor.require_id(), metadata={"customer_id": customer_id, "reason": exc.message})
 
     async def update_own_profile(self, payload: UpdateProfileRequest, actor: User) -> Customer:
         customer = await self.get_own_customer(actor)
@@ -723,7 +742,7 @@ class CustomerService:
             if not registration or payload.product_category != "loan":
                 raise ValidationError("Complete your profile before starting an application.")
         form_def = await self._get_or_error_form_definition(payload.product_category, payload.product_id)
-        if customer is None or payload.resume_draft:
+        if payload.resume_draft or (customer is None and not payload.request_key):
             # Resume only this authenticated customer's draft for this exact product.
             scope = {"user_id": actor.require_id(), "product_category": payload.product_category,
                      "product_id": payload.product_id}
@@ -906,7 +925,7 @@ class CustomerService:
         # Resume an existing attributed referral without changing the ordinary
         # Customer creation path or writing Partner concurrency fences. New
         # attributed referrals are composed by PartnerPortalService in its session.
-        if actor.role == CUSTOMER and product_category == "loan" and lead_id is None and partner_attribution is None:
+        if actor.role == CUSTOMER and product_category == "loan" and lead_id is None and partner_attribution is None and not request_key:
             async for row in self._db.applications.find({"user_id": user_id, "product_id": product_id, "is_deleted": False, "partner_attribution.partner_id": {"$exists": True}}).sort("created_at", -1):
                 closed = await self._db.application_workflows.find_one({"application_id": str(row["_id"]), "is_deleted": False, "current_status": {"$in": ["disbursed", "rejected"]}})
                 if not closed:
@@ -927,6 +946,12 @@ class CustomerService:
             existing = await self._applications.find_many({"creation_key": creation_key}, limit=1)
             if existing:
                 return await self._resume_application(existing[0], actor, defer_assignment=_defer_auto_assignment)
+        if customer_id:
+            from app.features.customer.ownership import CustomerOwnership
+
+            _, primary = await CustomerOwnership(self._db).inspect(customer_id)
+            if primary:
+                initial_assigned_to = primary
         code = await generate_id(self._db, IdPrefix.APPLICATION)
         application = Application(
             partner_attribution=partner_attribution,
@@ -951,7 +976,7 @@ class CustomerService:
         await write_audit_log(
             self._db, event_type=AuditEvent.APPLICATION_STARTED, user_id=actor.require_id(), metadata={"application_id": application_id}
         )
-        if not _defer_auto_assignment and not initial_assigned_to and partner_attribution is None:
+        if not _defer_auto_assignment and partner_attribution is None:
             from app.features.leads.auto_assignment import AutoAssignment
 
             await self._db.applications.update_one({"_id": to_object_id(application_id), "assigned_to": None},
@@ -1708,6 +1733,10 @@ class CustomerService:
         if application.lead_id:
             await self._log_lead_timeline(application.lead_id, "application_submitted" if _staff_actor else LeadTimelineEvent.CUSTOMER_SUBMITTED_APPLICATION, {"application_id": application_id, **({"employee_user_id": _staff_actor.require_id()} if _staff_actor else {})})
 
+        if updated.customer_id and updated.assigned_to:
+            await self._bind_customer_assignment(updated.customer_id, _staff_actor or actor)
+            updated = await self._applications.find_by_id(application_id) or updated
+
         if (updated.partner_attribution and updated.partner_attribution.get("released_at")
                 and updated.auto_assignment_eligible and updated.assignment_pending):
             # A newly submitted/released referral enters intake here, exactly once.
@@ -2184,6 +2213,11 @@ class CustomerService:
         previous = await self._applications.find_by_id(application_id)
         if previous is None:
             raise NotFoundError("Application not found.")
+        if previous.customer_id and actor.role == OWNER:
+            from app.features.customer.ownership import CustomerOwnership
+
+            await CustomerOwnership(self._db).reassign(previous.customer_id, employee_id, actor, enforce_eligibility=False)
+            return await self._applications.find_by_id(application_id)
         if await self._employees.find_by_id(employee_id) is None:
             raise ValidationError("Unknown employee_id.")
         updated = await self._applications.update(application_id, {"assigned_to": employee_id, "assigned_by": actor.require_id(), "assigned_at": utc_now()}, updated_by=actor.require_id())

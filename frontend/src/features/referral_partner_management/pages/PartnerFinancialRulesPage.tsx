@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
-import { Link } from "react-router-dom";
+import { Link, useSearchParams } from "react-router-dom";
+import { MultiProductRules } from "../components/MultiProductRules";
 import { Button } from "@/components/buttons/Button";
 import { ErrorBanner } from "@/components/forms/ErrorBanner";
 import { FormField } from "@/components/forms/FormField";
@@ -11,27 +12,32 @@ import { getErrorMessage } from "@/shared/api/errors";
 import { financialRules, publishFinancialRule, type FinancialRule } from "../financeApi";
 
 export function PartnerFinancialRulesPage({ owner = false }: { owner?: boolean }) {
+  const [params] = useSearchParams();
+  const initialPartnerId = params.get("partner_id") ?? "";
+  const [multiOpen, setMultiOpen] = useState(false);
   const [rows, setRows] = useState<FinancialRule[]>([]); const [page, setPage] = useState(1); const [total, setTotal] = useState(0);
   const [replacing, setReplacing] = useState<FinancialRule | null>(null);
   const [error, setError] = useState<string | null>(null); const [loading, setLoading] = useState(true); const [open, setOpen] = useState(false); const [revision, setRevision] = useState(0);
   useEffect(() => { setLoading(true); financialRules(owner, page).then(result => { setRows(result.data ?? []); setTotal(result.meta?.pagination?.total ?? 0); }).catch(err => setError(getErrorMessage(err))).finally(() => setLoading(false)); }, [owner, page, revision]);
   return <SimplePageLayout title="Commission Rules" subtitle="Percentage commission uses the published approved or disbursed amount basis after confirmed disbursement. Partner overrides take precedence, then product-specific defaults. Each earning keeps its exact rule version.">
-    <ErrorBanner message={error} />{owner && <div className="mb-4 flex flex-wrap gap-4"><Button onClick={() => { setReplacing(null); setOpen(true); }}>Create Rule Version</Button><Link to="/commission-rules/legacy" className="text-primary underline">Historical rule management</Link></div>}
+    <ErrorBanner message={error} />{owner && <div className="mb-4 flex flex-wrap gap-4"><Button onClick={() => { setReplacing(null); setOpen(true); }}>Create Rule Version</Button><Button variant="secondary" onClick={() => setMultiOpen(true)}>Create Product Contracts</Button><Link to="/commission-rules/legacy" className="text-primary underline">Historical rule management</Link></div>}
     {loading ? <p>Loading rules...</p> : !rows.length ? <p>No event-based commission rules have been published.</p> : <div className="space-y-4">{rows.map(row => <article key={row.id} className="rounded-card border border-border bg-card p-4"><h2 className="font-semibold">{row.label} · Version {row.rule_version}</h2><p className="my-2 text-sm">{row.partner_name ?? (row.partner_id ? "Unavailable Partner" : "All Partners")} · {row.product_name ?? (row.product_id ? "Unavailable product" : "All loan products")}</p><p>{row.rate_or_amount}{row.calculation_type === "percentage" ? `% of ${row.amount_basis === "approved_amount" ? "Approved Amount" : "Disbursed Amount"}` : " INR once per case under an approved fixed contract"}</p><p className="my-2 text-sm">{new Date(row.effective_from).toLocaleString()} — {row.superseded_at ? new Date(row.superseded_at).toLocaleString() : row.effective_until ? new Date(row.effective_until).toLocaleString() : "No end date"} · {row.status}</p><p className="whitespace-pre-wrap text-sm">{row.terms}</p>{owner && <Button size="sm" variant="secondary" onClick={() => { setReplacing(row); setOpen(true); }}>Create prospective replacement</Button>}</article>)}</div>}
     <Pagination page={page} pageSize={20} totalItems={total} totalPages={Math.max(1, Math.ceil(total / 20))} onPageChange={setPage} />
-    {open && <RuleWizard prior={replacing} onClose={() => setOpen(false)} onSaved={() => { setOpen(false); setRevision(value => value + 1); }} />}
+    {multiOpen && <MultiProductRules partnerId={initialPartnerId} onClose={() => setMultiOpen(false)} onSaved={() => { setMultiOpen(false); setRevision(value => value + 1); }} />}
+    {open && <RuleWizard initialPartnerId={initialPartnerId} prior={replacing} onClose={() => setOpen(false)} onSaved={() => { setOpen(false); setRevision(value => value + 1); }} />}
   </SimplePageLayout>;
 }
 
-function RuleWizard({ prior, onClose, onSaved }: { prior: FinancialRule | null; onClose: () => void; onSaved: () => void }) {
+function RuleWizard({ prior, initialPartnerId, onClose, onSaved }: { prior: FinancialRule | null; initialPartnerId: string; onClose: () => void; onSaved: () => void }) {
   const [key] = useState(() => crypto.randomUUID()); const [step, setStep] = useState(1); const [busy, setBusy] = useState(false); const [error, setError] = useState<string | null>(null);
   const [partners, setPartners] = useState<{ id: string; full_name: string }[]>([]); const [products, setProducts] = useState<{ id: string; name: string }[]>([]);
-  const [label, setLabel] = useState(prior?.label ?? ""); const [partner, setPartner] = useState(prior?.partner_id ?? ""); const [product, setProduct] = useState(prior?.product_id ?? "");
+  const [label, setLabel] = useState(prior?.label ?? ""); const [partner, setPartner] = useState(prior?.partner_id ?? initialPartnerId); const [product, setProduct] = useState(prior?.product_id ?? "");
   const [type, setType] = useState(prior?.calculation_type ?? "percentage"); const [rate, setRate] = useState(prior?.rate_or_amount ?? ""); const [fixed, setFixed] = useState(false);
   const [basis,setBasis]=useState(prior?.amount_basis ?? "disbursed_amount");
   const [status, setStatus] = useState("active");
   const [from, setFrom] = useState(""); const [until, setUntil] = useState(""); const [minimum, setMinimum] = useState(""); const [maximum, setMaximum] = useState(""); const [terms, setTerms] = useState(prior?.terms ?? "");
-  useEffect(() => { Promise.all([apiRequest<{ id: string; full_name: string }[]>("/referral-partners?page_size=100"), apiRequest<{ id: string; name: string }[]>("/loan-products?page_size=100")]).then(([p, products]) => { setPartners(p); setProducts(products); }).catch(err => setError(getErrorMessage(err))); }, []);
+  const selectedPartnerId = prior?.partner_id ?? initialPartnerId;
+  useEffect(() => { Promise.all([apiRequest<{ id: string; full_name: string }[]>("/referral-partners?page_size=100"), apiRequest<{ id: string; name: string }[]>("/loan-products?page_size=100")]).then(async ([p, products]) => { if (selectedPartnerId && !p.some(item => item.id === selectedPartnerId)) p = [...p, await apiRequest<{ id: string; full_name: string }>(`/referral-partners/${encodeURIComponent(selectedPartnerId)}`)]; setPartners(p); setProducts(products); }).catch(err => setError(getErrorMessage(err))); }, [selectedPartnerId]);
   return <Modal open title={`Commission Rule — ${step === 1 ? "Scope" : step === 2 ? "Contract" : "Review and Publish"}`} onClose={onClose}>
     <ErrorBanner message={error} /><form onSubmit={async event => { event.preventDefault(); if (step < 3) { setStep(step + 1); return; } setBusy(true); setError(null); try { await publishFinancialRule({ request_key: key, label, partner_id: partner || null, product_id: product || null, calculation_type: type, amount_basis:basis, rate_or_amount: rate, fixed_contract_approved: fixed, effective_from: new Date(from).toISOString(), effective_until: until ? new Date(until).toISOString() : null, minimum_amount: minimum || null, maximum_amount: maximum || null, terms, status, supersedes_id: prior?.id ?? null }); onSaved(); } catch (err) { setError(getErrorMessage(err)); } finally { setBusy(false); } }}>
       <fieldset disabled={busy}>{step === 1 && <><FormField label="Rule Name" required maxLength={200} value={label} onChange={event => setLabel(event.target.value)} /><label className="my-3 block">Applicable Partner<select disabled={!!prior} value={partner} onChange={event => setPartner(event.target.value)} className="block w-full rounded border border-border p-2"><option value="">All Partners</option>{partners.map(p => <option key={p.id} value={p.id}>{p.full_name}</option>)}</select></label><label className="my-3 block">Loan Product<select disabled={!!prior} value={product} onChange={event => setProduct(event.target.value)} className="block w-full rounded border border-border p-2"><option value="">All Products</option>{products.map(p => <option key={p.id} value={p.id}>{p.name}</option>)}</select></label></>}

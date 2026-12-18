@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from "react";
+import { CommissionCoverage } from "../components/CommissionCoverage";
 import { Link, useLocation, useSearchParams } from "react-router-dom";
 import { Button } from "@/components/buttons/Button";
 import { FormField } from "@/components/forms/FormField";
@@ -113,6 +114,8 @@ export function PartnerKycAdminPage() {
       <div className="space-y-2">{items.map(item => <div key={item.id} className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-border bg-card p-4"><span>{item.full_name} · {item.mobile} · {item.kyc_status ?? "pending"}</span><Button size="sm" variant="secondary" disabled={busy} onClick={() => select(item.id)}>Review KYC</Button></div>)}</div>
       <div className="my-4 flex items-center gap-3"><Button variant="secondary" disabled={page === 1} onClick={() => setPage(page - 1)}>Previous</Button><span>Page {page}</span><Button variant="secondary" disabled={page * 20 >= total} onClick={() => setPage(page + 1)}>Next</Button></div>
       {selected && <section className="mt-5 rounded-xl border border-border bg-card p-5"><h2 className="font-semibold">{selected.identity.full_name} — {selected.status} — form {reviewForm?.form_version ?? "not submitted"}</h2>
+        {selected.status === "approved" && <CommissionCoverage partnerId={selected.partner_id} revision={selected.version} />}
+        {selected.has_approved_baseline && <section className="my-4 rounded border border-border p-3"><h3 className="font-semibold">Changes from approved KYC</h3><p className="text-sm">The approved version remains effective during review.</p><ul className="mt-2 space-y-2 text-sm">{selected.changed_fields?.map(field => <li key={field.key}>{field.key.replaceAll("_", " ")}: {String(field.before ?? "Empty")} → {String(field.after ?? "Empty")}</li>)}{selected.changed_documents?.map(key => <li key={key}>{key.replaceAll("_", " ")}: replacement document</li>)}</ul></section>}
         <p className="my-3 text-sm">Verify the supplied evidence and fields. Account activation is a separate Owner action.</p>
         {selected.form_version_id && <Button variant="secondary" disabled={busy} onClick={() => run(async () => { const values = await revealKycReviewValues(selected.partner_id); setSelected({ ...selected, answers: { ...selected.answers, ...values } }); })}>Reveal Banking and PAN for Review (Audited)</Button>}
         {reviewForm?.fields.filter(field => !["file", "image", "pdf", "signature"].includes(field.field_type) && kycFieldVisible(field, selected.answers)).map(field => <label key={field.key} className="mb-2 block text-sm"><input type="checkbox" checked={verified.includes(field.key)} onChange={event => setVerified(current => event.target.checked ? [...current, field.key] : current.filter(value => value !== field.key))} /> {field.label}: {String(selected.answers[field.key] ?? "Missing")}</label>)}

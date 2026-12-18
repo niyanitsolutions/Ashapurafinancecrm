@@ -28,6 +28,9 @@ from app.features.workflow_engine.models import ApplicationWorkflow
 
 def customer_to_response(customer: Customer, lead_code: str | None = None, lead_source_name: str | None = None) -> CustomerResponse:
     return CustomerResponse(
+        primary_employee_id=customer.primary_employee_id,
+        assignment_version=customer.assignment_version,
+        assignment_review_required=customer.assignment_review_required,
         version=customer.version,
         id=customer.require_id(),
         customer_code=customer.customer_code,
@@ -50,6 +53,9 @@ def customer_to_response(customer: Customer, lead_code: str | None = None, lead_
 
 def customer_to_list_item(customer: Customer) -> CustomerListItem:
     return CustomerListItem(
+        primary_employee_id=customer.primary_employee_id,
+        assignment_version=customer.assignment_version,
+        assignment_review_required=customer.assignment_review_required,
         id=customer.require_id(), customer_code=customer.customer_code, full_name=customer.full_name,
         mobile=customer.mobile, email=customer.email, status=customer.status,
         registration_source="lead" if customer.converted_from_lead_id else "direct",
@@ -154,6 +160,7 @@ def application_to_list_item(
     case: ApplicationWorkflow | None = None, case_status_label: str | None = None,
 ) -> ApplicationListItem:
     return ApplicationListItem(
+        assignment_review_required=application.assignment_review_required,
         id=application.require_id(),
         application_code=application.application_code,
         submission_source=application.submission_source,

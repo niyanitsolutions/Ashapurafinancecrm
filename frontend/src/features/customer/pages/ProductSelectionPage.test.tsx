@@ -4,6 +4,10 @@ import { MemoryRouter, Route, Routes } from "react-router-dom";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { ProductSelectionPage } from "./ProductSelectionPage";
 import type { NamedMasterData } from "@/features/system_settings/api";
+import { webcrypto } from "node:crypto";
+import { ApiError } from "@/shared/api/client";
+
+vi.mock("@/features/auth/useAuth", () => ({ useAuth: () => ({ userId: "synthetic-customer" }) }));
 
 const startApplication = vi.fn();
 const listPortalProducts = vi.fn();
@@ -42,6 +46,8 @@ function renderAt(path: string) {
 
 describe("ProductSelectionPage", () => {
   beforeEach(() => {
+    vi.stubGlobal("crypto", webcrypto);
+    sessionStorage.clear();
     startApplication.mockReset();
     listPortalProducts.mockReset();
     listPortalInsuranceCategories.mockReset();
@@ -74,6 +80,24 @@ describe("ProductSelectionPage", () => {
     expect(listPortalInsuranceCategories).not.toHaveBeenCalled();
     expect(screen.queryByText("Choose an insurance category")).not.toBeInTheDocument();
   });
+});
+
+it("offers an intentional new same-product application and preserves its retry key", async () => {
+  vi.stubGlobal("crypto", webcrypto);
+  sessionStorage.clear();
+  startApplication.mockReset().mockRejectedValue(new ApiError("network_error", "Network response lost"));
+  listPortalProducts.mockResolvedValue([cat("loan", "Personal Loan")]);
+  listOwnApplications.mockResolvedValue([{ id: "prior", product_category: "loan", product_id: "loan", status: "draft" }] as never);
+  const view = renderAt("/portal/applications/new");
+  fireEvent.click(await screen.findByRole("button", { name: "Start another Personal Loan application" }));
+  await screen.findByText("Unable to connect to the server. Please check your internet connection.");
+  const key = startApplication.mock.calls[0][2];
+  expect(startApplication).toHaveBeenCalledWith("loan", "loan", key, true);
+  view.unmount();
+  renderAt("/portal/applications/new");
+  fireEvent.click(await screen.findByRole("button", { name: "Start another Personal Loan application" }));
+  await waitFor(() => expect(startApplication).toHaveBeenCalledTimes(2));
+  expect(startApplication.mock.calls[1]).toEqual(["loan", "loan", key, true]);
 });
 
 it("orders the ten existing loans and highlights the credit card subtitle", async () => {

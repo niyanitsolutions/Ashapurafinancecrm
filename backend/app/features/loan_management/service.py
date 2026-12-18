@@ -320,6 +320,12 @@ class LoanCaseService:
         case = await self._workflows.find_by_id(case_id)
         if case is None or case.case_type != CaseType.LOAN:
             raise NotFoundError("Loan case not found.")
+        application = await self._applications.find_by_id(case.application_id)
+        if application and application.customer_id and actor.role == OWNER:
+            from app.features.customer.ownership import CustomerOwnership
+
+            await CustomerOwnership(self._db).reassign(application.customer_id, employee_id, actor, enforce_eligibility=False)
+            return await self._workflows.find_by_id(case_id)
         # This used to go straight to `find_by_id` above with no ownership check at all —
         # an Employee holding only the `assign` permission could reassign ANY case
         # (including one already assigned to a colleague) to themselves, and `get_case`'s

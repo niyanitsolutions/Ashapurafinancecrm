@@ -48,6 +48,11 @@ class Address(BaseModel):
 
 
 class Customer(BaseDocument):
+    assignment_review_required: bool = False
+    primary_employee_id: str | None = None
+    assignment_version: int = 0
+    primary_assigned_at: datetime | None = None
+    primary_assigned_by: str | None = None
     customer_code: str  # AFS-CUS-000001
     user_id: str  # ref: users (Auth), unique — login identity stays there, decision 007's pattern
 
@@ -323,6 +328,7 @@ class FormTemplateMaster(BaseDocument):
 
 
 class Application(BaseDocument):
+    assignment_review_required: bool = False
     show_approved_amount_to_customer: bool = False
     show_disbursed_amount_to_customer: bool = False
 

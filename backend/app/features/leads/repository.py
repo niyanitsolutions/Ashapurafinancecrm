@@ -1,6 +1,7 @@
 import re
 from typing import Any
 
+from app.features.customer.ownership import CustomerOwnedRead
 from app.features.leads.models import Lead, LeadActivity, LeadNote
 from app.shared.base_repository import BaseRepository
 from app.utils.datetime import end_of_day_ist, start_of_day_ist
@@ -23,7 +24,7 @@ SELF_SENTINEL = "__self__"
 NO_MATCH_SENTINEL = "__no_match__"
 
 
-class LeadRepository(BaseRepository[Lead]):
+class LeadRepository(CustomerOwnedRead, BaseRepository[Lead]):
     collection_name = "leads"
     model = Lead
 
@@ -111,11 +112,12 @@ class LeadRepository(BaseRepository[Lead]):
             search=search, source_id=source_id, product_category=product_category, product_id=product_id,
             assigned_to=assigned_to, created_by=created_by, status=status, stage=stage, exclude_stage=exclude_stage,
         )
+        query = await self._ownership_scope(query)
         total = await self.collection.count_documents(query)
         if sort:
             # An explicit sort was requested (e.g. CSV export's created_at desc) — unchanged.
             cursor = self.collection.find(query).skip(skip).limit(limit).sort(sort)
-            items = [self.model.model_validate(doc) async for doc in cursor]
+            items = [await self._owned_model(doc) async for doc in cursor]
         else:
             items = await self._find_with_follow_up_priority(query, skip=skip, limit=limit)
         return items, total
@@ -154,7 +156,7 @@ class LeadRepository(BaseRepository[Lead]):
             {"$limit": limit},
         ]
         docs = await self.collection.aggregate(pipeline).to_list(length=limit)
-        return [self.model.model_validate(doc) for doc in docs]
+        return [await self._owned_model(doc) for doc in docs]
 
     async def count_filtered(
         self,
@@ -171,6 +173,7 @@ class LeadRepository(BaseRepository[Lead]):
             search=None, source_id=None, product_category=None, product_id=None,
             assigned_to=assigned_to, created_by=created_by, status=None, stage=stage, exclude_stage=exclude_stage,
         )
+        query = await self._ownership_scope(query)
         return await self.collection.count_documents(query)
 
 

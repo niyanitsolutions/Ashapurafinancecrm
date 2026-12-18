@@ -3,6 +3,7 @@ from typing import Any
 
 from pymongo import ReturnDocument
 
+from app.features.customer.ownership import CustomerOwnedRead
 from app.features.workflow_engine.models import (
     ApplicationDecision,
     ApplicationNote,
@@ -29,7 +30,7 @@ class WorkflowDefinitionRepository(BaseRepository[WorkflowDefinition]):
         return await self.find_many({"case_type": case_type}, limit=50, sort=[("sequence", 1)])
 
 
-class ApplicationWorkflowRepository(BaseRepository[ApplicationWorkflow]):
+class ApplicationWorkflowRepository(CustomerOwnedRead, BaseRepository[ApplicationWorkflow]):
     collection_name = "application_workflows"
     model = ApplicationWorkflow
 
@@ -56,7 +57,7 @@ class ApplicationWorkflowRepository(BaseRepository[ApplicationWorkflow]):
         if not include_deleted:
             query["is_deleted"] = False
         doc = await self.collection.find_one(query)
-        return self.model.model_validate(doc) if doc else None
+        return await self._owned_model(doc)
 
     async def find_existing_application_ids(self, case_type: str, *, include_deleted: bool = False) -> set[str]:
         # `include_deleted=True` for the lazy case-sync (`*Service._sync_new_cases`): the
@@ -99,11 +100,12 @@ class ApplicationWorkflowRepository(BaseRepository[ApplicationWorkflow]):
         if extra_filter:
             query.update(extra_filter)
 
+        query = await self._ownership_scope(query)
         total = await self.collection.count_documents(query)
         cursor = self.collection.find(query).skip(skip).limit(limit)
         if sort:
             cursor = cursor.sort(sort)
-        items = [self.model.model_validate(doc) async for doc in cursor]
+        items = [await self._owned_model(doc) async for doc in cursor]
         return items, total
 
     async def find_for_customer(self, customer_id: str, case_type: str) -> list[ApplicationWorkflow]:
@@ -124,6 +126,7 @@ class ApplicationWorkflowRepository(BaseRepository[ApplicationWorkflow]):
             query["assigned_to"] = assigned_to
         if extra_filter:
             query.update(extra_filter)
+        query = await self._ownership_scope(query)
         return await self.collection.count_documents(query)
 
 

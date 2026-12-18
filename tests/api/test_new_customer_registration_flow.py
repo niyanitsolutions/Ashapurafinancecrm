@@ -56,6 +56,7 @@ async def start(context):
             "product_category": "loan",
             "product_id": product["product_id"],
             "request_key": str(uuid4()),
+            "resume_draft": True,
         },
     )
     assert response.status_code == 200, response.text

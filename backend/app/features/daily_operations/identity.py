@@ -289,6 +289,35 @@ async def resolve_rows(db: Any, rows: list[dict[str, Any]]) -> None:
                 "Linked customer relationships need Owner review. Historical values are retained."
             )
             continue
+        if application and not customer:
+            from app.features.customer.ownership import CustomerOwnership
+
+            effective = await CustomerOwnership(db).project(application)
+            row["assigned_to"] = effective.get("assigned_to")
+            if effective.get("assignment_review_required"):
+                row["identity_warning"] = "The registered Customer assignment needs review. Historical records are preserved."
+            else:
+                row["assignment_subject_id"] = effective.get("assignment_subject_id")
+                row["assignment_subject_kind"] = effective.get("assignment_subject_kind")
+                if effective.get("customer_id"):
+                    customer = await db.customers.find_one({"_id": ObjectId(effective["customer_id"]), "is_deleted": False})
+        if customer:
+            row["customer_id"] = str(customer["_id"])
+            row["assignment_subject_id"] = str(customer["_id"])
+            row["assignment_subject_kind"] = "customer"
+            from app.features.customer.ownership import CustomerOwnership
+
+            try:
+                transferred = application or maps["lead_id"].get(row.get("lead_id") or "")
+                if transferred and transferred.get("active_work_transfer_id") and transferred.get("assignment_origin") == "employee_transfer":
+                    row["assigned_to"] = transferred.get("assigned_to")
+                    row["operational_transfer"] = True
+                else:
+                    _, row["assigned_to"] = await CustomerOwnership(db).inspect(str(customer["_id"]))
+            except ConflictError:
+                row["assigned_to"] = None
+                row["assignment_review_required"] = True
+                row["identity_warning"] = "Conflicting Customer assignments require review; historical records were preserved."
         if customer and actual_name(customer.get("full_name")):
             row["identity_snapshot"] = {
                 "customer_name": row.get("customer_name", ""),

@@ -151,6 +151,9 @@ class UpdateProfileRequest(BaseModel):
 
 
 class CustomerResponse(BaseModel):
+    primary_employee_id: str | None = None
+    assignment_version: int = 0
+    assignment_review_required: bool = False
     version: int = 1
     id: str
     customer_code: str
@@ -173,6 +176,9 @@ class CustomerResponse(BaseModel):
 
 
 class CustomerListItem(BaseModel):
+    primary_employee_id: str | None = None
+    assignment_version: int = 0
+    assignment_review_required: bool = False
     id: str
     customer_code: str
     full_name: str
@@ -465,6 +471,7 @@ class PortalFinancialFields(BaseModel):
 
 
 class ApplicationListItem(PortalFinancialFields):
+    assignment_review_required: bool = False
     submission_source: str = "unknown"
     last_customer_activity_at: datetime | None = None
     id: str

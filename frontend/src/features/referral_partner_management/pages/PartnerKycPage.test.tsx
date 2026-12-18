@@ -5,8 +5,8 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import { PartnerKycPage } from "./PartnerKycPage";
 import { ApiError } from "@/shared/api/client";
 
-const mocks = vi.hoisted(() => ({ get: vi.fn(), form: vi.fn(), terms: vi.fn(), upload: vi.fn(), save: vi.fn(), open: vi.fn() }));
-vi.mock("../kycApi", async importOriginal => ({ ...await importOriginal<typeof import("../kycApi")>(), getKyc: mocks.get, getKycForm: mocks.form, getPartnerAgreements: mocks.terms, uploadKycFile: mocks.upload, saveKyc: mocks.save, openKycFile: mocks.open }));
+const mocks = vi.hoisted(() => ({ get: vi.fn(), begin: vi.fn(), form: vi.fn(), terms: vi.fn(), upload: vi.fn(), save: vi.fn(), open: vi.fn() }));
+vi.mock("../kycApi", async importOriginal => ({ ...await importOriginal<typeof import("../kycApi")>(), getKyc: mocks.get, beginKycUpdate: mocks.begin, getKycForm: mocks.form, getPartnerAgreements: mocks.terms, uploadKycFile: mocks.upload, saveKyc: mocks.save, openKycFile: mocks.open }));
 const field = (key: string, label: string, field_type: string, extra = {}) => ({ key, label, field_type, required: false, hidden: false, help_text: "", options: [], allowed_types: ["application/pdf"], max_size_mb: 5, ...extra });
 const record = { version: 1, status: "pending", partner_id: "partner", answers: {upi_id:"synthetic@upi",}, document_ids: {}, accepted_agreement_ids: [], documents: [], history: [], identity: { full_name: "Synthetic Partner", mobile: "9700011000", email: null } };
 beforeEach(() => {
@@ -14,6 +14,18 @@ beforeEach(() => {
   mocks.terms.mockResolvedValue({ form_version_id: "form-1", agreement_ids: ["agreement-1"], accepted_agreement_ids: [] }); mocks.open.mockResolvedValue(undefined); mocks.upload.mockResolvedValue({ id: "document-1", field_key: "aadhaar_pdf", content_type: "application/pdf", review_status: "pending", version: 1 }); mocks.save.mockResolvedValue(record);
 });
 describe("Private Partner KYC", () => {
+  it("keeps account identity canonical when beginning an approved KYC update", async () => {
+    mocks.get.mockResolvedValue({ ...record, status: "approved", answers: { full_name: "Old approved name", mobile: "9700011000" } });
+    mocks.begin.mockResolvedValue({ ...record, version: 2, has_approved_baseline: true, answers: { full_name: "Old approved name", mobile: "9700011000" } });
+    mocks.save.mockResolvedValue({ ...record, version: 3, has_approved_baseline: true });
+    render(<MemoryRouter><PartnerKycPage /></MemoryRouter>);
+    await userEvent.click(await screen.findByRole("button", { name: "Update KYC Details" }));
+    expect(await screen.findByLabelText("Full Name")).toHaveValue("Synthetic Partner");
+    await userEvent.click(screen.getByRole("button", { name: "Save Draft" }));
+    await waitFor(() => expect(mocks.save).toHaveBeenCalledWith(expect.objectContaining({ version: 2, answers: expect.objectContaining({ full_name: "Synthetic Partner", mobile: "9700011000" }) }), "form-1", false));
+    expect(screen.getByText(/KYC update in progress/)).toBeVisible();
+  });
+
   it("shows selected filename, size and processing state, then confirms backend success", async () => {
     let finish!: (value: unknown) => void;
     mocks.upload.mockImplementation(() => new Promise(resolve => { finish = resolve; }));

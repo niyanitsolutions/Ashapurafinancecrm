@@ -21,6 +21,7 @@ from app.features.customer.service import CustomerService
 from app.features.referral_partner_management.session_db import PartnerSessionDB
 from app.shared.audit_log import write_audit_log
 from app.utils.datetime import add_days, utc_now
+from app.utils.helpers import to_object_id
 
 router = APIRouter(prefix="/registered-customers", tags=["registered customers"])
 Service = Annotated[CustomerService, Depends(get_customer_service)]
@@ -732,6 +733,23 @@ async def listing(
     result = []
     for user in rows:
         profile = user.get("profile") or {}
+        primary_employee_id = None
+        assignment_review_required = False
+        if profile:
+            from app.features.customer.ownership import CustomerOwnership
+
+            try:
+                _, primary_employee_id = await CustomerOwnership(service._db).inspect(str(profile["_id"]))
+            except ConflictError:
+                assignment_review_required = True
+        else:
+            from app.features.customer.registration_ownership import RegistrationOwnership
+
+            try:
+                _, primary_employee_id = await RegistrationOwnership(service._db).inspect(user["uid"])
+            except ConflictError:
+                assignment_review_required = True
+        employee = await service._db.employees.find_one({"_id": to_object_id(primary_employee_id)}, {"display_name": 1}) if primary_employee_id else None
         refs = [{"user_id": user["uid"]}]
         if profile:
             refs.append({"customer_id": str(profile["_id"])})
@@ -741,6 +759,10 @@ async def listing(
                 "user_id": user["uid"],
                 "customer_id": str(profile["_id"]) if profile else None,
                 "customer_code": profile.get("customer_code"),
+                "primary_employee_id": primary_employee_id,
+                "primary_employee_name": (employee or {}).get("display_name"),
+                "assignment_version": profile.get("assignment_version", 0),
+                "assignment_review_required": assignment_review_required,
                 "name": profile.get("full_name")
                 or user.get("full_name")
                 or "Profile not submitted",

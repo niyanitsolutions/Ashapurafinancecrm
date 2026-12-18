@@ -71,6 +71,11 @@ def public_row(row, exclude=()):
             for key, value in row.items() if key not in {"answers_encrypted", "s3_key", "s3_version_id", *exclude}}
 
 
+def baseline_current(row):
+    baseline = (row or {}).get("approved_baseline") or {}
+    return baseline.get("status") == "approved" and (not baseline.get("retention_until") or ensure_utc(baseline["retention_until"]) > utc_now())
+
+
 def field_definition(field: KycField) -> FormFieldDefinition:
     kind = {"email": "text", "mobile": "text", "dropdown": "select", "radio": "select", "address": "textarea"}.get(field.field_type, field.field_type)
     validation = field.validation
@@ -180,6 +185,42 @@ def validate_file(data: bytes, claimed_type: str, password: str | None, *, agree
 class PartnerKycService:
     def __init__(self, db):
         self.db = db
+
+    async def archive_approved(self, row, actor, session):
+        """Automatically preserve legacy approved values lacking an immutable snapshot."""
+        if not row.get("answers_encrypted"):
+            return
+        existing = await self.db.partner_kyc_submissions.find_one({"partner_id": row["partner_id"], "answers_encrypted": row["answers_encrypted"], "form_version_id": row.get("form_version_id")}, session=session)
+        if existing:
+            return
+        metadata = []
+        for document_id in row.get("document_ids", {}).values():
+            document = await self.db.partner_kyc_documents.find_one({"_id": to_object_id(document_id), "partner_id": row["partner_id"]}, session=session)
+            if document:
+                metadata.append(public_row(document))
+        snapshot = {key: value for key, value in row.items() if key not in {"_id", "approved_baseline"}}
+        number = await self.db.partner_kyc_submissions.count_documents({"partner_id": row["partner_id"]}, session=session)
+        snapshot.update(compatibility_snapshot=True, approved_revision=row["version"], submission_number=number + 1, submitted_at=row.get("submitted_at") or row.get("reviewed_at") or row.get("created_at") or utc_now(), document_metadata=metadata)
+        await self.db.partner_kyc_submissions.insert_one(snapshot, session=session)
+        await audit(self.db, session, actor, "partner_kyc_approved_baseline_archived", partner_id=row["partner_id"], approved_revision=row["version"])
+
+    async def begin_update(self, actor, version):
+        """Keep an encrypted approved baseline while the existing form edits a candidate."""
+        async with await self.db.client.start_session() as session, session.start_transaction():
+            partner = await self.partner(actor, session=session)
+            pid = str(partner["_id"])
+            row = await self.db.partner_kyc.find_one({"partner_id": pid, "version": version, "status": "approved"}, session=session)
+            if not row or partner["approval_status"] == "deactivated":
+                raise ConflictError("Approved KYC changed. Reload before starting an update.")
+            if row.get("retention_until") and ensure_utc(row["retention_until"]) <= utc_now():
+                raise ConflictError("Expired KYC requires renewal.")
+            await self.archive_approved(row, actor, session)
+            baseline = {key: value for key, value in row.items() if key not in {"_id", "approved_baseline"}}
+            result = await self.db.partner_kyc.update_one({"_id": row["_id"], "version": version, "status": "approved"}, {"$set": {"approved_baseline": baseline, "status": "pending", "has_draft_changes": True, "updated_at": utc_now()}, "$inc": {"version": 1}}, session=session)
+            if result.modified_count != 1:
+                raise ConflictError("KYC changed concurrently.")
+            await audit(self.db, session, actor, "partner_kyc_update_started", partner_id=pid, approved_revision=version)
+        return await self.get(actor)
 
     async def partner(self, actor: User, partner_id: str | None = None, *, session=None):
         if actor.role not in {"owner", "referral_partner"}:
@@ -296,7 +337,10 @@ class PartnerKycService:
     async def get(self, actor, partner_id=None):
         partner = await self.partner(actor, partner_id)
         row = await self.db.partner_kyc.find_one({"partner_id": str(partner["_id"])})
-        result = public_row(row) if row else {"version": 1, "status": "pending", "document_ids": {}, "accepted_agreement_ids": []}
+        result = public_row(row, exclude={"approved_baseline"}) if row else {"version": 1, "status": "pending", "document_ids": {}, "accepted_agreement_ids": []}
+        baseline = (row or {}).get("approved_baseline")
+        result["has_approved_baseline"] = bool(baseline)
+        result["approved_baseline_current"] = bool(baseline_current(row))
         expired = row and row.get("retention_until") and ensure_utc(row["retention_until"]) <= utc_now()
         result["answers"] = json.loads(decrypt(row["answers_encrypted"])) if row and row.get("answers_encrypted") and not expired else {}
         if expired:
@@ -314,7 +358,7 @@ class PartnerKycService:
         draft = await self.draft_slots(pid, row)
         result["submission_number"] = await self.db.partner_kyc_submissions.count_documents({"partner_id": pid})
         result["submission_id"] = str(latest["_id"]) if latest else None
-        result["submitted_document_ids"] = (latest or {}).get("document_ids", {})
+        result["submitted_document_ids"] = row.get("document_ids", {}) if row and row["status"] == "approved" else (latest or {}).get("document_ids", {})
         draft_ids = (draft or {}).get("document_ids", {})
         draft_rows = await self.db.partner_kyc_documents.find({"partner_id": pid, "_id": {"$in": [to_object_id(value) for value in draft_ids.values()]}, "is_deleted": False}).to_list(100)
         valid_drafts = {str(document["_id"]) for document in draft_rows if not document.get("purged_at") and (not document.get("retention_until") or ensure_utc(document["retention_until"]) > utc_now())}
@@ -332,7 +376,7 @@ class PartnerKycService:
         submitted_ids = list(result["submitted_document_ids"].values())
         submitted = await self.db.partner_kyc_documents.find({"partner_id": pid, "_id": {"$in": [to_object_id(value) for value in submitted_ids]}, "is_deleted": False}).to_list(100)
         result["submitted_documents"] = [public_row(document) for document in submitted]
-        if actor.role == "owner" and latest:
+        if actor.role == "owner" and latest and result["status"] != "approved":
             result["form_version_id"] = latest["form_version_id"]
             result["answers"] = json.loads(decrypt(latest["answers_encrypted"])) if latest.get("answers_encrypted") and not expired else {}
             for key in ("account_number", "confirm_account_number"):
@@ -341,6 +385,18 @@ class PartnerKycService:
             if result["answers"].get("pan_number"):
                 result["answers"]["pan_number"] = "*****" + result["answers"]["pan_number"][-5:]
         history = await self.db.audit_logs.find({"metadata.partner_id": str(partner["_id"]), "event_type": {"$regex": "^partner_kyc"}}).sort("created_at", -1).limit(100).to_list(100)
+        if baseline:
+            baseline_expired = baseline.get("retention_until") and ensure_utc(baseline["retention_until"]) <= utc_now()
+            before = json.loads(decrypt(baseline["answers_encrypted"])) if baseline.get("answers_encrypted") and not baseline_expired else {}
+            after = json.loads(decrypt(row["answers_encrypted"]))
+            def masked(key, value):
+                if value is None:
+                    return None
+                if key in {"account_number", "confirm_account_number", "pan_number", "aadhaar_number"}:
+                    return "****" + str(value)[-4:]
+                return value
+            result["changed_fields"] = [{"key": key, "before": masked(key, before.get(key)), "after": masked(key, after.get(key))} for key in sorted(set(before) | set(after)) if before.get(key) != after.get(key)]
+            result["changed_documents"] = [key for key in sorted(set(baseline.get("document_ids", {})) | set(row.get("document_ids", {}))) if baseline.get("document_ids", {}).get(key) != row.get("document_ids", {}).get(key)]
         result["history"] = [public_row(event) for event in history]
         if row:
             form = await self.configuration(row["form_version_id"])
@@ -527,7 +583,7 @@ class PartnerKycService:
                     raise ConflictError("KYC changed concurrently.")
             else:
                 await self.db.partner_kyc.insert_one({**data, "created_at": now, "is_deleted": False}, session=session)
-            await self.db.referral_partners.update_one({"_id": partner["_id"]}, {"$set": {"kyc_status": status, "updated_at": now}, "$inc": {"version": 1}}, session=session)
+            await self.db.referral_partners.update_one({"_id": partner["_id"]}, {"$set": {"kyc_status": "approved" if baseline_current(old) else status, "updated_at": now}, "$inc": {"version": 1}}, session=session)
             if submit:
                 document_metadata = []
                 for document_id in payload.document_ids.values():
@@ -721,7 +777,12 @@ class PartnerKycService:
                     # Already-submitted historical KYC remains reviewable; every
                     # new final submission is validated above and contains UPI.
                     required.discard("upi_id")
-                if not required.issubset(request.verified_fields):
+                retained_verified = set()
+                if row.get("approved_baseline"):
+                    baseline = row["approved_baseline"]
+                    prior_answers = json.loads(decrypt(baseline["answers_encrypted"])) if baseline.get("answers_encrypted") else {}
+                    retained_verified = {key for key in baseline.get("verified_fields", []) if prior_answers.get(key) == answers.get(key)}
+                if not required.issubset(set(request.verified_fields) | retained_verified):
                     raise ValidationError("Verify every required KYC field before approving.")
                 for document_id in row["required_document_ids"]:
                     if not await self.db.partner_kyc_documents.find_one({"_id": to_object_id(document_id), "partner_id": partner_id, "review_status": "approved"}, session=session):
@@ -729,10 +790,21 @@ class PartnerKycService:
                 if set(row["accepted_agreement_ids"]) != set(form["agreement_ids"]):
                     raise ValidationError("Agreement acceptance is incomplete.")
             status = {"approve": "approved", "reject": "rejected"}.get(request.action, request.action)
-            result = await self.db.partner_kyc.update_one({"_id": row["_id"], "version": request.version}, {"$set": {"status": status, "review_reason": request.reason, "reviewed_at": utc_now(), "reviewed_by": actor.require_id(), "verified_fields": request.verified_fields}, "$inc": {"version": 1}}, session=session)
+            changes = {"status": status, "review_reason": request.reason, "reviewed_at": utc_now(), "reviewed_by": actor.require_id(), "verified_fields": sorted(set(request.verified_fields) | (retained_verified if request.action == "approve" else set()))}
+            baseline = row.get("approved_baseline")
+            if baseline and request.action == "reject":
+                changes = {key: value for key, value in baseline.items() if key not in {"version", "partner_id", "created_at"}}
+                changes.update(status="approved", review_reason="Update rejected: " + request.reason, updated_at=utc_now())
+            update = {"$set": changes, "$inc": {"version": 1}}
+            if baseline and request.action in {"reject", "approve"}:
+                update["$unset"] = {"approved_baseline": "", "upi_verified_at": "", "upi_verified_value_digest": ""}
+                if request.action == "reject" and not baseline.get("answers_encrypted"):
+                    update["$unset"]["answers_encrypted"] = ""
+            result = await self.db.partner_kyc.update_one({"_id": row["_id"], "version": request.version}, update, session=session)
             if result.modified_count != 1:
                 raise ConflictError("KYC changed concurrently.")
-            await self.db.referral_partners.update_one({"_id": partner["_id"]}, {"$set": {"kyc_status": status, "updated_at": utc_now()}, "$inc": {"version": 1}}, session=session)
+            effective_status = "approved" if request.action == "approve" or baseline_current(row) else ("pending" if baseline and request.action == "reject" else status)
+            await self.db.referral_partners.update_one({"_id": partner["_id"]}, {"$set": {"kyc_status": effective_status, "updated_at": utc_now()}, "$inc": {"version": 1}}, session=session)
             await audit(self.db, session, actor, "partner_kyc_reviewed", partner_id=partner_id, status=status, reason=request.reason, form_version_id=row["form_version_id"], submission_id=str((await self.db.partner_kyc_submissions.find_one({"partner_id": partner_id}, sort=[("submitted_at", -1), ("_id", -1)], session=session))["_id"]), reviewed_by=actor.require_id())
             await notify(self.db, session, partner["user_id"], "Partner KYC updated", f"KYC status: {status}. {request.reason}", partner_id)
         return await self.get(actor, partner_id)

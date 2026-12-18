@@ -323,6 +323,8 @@ class DailyOperationsService:
                     "Daily Follow-up records are independent; new CRM links are not supported."
                 )
             data = await self.validate_follow_up(payload, actor)
+            if old and old.get("customer_id") and data.get("assigned_to") != old.get("assigned_to"):
+                raise ConflictError("Use Customer assignment to change the primary employee across all linked records.")
             if old and old.get("customer_id"):
                 from app.features.daily_operations.identity import name_key
                 from app.shared.customer_identity import normalize_mobile
@@ -534,6 +536,7 @@ class DailyOperationsService:
         page_size: int = 20,
         sort: str = "-date",
         workflow: str = "normal",
+        customer_view: bool = False,
     ) -> dict[str, Any]:
         await self.authorize(actor, kind)
         now = utc_now()
@@ -727,6 +730,8 @@ class DailyOperationsService:
                 ]
             )
         if kind == "follow-ups":
+            if customer_view:
+                pipeline.append({"$set": {"application_oid": {"$ifNull": ["$application_oid", {"$ifNull": [{"$convert": {"input": "$application_id", "to": "objectId", "onError": None, "onNull": None}}, "$$REMOVE"]}]}}})
             pipeline.extend(
                 [
                     {"$set": {"_identity_original_name": {"$ifNull": ["$customer_name", ""]}}},
@@ -763,6 +768,7 @@ class DailyOperationsService:
                             }
                         }
                     },
+                    *([{"$set": {"customer_oid": {"$ifNull": ["$customer_oid", {"$convert": {"input": {"$ifNull": ["$customer_id", "$linked_application.customer_id"]}, "to": "objectId", "onError": None, "onNull": None}}]}}}] if customer_view else []),
                     {
                         "$lookup": {
                             "from": "customers",
@@ -806,12 +812,56 @@ class DailyOperationsService:
                     },
                 ]
             )
+        if kind == "follow-ups" and actor.role != OWNER:
+            from app.features.customer.ownership import CustomerOwnership
+
+            eid = await self.employee_id(actor)
+            scope = await CustomerOwnership(self.db).employee_scope(eid)
+            permitted = scope["$or"][0]["customer_id"]["$in"]
+            pending_users = await CustomerOwnership(self.db).pending_user_ids(eid)
+            pipeline.append({"$set": {"assigned_to": {"$cond": [
+                {"$ne": [{"$ifNull": ["$linked_customer._id", None]}, None]},
+                {"$cond": [
+                    {"$and": [{"$eq": ["$linked_application.assignment_origin", "employee_transfer"]}, {"$ne": [{"$ifNull": ["$linked_application.active_work_transfer_id", None]}, None]}]},
+                    "$linked_application.assigned_to",
+                    {"$ifNull": ["$linked_customer.primary_employee_id", {"$cond": [{"$in": [{"$toString": "$linked_customer._id"}, permitted]}, eid, None]}]},
+                ]},
+                {"$cond": [{"$in": ["$linked_application.user_id", pending_users]}, eid, "$assigned_to"]},
+            ]}}})
+        customer_groups = []
+        if kind == "follow-ups" and customer_view and workflow not in {"disburse", "topup", "topup_upcoming"}:
+            # A customer working row is a presentation over preserved application
+            # workspaces. No financial receipt, history or original key is merged.
+            customer_groups = [
+                {"$sort": {"created_at": 1, "_id": 1}},
+                {"$group": {
+                    "_id": {"$cond": [{"$and": [
+                        {"$ne": [{"$ifNull": ["$linked_customer._id", None]}, None]},
+                        {"$ne": ["$linked_customer.is_deleted", True]},
+                        {"$or": [
+                            {"$eq": [{"$ifNull": ["$application_id", None]}, None]},
+                            {"$and": [
+                                {"$eq": ["$linked_application.customer_id", {"$toString": "$linked_customer._id"}]},
+                                {"$eq": ["$linked_application.user_id", "$linked_customer.user_id"]},
+                            ]},
+                        ]},
+                    ]}, {"$toString": "$linked_customer._id"}, {"$cond": [
+                        {"$and": [{"$ne": [{"$ifNull": ["$linked_application.user_id", None]}, None]}, {"$eq": [{"$ifNull": ["$linked_application.customer_id", None]}, None]}]},
+                        {"$concat": ["registered_user:", "$linked_application.user_id"]}, {"$toString": "$_id"},
+                    ]}]},
+                    "row": {"$first": "$$ROOT"},
+                    "workspaces": {"$push": {"id": {"$toString": "$_id"}, "application_id": "$application_id", "application_code": "$linked_application.application_code", "status": "$status", "due_date": "$due_date"}},
+                }},
+                {"$set": {"row.customer_workspaces": "$workspaces"}},
+                {"$replaceRoot": {"newRoot": "$row"}},
+            ]
         pipeline.extend(
             [
                 {"$match": query},
                 {
                     "$facet": {
                         "items": [
+                            *customer_groups,
                             {
                                 "$sort": ({"_status_priority": 1} if kind == "follow-ups" else {})
                                 | {field: -1 if sort.startswith("-") else 1, "_id": 1}
@@ -836,7 +886,7 @@ class DailyOperationsService:
                         "disbursement_totals": [{"$group": {"_id": None,
                             "approved_amount": {"$sum": "$approved_amount"},
                             "disbursed_amount": {"$sum": "$disbursed_amount"}}}],
-                        "total": [{"$count": "value"}],
+                        "total": [*customer_groups, {"$count": "value"}],
                         "statuses": [{"$group": {"_id": "$status", "count": {"$sum": 1}}}],
                         "by_employee": [
                             {"$group": {"_id": "$assigned_to", "count": {"$sum": 1}}},
@@ -864,6 +914,25 @@ class DailyOperationsService:
             ]
         )
         result = (await self.db[COLLECTIONS[kind]].aggregate(pipeline).to_list(1))[0]
+        if kind == "follow-ups":
+            from app.features.daily_operations.identity import resolve_rows
+
+            await resolve_rows(self.db, result["items"])
+            if customer_view:
+                for item in result["items"]:
+                    if item.get("assignment_subject_id") and not item.get("identity_warning"):
+                        from app.features.customer.ownership import CustomerOwnership
+                        from app.features.customer.registration_ownership import (
+                            RegistrationOwnership,
+                        )
+
+                        subject = RegistrationOwnership(self.db) if item.get("assignment_subject_kind") == "registered_user" else CustomerOwnership(self.db)
+                        related = await self.db.applications.find({**await subject.application_scope(item["assignment_subject_id"]), "is_deleted": False}, {"application_code": 1, "product_id": 1, "status": 1, "customer_id": 1, "user_id": 1, "assigned_to": 1, "assignment_origin": 1, "active_work_transfer_id": 1}).sort("created_at", 1).to_list(None)
+                        if actor.role != OWNER:
+                            from app.features.customer.ownership import CustomerOwnership
+
+                            related = [app for app in related if (await CustomerOwnership(self.db).project(app))["assigned_to"] == await self.employee_id(actor)]
+                        item["related_applications"] = [{"id": str(app["_id"]), "code": app["application_code"], "product_id": app["product_id"], "status": app["status"]} for app in related]
         ids = {item.get("assigned_to") for item in result["items"]} | {
             item.get("employee_id") for item in result["items"]
         }
@@ -881,14 +950,10 @@ class DailyOperationsService:
                 {"display_name": 1},
             ).to_list(page_size * 2)
         }
-        if kind == "follow-ups":
-            from app.features.daily_operations.identity import resolve_rows
-
-            await resolve_rows(self.db, result["items"])
         for item in result["items"]:
             item["employee_name"] = (
                 item.get("employee_name")
-                if not item.get("case_id") and not item.get("lead_id")
+                if not any(item.get(key) for key in ("case_id", "lead_id", "application_id", "customer_id"))
                 else ""
             ) or employees.get(
                 item.get("employee_id") if kind == "issues" else item.get("assigned_to"),

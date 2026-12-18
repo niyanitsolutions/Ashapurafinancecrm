@@ -340,6 +340,14 @@ async def test_owner_linked_sibling_applications_keep_independent_activity_keys(
             ),
         )
         records.append(record)
+    # Linking already fences the source Application version. Capture that exact
+    # post-link state so the assertions below verify that Daily edits change no
+    # Application fields, while also checking the link's only expected mutation.
+    linked_original = await db.applications.find_one({"_id": ObjectId(app.id)})
+    linked_sibling = await db.applications.find_one({"_id": sibling["_id"]})
+    assert linked_original == {**original_app, "version": original_app["version"] + 1}
+    assert linked_sibling == {**sibling, "version": sibling["version"] + 1}
+    original_app, sibling = linked_original, linked_sibling
     service = DailyOperationsService(db)
     for record in records:
         await service.save(
@@ -352,6 +360,12 @@ async def test_owner_linked_sibling_applications_keep_independent_activity_keys(
                 assigned_to=employees[0][0].id,
                 bank="Synthetic Bank",
                 status="DISBURSE",
+                approved_bank_name="Synthetic Bank",
+                approved_amount=50000,
+                disbursed_amount=40000,
+                disbursed_at="2026-11-26",
+                topup_enabled=False,
+                topup_period="no",
                 remarks="Independent same-day activity",
             ),
             owner,

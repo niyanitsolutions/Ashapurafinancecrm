@@ -1,4 +1,5 @@
 import { PartnerPaymentDetails } from "../components/PartnerPaymentDetails";
+import { beginKycUpdate } from "../kycApi";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { Link } from "react-router-dom";
 import { Button } from "@/components/buttons/Button";
@@ -12,6 +13,8 @@ import { PrivateKycPreview } from "../components/PrivateKycPreview";
 import { applyKycVersion, kycErrors, kycVersionChanges, restoreKycUploads, serverKycErrors } from "../kycFormState";
 import { getErrorMessage } from "@/shared/api/errors";
 import { acceptPartnerAgreements, getPartnerAgreements, getKyc, getKycForm, kycFieldVisible, openKycFile, saveKyc, uploadKycFile, type PartnerAgreements, type KycField, type KycForm, type KycRecord } from "../kycApi";
+
+const withAccountIdentity = (data: KycRecord): KycRecord => ({ ...data, answers: { ...data.answers, ...Object.fromEntries(Object.entries(data.identity).filter(([, value]) => value)) } });
 
 export function PartnerKycPage() {
   const running = useRef(false);
@@ -34,7 +37,7 @@ export function PartnerKycPage() {
   useEffect(() => {
     getKyc().then(async data => {
       const loadedForm = await getKycForm(false, data.form_version_id);
-      setRecord(restoreKycUploads({ ...data, answers: { ...data.answers, ...Object.fromEntries(Object.entries(data.identity).filter(([, value]) => value)) } }, loadedForm));
+      setRecord(restoreKycUploads(withAccountIdentity(data), loadedForm));
       setAccepted(data.accepted_agreement_ids ?? []);
       setForm(loadedForm);
       const current = await getPartnerAgreements(); setTerms(current); setRenewalAccepted(current.accepted_agreement_ids);
@@ -109,12 +112,14 @@ export function PartnerKycPage() {
     });
     if (Object.keys(errors).length) { showErrors(errors); return; }
     setFieldErrors({});
-    setRecord(await saveKyc({ ...record, accepted_agreement_ids: accepted }, form.id, submit));
+    setRecord(withAccountIdentity(await saveKyc({ ...record, accepted_agreement_ids: accepted }, form.id, submit)));
     setMessage(submit ? "KYC submitted for Owner review." : "KYC draft saved.");
   });
   return <SimplePageLayout title="Complete Partner KYC" subtitle="Private document review. Uploading documents does not verify bank ownership or authenticate Aadhaar.">
     {previewId && <PrivateKycPreview id={previewId} onClose={() => setPreviewId(null)} />}
-    <PartnerPaymentDetails approved={record?.status === "approved"} revision={record?.version}/>
+    <PartnerPaymentDetails approved={record?.status === "approved"} revision={record?.version} onUpdated={async () => setRecord(withAccountIdentity(await getKyc()))}/>
+    {record?.status === "approved" && <Button variant="secondary" disabled={busy} onClick={() => run(async () => { const updated = await beginKycUpdate(record.version); setRecord(withAccountIdentity(updated)); setMessage("Update KYC details, then submit for Owner review. Approved details stay in use until approval."); })}>Update KYC Details</Button>}
+    {record?.has_approved_baseline && <p role="status" className="my-3 text-sm">{record.approved_baseline_current === false ? "Previous KYC approval expired. Submit updated KYC for Owner review before referral activity." : "KYC update in progress. Your previously approved details remain in use until the Owner approves this version."}</p>}
     <div ref={root}>
     <div data-kyc-summary tabIndex={-1}><ErrorBanner message={error} />
     {!!Object.keys(fieldErrors).length && <p role="alert" className="mb-4 text-danger">Check the highlighted fields below.</p>}</div>

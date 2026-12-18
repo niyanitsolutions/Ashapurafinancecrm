@@ -43,12 +43,17 @@ async def update_own_upi(db, actor, payload):
         answers = json.loads(decrypt(row["answers_encrypted"]))
         if answers.get("upi_id") == payload.upi_id:
             return await beneficiary(db, actor)
+        await service.archive_approved(row, actor, session)
+        baseline = {key: value for key, value in row.items() if key not in {"_id", "approved_baseline"}}
         answers["upi_id"] = payload.upi_id
         result = await db.partner_kyc.update_one(
             {"_id": row["_id"], "version": payload.version},
             {
                 "$set": {
                     "answers_encrypted": encrypt(json.dumps(answers)),
+                    "approved_baseline": baseline,
+                    "status": "pending",
+                    "has_draft_changes": True,
                     "updated_at": utc_now(),
                     "upi_verified_at": None,
                     "upi_verified_value_digest": None,
@@ -64,7 +69,7 @@ async def update_own_upi(db, actor, payload):
             db,
             session,
             actor,
-            "partner_upi_updated",
+            "partner_kyc_update_started",
             partner_id=str(partner["_id"]),
             ownership_verified=False,
         )
@@ -74,6 +79,9 @@ async def update_own_upi(db, actor, payload):
 async def beneficiary(db, actor, partner_id=None, *, amount=None, reference="", method=None):
     partner = await PartnerKycService(db).partner(actor, partner_id)
     row = await db.partner_kyc.find_one({"partner_id": str(partner["_id"])})
+    revision = (row or {}).get("version", 1)
+    pending_update = bool((row or {}).get("approved_baseline"))
+    row = (row or {}).get("approved_baseline") or row
     expired = row and row.get("retention_until") and ensure_utc(row["retention_until"]) <= utc_now()
     answers = (
         json.loads(decrypt(row["answers_encrypted"]))
@@ -89,7 +97,8 @@ async def beneficiary(db, actor, partner_id=None, *, amount=None, reference="", 
     # verified; never invent verification from an Owner KYC checkbox.
     result = {
         "partner_id": str(partner["_id"]),
-        "version": (row or {}).get("version", 1),
+        "version": revision,
+        "pending_update": pending_update,
         "account_holder": answers.get("account_holder"),
         "bank_name": answers.get("bank_name"),
         "masked_account_number": "****" + str(answers["account_number"])[-4:]

@@ -211,7 +211,7 @@ async def test_reconcile_stored_events_and_full_partial_payments(
     assert (await request(client, "get", base + "/payment-preparation", owner_headers))[
         "outstanding_minor"
     ] == 0
-    # Approved KYC UPI-only update never changes bank details or approval state.
+    # UPI changes now require KYC review. Approved payment details remain effective.
     before = await mock_db.partner_kyc.find_one(
         {"partner_id": apps[0]["partner"]["id"]}
     )
@@ -222,9 +222,10 @@ async def test_reconcile_stored_events_and_full_partial_payments(
         apps[0]["partner_headers"],
         {"version": before["version"], "upi_id": " New.Name@NewHandle "},
     )
-    assert update["upi_id"] == "new.name@newhandle" and update["upi_verified"] is False
+    assert update["pending_update"] is True and update["upi_verified"] is False
     after = await mock_db.partner_kyc.find_one({"_id": before["_id"]})
-    assert after["status"] == before["status"] == "approved"
+    assert after["status"] == "pending" and before["status"] == "approved"
+    assert after["approved_baseline"]["status"] == "approved"
     assert after["document_ids"] == before["document_ids"]
     import json
 
@@ -232,6 +233,9 @@ async def test_reconcile_stored_events_and_full_partial_payments(
 
     old_answers = json.loads(decrypt(before["answers_encrypted"]))
     new_answers = json.loads(decrypt(after["answers_encrypted"]))
+    assert update["upi_id"] == old_answers["upi_id"]
+    assert new_answers["upi_id"] == "new.name@newhandle"
+    assert json.loads(decrypt(after["approved_baseline"]["answers_encrypted"])) == old_answers
     assert {key: value for key, value in old_answers.items() if key != "upi_id"} == {
         key: value for key, value in new_answers.items() if key != "upi_id"
     }

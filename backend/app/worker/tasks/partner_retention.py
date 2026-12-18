@@ -42,9 +42,16 @@ async def purge_expired_partner_kyc(_ctx: dict[str, Any]) -> dict[str, int]:
         except (BotoCoreError, ClientError, PyMongoError, OSError):
             # Do not log object contents/keys or provider exception bodies.
             failed += 1
+    async for row in db.partner_kyc.find({"approved_baseline.retention_until": {"$lte": now}, "approved_baseline.answers_encrypted": {"$exists": True}, "approved_baseline.retention_hold": {"$ne": True}, "retention_hold": {"$ne": True}}).limit(100):
+        async with await db.client.start_session() as session, session.start_transaction():
+            result = await db.partner_kyc.update_one({"_id": row["_id"], "version": row["version"]}, {"$unset": {"approved_baseline.answers_encrypted": "", "approved_baseline.document_ids": "", "approved_baseline.required_document_ids": ""}, "$set": {"approved_baseline.retention_purged_at": now}, "$inc": {"version": 1}}, session=session)
+            if result.modified_count:
+                await db.referral_partners.update_one({"_id": to_object_id(row["partner_id"])}, {"$set": {"kyc_status": row["status"] if row["status"] != "approved" else "pending", "updated_at": now}, "$inc": {"version": 1}}, session=session)
+                event = AuditLog(event_type="partner_kyc_approved_baseline_retention_expired", metadata={"partner_id": row["partner_id"], "actor_type": "system"})
+                await db.audit_logs.insert_one(event.model_dump(by_alias=True, exclude={"id"}), session=session)
     async for row in db.partner_kyc.find({"retention_until": {"$lte": now}, "retention_hold": {"$ne": True}, "retention_purged_at": None}).limit(100):
         async with await db.client.start_session() as session, session.start_transaction():
-            result = await db.partner_kyc.update_one({"_id": row["_id"], "version": row["version"]}, {"$set": {"status": "pending", "retention_purged_at": now}, "$unset": {"answers_encrypted": "", "document_ids": "", "required_document_ids": ""}, "$inc": {"version": 1}}, session=session)
+            result = await db.partner_kyc.update_one({"_id": row["_id"], "version": row["version"]}, {"$set": {"status": "pending", "retention_purged_at": now}, "$unset": {"answers_encrypted": "", "document_ids": "", "required_document_ids": "", "approved_baseline": ""}, "$inc": {"version": 1}}, session=session)
             if result.modified_count:
                 await db.referral_partners.update_one({"_id": to_object_id(row["partner_id"])}, {"$set": {"kyc_status": "pending", "updated_at": now}, "$inc": {"version": 1}}, session=session)
                 event = AuditLog(event_type="partner_kyc_retention_expired", metadata={"partner_id": row["partner_id"], "actor_type": "system"})

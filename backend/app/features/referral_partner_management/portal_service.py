@@ -7,6 +7,7 @@ historical referrals. Claim rows are concurrency fences, not customer records.
 
 import asyncio
 import hashlib
+import json
 import logging
 import secrets
 from datetime import timedelta
@@ -174,6 +175,17 @@ class PartnerPortalService:
             raise ForbiddenError("This product is not available to your Partner account.")
         if product_id and not await self.db.loan_products.find_one({"_id": to_object_id(product_id), "status": "active", "is_deleted": False}):
             raise ValidationError("The selected loan product is unavailable.")
+        if product_id:
+            from app.features.referral_partner_management.finance import PartnerFinance
+
+            # Serialize submission against rule publishing/replacement. Reads and
+            # existing-referral detail remain independent of current coverage.
+            if reserve and isinstance(self.db, PartnerSessionDB):
+                await self.db.partner_financial_fences.update_one(
+                    {"_id": "rules"}, {"$inc": {"revision": 1}}, upsert=True
+                )
+            if not await PartnerFinance(self.db).matching_rule(str(partner.require_id()), product_id, utc_now()):
+                raise ValidationError("Commission rule is not configured for this product. Please contact the Owner.")
         if reserve and isinstance(self.db, PartnerSessionDB):
             touched = await self.db.referral_partners.update_one({"_id": row["_id"], "is_deleted": False, "approval_status": "active", "kyc_status": "approved", "referral_activity_blocked": {"$ne": True}}, {"$inc": {"activity_revision": 1}})
             if touched.modified_count != 1:
@@ -237,13 +249,15 @@ class PartnerPortalService:
             await audit(db, session, actor, "partner_attribution_corrected", application_id=application_id, **correction)
         return {"application_id": application_id, "previous_partner_id": previous["partner_id"], "partner_id": payload.partner_id, "financial_history_preserved": True}
 
-    async def _existing_application(self, user_id, product_id, request_key, partner_id):
-        prior = await self.db.applications.find_one({"user_id": user_id, "partner_attribution.request_key": request_key, "is_deleted": False})
+    async def _existing_application(self, user_id, product_id, request_key, partner_id, fingerprint=None, origin=None):
+        prior = await self.db.applications.find_one({"partner_attribution.request_key": request_key, "is_deleted": False, "$or": [{"user_id": user_id}, {"partner_attribution.partner_id": partner_id}]})
         if prior:
-            if prior["product_id"] != product_id or prior["partner_attribution"]["partner_id"] != partner_id:
+            if (prior["user_id"] != user_id or prior["product_id"] != product_id or prior["partner_attribution"]["partner_id"] != partner_id
+                    or origin and prior["partner_attribution"].get("origin") != origin
+                    or fingerprint and prior["partner_attribution"].get("request_fingerprint") not in {None, fingerprint}):
                 raise ConflictError("This referral request is unavailable. Contact AFS for review.")
             return Application.model_validate(prior)
-        cursor = self.db.applications.find({"user_id": user_id, "product_id": product_id, "is_deleted": False}, {"_id": 1}).sort("created_at", -1)
+        cursor = self.db.applications.find({"user_id": user_id, "product_id": product_id, "is_deleted": False, "partner_attribution.partner_id": {"$ne": partner_id}}, {"_id": 1}).sort("created_at", -1)
         batch = []
 
         async def check_batch(ids):
@@ -262,13 +276,17 @@ class PartnerPortalService:
     async def _create(self, actor, customer_user, customer, product_id, request_key, attribution, data):
         db = self.db
         partner_id = attribution["partner_id"]
-        prior = await self._existing_application(customer_user.require_id(), product_id, request_key, partner_id)
+        fingerprint = attribution.get("request_fingerprint")
+        prior = await self._existing_application(customer_user.require_id(), product_id, request_key, partner_id, fingerprint, attribution["origin"])
         if prior:
             return prior
+        # A request receipt is independent of the number of intentional applications.
+        request_fence = token_digest(f"request:{partner_id}:{request_key}")
+        await db.partner_referral_claims.update_one({"_id": request_fence}, {"$inc": {"revision": 1}}, upsert=True)
         # Every Partner request for this Customer/product touches the same fence.
         fence = token_digest(f"{customer_user.require_id()}:{product_id}")
         await db.partner_referral_claims.find_one_and_update({"_id": fence}, {"$inc": {"revision": 1}}, upsert=True, return_document=ReturnDocument.AFTER)
-        prior = await self._existing_application(customer_user.require_id(), product_id, request_key, partner_id)
+        prior = await self._existing_application(customer_user.require_id(), product_id, request_key, partner_id, fingerprint, attribution["origin"])
         if prior:
             return prior
         customer_service = CustomerService(db, self.redis)
@@ -316,6 +334,7 @@ class PartnerPortalService:
                 customer = await canonical._create_customer_from_profile(CompleteProfileRequest(full_name=payload.full_name, email=payload.email, date_of_birth=dob), user, converted_from_lead_id=None)
             application = await service._create(actor, user, customer, payload.product_id, str(payload.request_key), {
                 "partner_id": str(partner["_id"]), "origin": "manual", "submission_mode": "partner_review_required", "customer_authorized": True,
+                "request_fingerprint": hashlib.sha256(json.dumps(payload.model_dump(mode="json", exclude={"request_key"}), sort_keys=True).encode()).hexdigest(),
             }, payload.form_data)
             await initialize(bound, user.require_id(), customer.require_id(), dob or customer.date_of_birth, actor, application.require_id())
         return partner_application_view(application.model_dump(by_alias=True), include_form=True)
@@ -384,9 +403,11 @@ class PartnerPortalService:
             raise NotFoundError("Referral link is unavailable or expired.")
         try:
             user = await UserRepository(self.db).find_by_id(partner["user_id"])
-            await self.eligible(user, row["product_id"], reserve=False)
+            await self.eligible(user, reserve=False)
         except (ForbiddenError, ValidationError, NotFoundError):
             raise NotFoundError("Referral link is unavailable or expired.") from None
+        # Preserve an understandable coverage error without modifying the link.
+        await self.eligible(user, row["product_id"], reserve=False)
         return row
 
     async def claim(self, token, payload: LinkClaim, actor):
@@ -403,12 +424,9 @@ class PartnerPortalService:
             await service.eligible(partner_user, row["product_id"])
             # A shared write fence serializes claims against expiry/deletion.
             await bound.partner_customer_links.update_one({"_id": row["_id"]}, {"$inc": {"claim_revision": 1}, "$set": {"last_used_at": utc_now()}})
-            existing = await bound.applications.find_one({"user_id": actor.require_id(), "is_deleted": False, "product_id": row["product_id"], "partner_attribution.partner_id": row["partner_id"], "partner_attribution.link_id": str(row["_id"])}, sort=[("created_at", -1)])
-            if existing:
-                return {"application_id": str(existing["_id"])}
             canonical = CustomerService(bound, self.redis)
             customer = await canonical.get_own_customer(actor)
-            application = await service._create(actor, actor, customer, row["product_id"], str(payload.request_key), {"partner_id": row["partner_id"], "origin": "link", "link_id": str(row["_id"]), "submission_mode": row["submission_mode"], "customer_authorized": payload.customer_consent, "customer_consent_at": utc_now()}, {})
+            application = await service._create(actor, actor, customer, row["product_id"], str(payload.request_key), {"partner_id": row["partner_id"], "origin": "link", "link_id": str(row["_id"]), "submission_mode": row["submission_mode"], "customer_authorized": payload.customer_consent, "customer_consent_at": utc_now(), "request_fingerprint": token_digest(f"link:{actor.require_id()}:{row['partner_id']}:{row['_id']}")}, {})
             if application.partner_attribution.get("link_id") != str(row["_id"]):
                 raise ConflictError("This application has an existing referral context and requires AFS review.")
         return {"application_id": application.require_id()}
@@ -441,7 +459,7 @@ class PartnerPortalService:
         if not partner:
             raise ConflictError("The referral requires AFS review.")
         user = await UserRepository(self.db).find_by_id(partner["user_id"])
-        await self.eligible(user)
+        await self.eligible(user, application.product_id)
         direct = attribution["submission_mode"] == "direct_to_afs" and attribution["origin"] == "link"
         now = utc_now()
         session = self.db.session if isinstance(self.db, PartnerSessionDB) else None
@@ -463,6 +481,8 @@ class PartnerPortalService:
             attribution = application.partner_attribution
             if attribution["state"] == "submitted_to_afs":
                 return partner_application_view(application.model_dump(by_alias=True), include_form=True)
+            if payload.action == "submit_to_afs":
+                await service.eligible(actor, application.product_id)
             if application.version != payload.version:
                 raise ConflictError("Referral changed. Reload before submitting.")
             if (payload.action == "submit_to_afs" and attribution["state"] != "partner_review"
