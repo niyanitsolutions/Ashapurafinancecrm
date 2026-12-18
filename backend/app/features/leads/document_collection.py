@@ -319,6 +319,17 @@ async def pipeline(
         },
     ]
     p += lookups(("customers", "customer_id", "customer"), ("users", "user_id", "account"))
+    # Resolve a missing profile reference only through a unique exact user link.
+    p += [{"$lookup": {"from": "customers", "let": {"uid": "$user_id"},
+                       "pipeline": [{"$match": {"is_deleted": False, "$expr": {"$and": [
+                           {"$ne": [{"$ifNull": ["$$uid", None]}, None]},
+                           {"$eq": ["$user_id", "$$uid"]}]}}}, {"$limit": 2}],
+                       "as": "user_customers"}},
+          {"$set": {"customer": {"$cond": [{"$and": [
+              {"$eq": [{"$ifNull": ["$customer_id", None]}, None]},
+              {"$eq": [{"$size": "$user_customers"}, 1]}]},
+              {"$first": "$user_customers"}, "$customer"]}}}]
+
     # A mismatched reference must not expose the other customer's contact/identity.
     p += [
         {
@@ -414,7 +425,7 @@ async def pipeline(
                     "$cond": [
                         {"$ne": [{"$ifNull": ["$customer._id", None]}, None]},
                         {"$toString": "$customer._id"},
-                        {"$concat": [{"$cond": [{"$eq": ["$record_kind", "account"]}, "account:", "application:"]}, "$record_id"]},
+                        {"$cond": [{"$ne": [{"$ifNull": ["$account._id", None]}, None]}, {"$concat": ["account:", {"$toString": "$account._id"}]}, {"$concat": ["application:", "$record_id"]}]},
                     ]
                 },
                 "assigned_at": {"$ifNull": ["$assigned_at", "$lead.assigned_at"]},

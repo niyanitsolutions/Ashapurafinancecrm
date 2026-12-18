@@ -220,7 +220,7 @@ export function RecordForm({ area, record, onSaved, onCancel, onSavingChange, in
       <details className="mb-4 rounded-lg border border-border p-3">
         <summary className="cursor-pointer text-sm font-medium">More details (optional)</summary>
         <div className="mt-3 grid sm:grid-cols-2 gap-x-4">
-          {area === "follow-ups" && <>{field("remarks_date", "Remarks date", false, "date")}{field("next_action", "Next action")}</>}
+          {area === "follow-ups" && <>{record ? <p className="mb-4 text-sm">Remarks date: {values.remarks_date || "?"} (updated automatically when changes are saved)</p> : field("remarks_date", "Remarks date", false, "date")}{field("next_action", "Next action")}</>}
           {area === "issues" && <SelectField label="Priority" value={values.priority} options={["low", "medium", "high", "urgent"].map(value => ({ value, label: value }))} onChange={event => change("priority", event.target.value)} />}
           {area === "progress" && <>
             {field("login_date", "Date of login", false, "date")}{field("approved_amount", "Approved loan amount", false, "number", crmProgress)}

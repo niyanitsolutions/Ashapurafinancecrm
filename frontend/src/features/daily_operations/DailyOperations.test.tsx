@@ -29,7 +29,10 @@ describe("daily operations", () => {
     const row = (await screen.findByText("Synthetic Customer")).closest("tr")!;
     await waitFor(()=>expect(row).toHaveStyle({backgroundColor:color}));
     expect(screen.queryByRole("columnheader",{name:"CUSTOMER INTEREST STATUS"})).not.toBeInTheDocument();
-    expect(within(row).getByText(status)).toBeInTheDocument();
+    expect(screen.queryByRole("columnheader",{name:"FOLLOW PENDING"})).not.toBeInTheDocument();
+    expect(screen.queryByRole("button",{name:"Details"})).not.toBeInTheDocument();
+    fireEvent.click(within(row).getByRole("button",{name:"History"}));
+    expect(within(await screen.findByRole("dialog")).getAllByText(new RegExp(status)).length).toBeGreaterThan(0);
   });
   it("opens separate session history from a daily summary", async () => {
     mocks.list.mockResolvedValue({ items: [{ id: "user:2026-10-26", recorded_seconds: 9000, status: "active", sessions: [{ id: "family1", recorded_seconds: 3600, status: "logged_out", end_reason: "manual_logout" }] }], total: 1 });

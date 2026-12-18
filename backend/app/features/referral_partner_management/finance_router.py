@@ -4,7 +4,7 @@ from datetime import date
 from decimal import Decimal
 from typing import Literal
 
-from fastapi import APIRouter
+from fastapi import APIRouter, Query
 from fastapi.responses import Response
 from pydantic import BaseModel, Field
 
@@ -62,10 +62,10 @@ async def initialize_assisted_pins(payload: RecoveryRequest, svc: Portal, actor:
 
 
 @router.get("/referral-partners/portal/metrics")
-async def owner_metrics(svc: Portal, actor: Owner):
+async def owner_metrics(svc: Portal, actor: Owner, partner_id: str | None = None):
     from app.features.referral_partner_management.reporting import portal_metrics
 
-    return ApiResponse.ok(await portal_metrics(svc.db))
+    return ApiResponse.ok(await portal_metrics(svc.db, str(to_object_id(partner_id)) if partner_id else None))
 
 
 @router.get("/referral-partners/me/metrics")
@@ -150,11 +150,46 @@ async def commission_coverage(partner_id: str, svc: Portal, actor: Owner):
 
 
 @router.get("/referral-partners/portal/financial-rules")
-async def owner_rules(svc: Portal, actor: Owner, page: Page):
+async def owner_rules(
+    svc: Portal, actor: Owner, page: Page, grouped: bool = False,
+    partner_id: str | None = None, search: str = Query("", max_length=120),
+    status: str = Query("", pattern="^(|active|inactive)$"),
+):
     query = {"portal_rule": True, "is_deleted": False}
+    if partner_id is not None:
+        query["partner_id"] = None if partner_id == "defaults" else str(to_object_id(partner_id))
+    if status:
+        query["status"] = status
+    if grouped:
+        import re
+
+        stages = [
+            {"$match": query},
+            {"$group": {"_id": "$partner_id", "products": {"$addToSet": "$product_id"},
+                        "versions": {"$sum": 1}, "statuses": {"$addToSet": "$status"}}},
+            {"$lookup": {"from": "referral_partners", "let": {"pid": "$_id"},
+                         "pipeline": [{"$match": {"$expr": {"$eq": [{"$toString": "$_id"}, "$$pid"]}}},
+                                      {"$project": {"full_name": 1, "partner_code": 1}}], "as": "partner"}},
+            {"$set": {"partner_name": {"$ifNull": [{"$first": "$partner.full_name"},
+                         {"$cond": [{"$eq": ["$_id", None]}, "Default rules / All Partners", "Unavailable Partner"]}]},
+                      "partner_code": {"$ifNull": [{"$first": "$partner.partner_code"}, "?"]},
+                      "product_count": {"$size": "$products"}}},
+        ]
+        if search:
+            stages.append({"$match": {"$or": [{key: {"$regex": re.escape(search), "$options": "i"}}
+                                              for key in ("partner_name", "partner_code")]}})
+        stages += [{"$sort": {"partner_name": 1, "_id": 1}},
+                   {"$facet": {"items": [{"$skip": page.skip}, {"$limit": page.page_size},
+                                           {"$project": {"partner": 0, "products": 0}}],
+                               "total": [{"$count": "n"}]}}]
+        result = (await svc.db.commission_rules.aggregate(stages).to_list(1))[0]
+        rows = [{"id": row["_id"], **{key: value for key, value in row.items() if key != "_id"}} for row in result["items"]]
+        total = result["total"][0]["n"] if result["total"] else 0
+        return ApiResponse.ok(rows, meta=ResponseMeta(pagination=page.build_meta(total)))
     total = await svc.db.commission_rules.count_documents(query)
-    rows = await svc.db.commission_rules.find(query).sort("created_at", -1).skip(page.skip).limit(page.page_size).to_list(page.page_size)
-    return ApiResponse.ok([await PartnerFinance(svc.db).display_context(row) for row in rows], meta=ResponseMeta(pagination=page.build_meta(total)))
+    rows = await svc.db.commission_rules.find(query).sort([("created_at", -1), ("_id", -1)]).skip(page.skip).limit(page.page_size).to_list(page.page_size)
+    boundaries = {row["rule_id"]: row["ends_at"] async for row in svc.db.partner_rule_supersessions.find({"rule_id": {"$in": [str(row["_id"]) for row in rows]}})}
+    return ApiResponse.ok([{**await PartnerFinance(svc.db).display_context(row), "superseded_at": boundaries.get(str(row["_id"]))} for row in rows], meta=ResponseMeta(pagination=page.build_meta(total)))
 
 
 @router.get("/referral-partners/me/financial-rules")

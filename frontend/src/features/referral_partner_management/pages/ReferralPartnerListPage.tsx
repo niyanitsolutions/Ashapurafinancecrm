@@ -1,3 +1,4 @@
+import { PartnerDetails, partnerLinkClass } from "../components/PartnerDetails";
 import { useEffect, useState } from "react";
 import { CommissionCoverage } from "../components/CommissionCoverage";
 import { Link } from "react-router-dom";
@@ -127,6 +128,7 @@ export function ReferralPartnerListPage() {
   const [message, setMessage] = useState<string | null>(null);
   const [isLoading, setIsLoading] = useState(true);
   const [isCreateOpen, setIsCreateOpen] = useState(false);
+  const [viewPartner,setViewPartner] = useState<ReferralPartner | null>(null);
   const [deactivateTarget, setDeactivateTarget] = useState<ReferralPartner | null>(null);
 
   const load = () => {
@@ -186,7 +188,7 @@ export function ReferralPartnerListPage() {
         />
       ) : (
         <div className="bg-card border border-border rounded-card shadow-card overflow-x-auto">
-          <table className="w-full text-sm">
+          <table className="w-full min-w-[1100px] text-sm">
             <thead>
               <tr className="border-b border-border text-left text-text/60">
                 {del.enabled && (
@@ -229,7 +231,8 @@ export function ReferralPartnerListPage() {
                     <td className="px-4 py-3">{partner.mobile}</td>
                     <td className="px-4 py-3">{partner.business_name || "—"}</td>
                     <td className="px-4 py-3 capitalize">{partner.approval_status.replace("_", " ")}<span className="block text-xs text-text/60">KYC: {(partner.kyc_status ?? "pending").replaceAll("_", " ")}</span></td>
-                    <td className="px-4 py-3">
+                    <td className="min-w-80 px-4 py-3"><div className="flex flex-wrap items-center gap-2">
+                      <Button size="sm" variant="secondary" onClick={()=>setViewPartner(partner)}>View</Button>
                       {/* Approve/Deactivate stay Owner-only server-side (no matrix-grantable
                           permission exists for them) — gate on isOwner, not a permission check. */}
                       {isOwner && partner.approval_status !== "active" && (
@@ -237,19 +240,15 @@ export function ReferralPartnerListPage() {
                           Activate
                         </button>
                       )}
-                      {isOwner && partner.kyc_status === "approved" && <Button size="sm" variant="secondary" onClick={() => setCommissionPartner(partner.id)}>Commission Setup</Button>}{isOwner && <><Link className="ml-3 text-xs text-primary underline" to={`/referral-partners/kyc-review?partner_id=${partner.id}`}>KYC Review</Link><Link className="ml-3 text-xs text-primary underline" to={`/referral-partners/${partner.id}/settings`}>Referral Settings</Link></>}
+                      {isOwner && partner.kyc_status === "approved" && <Button size="sm" variant="secondary" onClick={() => setCommissionPartner(partner.id)}>Commission Setup</Button>}{isOwner && <><Link className={partnerLinkClass} to={`/referral-partners/kyc-review?partner_id=${partner.id}`}>KYC Review</Link><Link className={partnerLinkClass} to={`/referral-partners/${partner.id}/settings`}>Referral Settings</Link></>}
                       {isOwner && partner.approval_status !== "deactivated" && (
-                        <button type="button" onClick={() => setDeactivateTarget(partner)} className="text-danger hover:underline text-xs">
-                          Deactivate
-                        </button>
+                        <Button size="sm" variant="danger" onClick={() => setDeactivateTarget(partner)}>Deactivate</Button>
                       )}
                       {del.enabled && (
-                        <button type="button" onClick={() => del.requestDelete(partner.id)} className="text-danger hover:underline text-xs ml-3">
-                          Delete
-                        </button>
+                        <Button size="sm" variant="danger" onClick={() => del.requestDelete(partner.id)}>Delete</Button>
                       )}
                       {!isOwner && <span className="text-text/30">—</span>}
-                    </td>
+                    </div></td>
                   </tr>
                 ))}
             </tbody>
@@ -270,6 +269,7 @@ export function ReferralPartnerListPage() {
         />
       )}
 
+      {viewPartner && <PartnerDetails partner={viewPartner} owner={isOwner} onClose={()=>setViewPartner(null)}/>}
       <ConfirmDialog
         open={deactivateTarget !== null}
         title="Deactivate Referral Partner"

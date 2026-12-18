@@ -433,6 +433,15 @@ class DailyOperationsService:
                     old.get("activity_slot", "primary"),
                 ]
             )
+        if isinstance(payload, FollowUpInput) and old:
+            # The server owns last-content-change date; client date edits are ignored.
+            data["remarks_date"] = old.get("remarks_date")
+            changed = any(old.get(key) != value for key, value in data.items())
+            if not changed:
+                if old.get("version") != version:
+                    raise ConflictError("This record changed. Reload it before saving again.")
+                return public(old)
+            data["remarks_date"] = ist_date_to_utc_midnight(to_ist(now).date())
         event = {
             "source": "manual",
             "actor_id": actor.require_id(),
