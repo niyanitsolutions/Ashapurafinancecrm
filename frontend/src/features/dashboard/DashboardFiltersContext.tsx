@@ -1,6 +1,6 @@
 import { createContext, useContext, useMemo, useState, type ReactNode } from "react";
 
-export type DashboardRange = "this_week" | "last_week" | "this_month" | "last_month" | "last_3_months" | "last_6_months" | "last_1_year" | "custom";
+export type DashboardRange = "today" | "this_week" | "last_week" | "this_month" | "last_month" | "last_3_months" | "last_6_months" | "last_1_year" | "this_year" | "all_time" | "custom";
 
 export interface DashboardFilters {
   range: DashboardRange;
@@ -8,6 +8,7 @@ export interface DashboardFilters {
   endDate?: string;
   productCategory?: "loan" | "insurance";
   sourceId?: string;
+  employeeId?: string;
 }
 
 export interface LeadSourceOption { id: string; label: string; }

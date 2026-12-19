@@ -6,12 +6,13 @@ range without changing any workflow data or access rule.
 """
 
 from dataclasses import dataclass
-from datetime import date, datetime, timedelta
+from datetime import UTC, date, datetime, timedelta
 
 from app.core.exceptions import ValidationError
 from app.utils.datetime import add_calendar_months, ist_date_range_to_utc_bounds, now_ist, to_ist
 
 DATE_RANGES = {
+    "today", "this_year", "all_time",
     "this_week", "last_week", "this_month", "last_month", "last_3_months", "last_6_months", "last_1_year", "custom",
 }
 
@@ -35,16 +36,24 @@ def resolve_dashboard_filters(
 
     now = now_ist()
     today = now.date()
-    if date_range == "custom":
+    if date_range == "all_time":
+        lower, upper = datetime.min.replace(tzinfo=UTC), datetime.max.replace(tzinfo=UTC)
+    elif date_range == "custom":
         if start_date is None or end_date is None:
             raise ValidationError("Custom date range requires both start_date and end_date.")
         if start_date > end_date:
             raise ValidationError("Start date cannot be after end date.")
+        if start_date == date.min:
+            raise ValidationError("Start date must be after 0001-01-01 for IST conversion.")
         if end_date == date.max:
             raise ValidationError("End date must be before 9999-12-31.")
         lower, upper = ist_date_range_to_utc_bounds(start_date, end_date)
     else:
-        if date_range == "this_week":
+        if date_range == "today":
+            start_date = end_date = today
+        elif date_range == "this_year":
+            start_date, end_date = today.replace(month=1, day=1), today
+        elif date_range == "this_week":
             start_date, end_date = today - timedelta(days=today.weekday()), today
         elif date_range == "last_week":
             end_date = today - timedelta(days=today.weekday() + 1)

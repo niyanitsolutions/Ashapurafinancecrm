@@ -3,6 +3,7 @@ import { useDashboardFilters, type DashboardFilters, type DashboardRange } from 
 import { Icon } from "@/theme/icons";
 
 const RANGE_LABELS: Record<DashboardRange, string> = {
+  today: "Today", this_year: "This Year", all_time: "All Time",
   this_week: "This Week", last_week: "Last Week", this_month: "This Month",
   last_month: "Last Month", last_3_months: "Last 3 Months", last_6_months: "Last 6 Months",
   last_1_year: "Last 1 Year", custom: "Custom",
@@ -55,7 +56,7 @@ export function DateScopePill() {
         aria-expanded={open}
       >
         <Icon name="calendar" className="h-4 w-4 text-textSecondary" />
-        {filters.range === "custom" ? `${filters.startDate} – ${filters.endDate}` : RANGE_LABELS[filters.range]}
+        {filters.range === "custom" ? filters.startDate && filters.endDate ? `${filters.startDate} – ${filters.endDate}` : "Custom range" : RANGE_LABELS[filters.range]}
         <Icon name="chevron-down" className="h-3.5 w-3.5" />
       </button>
       {open && (
