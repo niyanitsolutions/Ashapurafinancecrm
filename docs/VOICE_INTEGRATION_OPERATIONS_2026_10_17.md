@@ -72,7 +72,7 @@ separation; definitions are in the execution report.
 Current user-supplied paths (not independently verified host inventory): repository
 `~/Ashapurafinancecrm`, backend `backend`, frontend `frontend`, venv `~/afscrm-venv`;
 services `afs-crm-backend`, `afs-crm-arq-worker`; domain
-`https://afs.niyanitsolutions.com`. Preserve all environment files and unit settings.
+`https://portal.ashapurafinancialservices.com`. Preserve all environment files and unit settings.
 
 Before deployment approval: inspect the actual host with the existing read-only
 inventory, verify unit working directories and release artifacts, back up Mongo,
@@ -101,7 +101,7 @@ Local validation used Node 22. Only after release approval and successful checks
 sudo systemctl restart afs-crm-backend
 sudo systemctl restart afs-crm-arq-worker
 systemctl is-active afs-crm-backend afs-crm-arq-worker
-curl --fail --silent --show-error https://afs.niyanitsolutions.com/api/v1/health
+curl --fail --silent --show-error https://portal.ashapurafinancialservices.com/api/v1/health
 ```
 
 The existing health route checks Mongo/Redis; inspect its returned status, not only

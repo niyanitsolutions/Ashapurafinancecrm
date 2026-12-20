@@ -1,3 +1,4 @@
+import json
 from functools import lru_cache
 
 from pydantic import Field, model_validator
@@ -98,6 +99,18 @@ class Settings(BaseSettings):
 
     @property
     def cors_origin_list(self) -> list[str]:
+        if self.cors_origins.lstrip().startswith("["):
+            try:
+                origins = json.loads(self.cors_origins)
+            except json.JSONDecodeError as exc:
+                raise ValueError(
+                    "CORS_ORIGINS must contain a valid JSON array of strings."
+                ) from exc
+            if not isinstance(origins, list) or any(
+                not isinstance(origin, str) for origin in origins
+            ):
+                raise ValueError("CORS_ORIGINS must contain a JSON array of strings.")
+            return [origin.strip() for origin in origins if origin.strip()]
         return [origin.strip() for origin in self.cors_origins.split(",") if origin.strip()]
 
     @model_validator(mode="after")

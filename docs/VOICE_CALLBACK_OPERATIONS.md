@@ -95,7 +95,7 @@ this bookkeeping extension. Existing server-side secrets remain unchanged.
 Current **user-supplied** paths are `~/Ashapurafinancecrm/backend`,
 `~/Ashapurafinancecrm/frontend` and venv `~/afscrm-venv`; services are
 `afs-crm-backend` and `afs-crm-arq-worker`. Domain:
-`https://afs.niyanitsolutions.com`. These override historical PDF examples, but
+`https://portal.ashapurafinancialservices.com`. These override historical PDF examples, but
 unit definitions, filesystem paths and hardware are not verified by this session.
 Use the existing authenticated administrative connection, never credentials in chat.
 
