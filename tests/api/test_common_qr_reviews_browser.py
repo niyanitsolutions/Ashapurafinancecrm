@@ -46,7 +46,7 @@ async def test_browser_real_api_all_ratings_four_widths(
         BASE + "/google-reviews/settings",
         headers=owner_headers,
         json=ReviewSettings(
-            google_review_url="https://g.page/r/example-business/review"
+            google_review_url="https://search.google.com/local/writereview?placeid=ChIJkZAbnW9trjsR0TuzT-aQzJw"
         ).model_dump(),
     )
     reviews = (

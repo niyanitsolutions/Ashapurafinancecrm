@@ -1,10 +1,10 @@
 import re
 from datetime import date
-from typing import Literal
+from typing import Annotated, Literal
 from urllib.parse import parse_qs, urlsplit
 from uuid import UUID
 
-from pydantic import BaseModel, ConfigDict, Field, field_validator
+from pydantic import BaseModel, ConfigDict, Field, StringConstraints, field_validator
 
 
 def google_url(value):
@@ -44,7 +44,10 @@ class ReviewSettings(Strict):
         default="Thank you for sharing your feedback.", min_length=1, max_length=500
     )
     business_profile_name: str = Field(default="Ashapura Financial Services", max_length=120)
-    google_review_url: str = Field(default="", max_length=500)
+    google_review_url: str = Field(
+        default="https://search.google.com/local/writereview?placeid=ChIJkZAbnW9trjsR0TuzT-aQzJw",
+        max_length=500,
+    )
     enabled: bool = True
     show_name: bool = True
     show_phone: bool = False
@@ -76,7 +79,9 @@ class FeedbackCreate(Strict):
     rating: int = Field(ge=1, le=5)
     name: str = Field(default="", max_length=120)
     phone: str = Field(default="", pattern=r"^(?:[6-9][0-9]{9})?$")
-    comment: str = Field(default="", max_length=4000)
+    comment: Annotated[str, StringConstraints(strip_whitespace=False)] = Field(
+        default="", max_length=4000
+    )
     answers: list[str] = Field(default_factory=list, max_length=10)
     consent: bool = False
     website: str = Field(default="", max_length=200)  # honeypot; never displayed to humans

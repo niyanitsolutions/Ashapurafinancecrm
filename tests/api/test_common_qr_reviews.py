@@ -579,3 +579,28 @@ async def test_public_body_limit_and_changed_privacy_notice_require_reload(
     stale = await submit(client, reviews, context)
     assert stale.status_code == 422 and "privacy settings changed" in stale.text
     assert await mock_db.google_review_feedback.count_documents({}) == 0
+
+
+@pytest.mark.parametrize(
+    "comment", ["", "   ", "  Exact\nUnicode \U0001f44d caf\u00e9 <>&  ", "x" * 4000]
+)
+async def test_feedback_preserves_exact_comment(client, mock_db, reviews, comment):
+    context = await entry(client, reviews)
+    response = await submit(client, reviews, context, comment=comment)
+    assert response.status_code == 200, response.text
+    row = await mock_db.google_review_feedback.find_one({"_id": context["visit_token"]})
+    assert row["comment"] == comment
+    repeat = await submit(client, reviews, context, comment=comment)
+    assert repeat.status_code == 200
+    assert (
+        await mock_db.google_review_feedback.count_documents(
+            {"_id": context["visit_token"]}
+        )
+        == 1
+    )
+
+
+async def test_feedback_overlong_rejected(client, reviews):
+    context = await entry(client, reviews)
+    response = await submit(client, reviews, context, comment="x" * 4001)
+    assert response.status_code == 422

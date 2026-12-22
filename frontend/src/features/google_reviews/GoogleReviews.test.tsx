@@ -21,6 +21,7 @@ function mount(node: React.ReactNode, path = "/google-reviews") {
 beforeEach(() => {
   vi.clearAllMocks(); mocks.role = "owner"; mocks.bootstrapping = false; mocks.can.mockReturnValue(true);
   vi.stubGlobal("open", vi.fn()); URL.createObjectURL = vi.fn(() => "blob:preview"); URL.revokeObjectURL = vi.fn();
+  Object.defineProperty(navigator, "clipboard", { configurable: true, value: undefined });
   vi.spyOn(HTMLAnchorElement.prototype, "click").mockImplementation(() => {});
   mocks.blob.mockResolvedValue(new Blob(["dummy"]));
   mocks.request.mockImplementation(async (path: string, init?: RequestInit) => {
@@ -52,8 +53,8 @@ it.each([1, 2, 3, 4, 5])("saves genuine %i-star CRM feedback and offers the same
   await screen.findByRole("dialog");
   const call = mocks.request.mock.calls.find(([, init]) => init?.method === "POST");
   expect(JSON.parse(call![1].body)).toMatchObject({ rating, comment: "My independently edited honest feedback", consent: true });
-  expect(screen.getAllByRole("button", { name: "Optionally review on Google" })).toHaveLength(2);
-  expect(screen.getByText(/It has not been published on Google/)).toBeVisible();
+  expect(screen.getByRole("button", { name: "Copy Review & Continue" })).toBeVisible();
+  expect(screen.getByText(/You choose your rating and publish the review yourself/)).toBeVisible();
 });
 
 it("renders overview metrics, feedback filters and exports", async () => {
@@ -167,4 +168,84 @@ it("renders customer HTML as text and keeps staff follow-up separate from the or
   expect(body.note).toBe("Staff follow-up note");
   expect(body).not.toHaveProperty("comment");
   expect(document.querySelector('img[src="bad"]')).toBeNull();
+});
+
+async function saveComment(comment = "  Exact review\nUnicode \u{1F44D} caf\u00e9  ") {
+  mount(<Routes><Route path="/review/:identity" element={<PublicReviewPage />} /></Routes>, "/review/fixed");
+  await screen.findByText("Tell us about your experience");
+  fireEvent.click(screen.getByRole("radio", { name: "1 star" }));
+  fireEvent.change(screen.getByLabelText("Your genuine feedback (optional)"), { target: { value: comment } });
+  fireEvent.click(screen.getByRole("checkbox"));
+  fireEvent.click(screen.getByRole("button", { name: "Submit feedback" }));
+  await screen.findByRole("dialog");
+  return comment;
+}
+
+it.each(["success", "denied", "unavailable"])("copies exact saved text with %s clipboard access independently of blocked navigation", async mode => {
+  const copy = vi.fn().mockImplementation(() => mode === "denied" ? Promise.reject(new Error("Denied")) : Promise.resolve());
+  Object.defineProperty(navigator, "clipboard", { configurable: true, value: mode === "unavailable" ? undefined : { writeText: copy } });
+  const comment = await saveComment();
+  fireEvent.click(screen.getByRole("button", { name: "Copy Review & Continue" }));
+  if (mode === "success") await screen.findByText(/Review copied/);
+  else expect(await screen.findByLabelText(/select and copy/)).toHaveValue(comment);
+  if (mode !== "unavailable") expect(copy).toHaveBeenCalledWith(comment);
+  expect(screen.getByRole("link", { name: "open Google reviews" })).toHaveAttribute("href", google);
+  expect(mocks.request.mock.calls.filter(([path, init]) => init?.method === "POST" && !path.endsWith("google-click"))).toHaveLength(1);
+});
+
+it.each([400, 401, 403, 500, "offline", "timeout"])("retains feedback and retry key after %s without false success", async failure => {
+  const original = mocks.request.getMockImplementation()!;
+  mocks.request.mockImplementation(async (path: string, init?: RequestInit) => {
+    if (init?.method === "POST") throw new Error(String(failure));
+    return original(path, init);
+  });
+  mount(<Routes><Route path="/review/:identity" element={<PublicReviewPage />} /></Routes>, "/review/fixed");
+  await screen.findByText("Tell us about your experience");
+  fireEvent.click(screen.getByRole("radio", { name: "3 stars" }));
+  fireEvent.change(screen.getByLabelText("Your genuine feedback (optional)"), { target: { value: "Keep my feedback" } });
+  fireEvent.click(screen.getByRole("checkbox"));
+  fireEvent.click(screen.getByRole("button", { name: "Submit feedback" }));
+  await screen.findByRole("alert");
+  expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+  expect(screen.getByLabelText("Your genuine feedback (optional)")).toHaveValue("Keep my feedback");
+  fireEvent.click(screen.getByRole("button", { name: "Submit feedback" }));
+  await waitFor(() => expect(mocks.request.mock.calls.filter(([, init]) => init?.method === "POST")).toHaveLength(2));
+  const calls = mocks.request.mock.calls.filter(([, init]) => init?.method === "POST");
+  expect(JSON.parse(calls[0][1].body).request_key).toBe(JSON.parse(calls[1][1].body).request_key);
+});
+
+it("does not duplicate a slow submission and opens the verified destination independently of clipboard denial", async () => {
+  let resolve!: (value: unknown) => void;
+  const original = mocks.request.getMockImplementation()!;
+  mocks.request.mockImplementation((path: string, init?: RequestInit) => init?.method === "POST" ? new Promise(done => { resolve = done; }) : original(path, init));
+  mount(<Routes><Route path="/review/:identity" element={<PublicReviewPage />} /></Routes>, "/review/fixed");
+  await screen.findByText("Tell us about your experience");
+  fireEvent.click(screen.getByRole("radio", { name: "5 stars" }));
+  fireEvent.change(screen.getByLabelText("Your genuine feedback (optional)"), { target: { value: "Submitted snapshot" } });
+  fireEvent.click(screen.getByRole("checkbox"));
+  const button = screen.getByRole("button", { name: "Submit feedback" });
+  fireEvent.click(button); fireEvent.click(button);
+  expect(button).toBeDisabled();
+  expect(mocks.request.mock.calls.filter(([, init]) => init?.method === "POST")).toHaveLength(1);
+  fireEvent.change(screen.getByLabelText("Your genuine feedback (optional)"), { target: { value: "Later edit during network wait" } });
+  resolve({ submitted: true });
+  await screen.findByRole("dialog");
+  const replace = vi.fn();
+  vi.stubGlobal("open", vi.fn(() => ({ opener: {}, location: { replace } })));
+  Object.defineProperty(navigator, "clipboard", { configurable: true, value: { writeText: vi.fn().mockRejectedValue(new Error("denied")) } });
+  fireEvent.click(screen.getByRole("button", { name: "Copy Review & Continue" }));
+  expect(replace).toHaveBeenCalledWith(google);
+  await screen.findByText(/Automatic copy was unavailable/);
+  expect(screen.getByLabelText(/select and copy/)).toHaveValue("Submitted snapshot");
+});
+
+it.each(["missing", "throws"])("keeps received feedback after %s Google navigation", async mode => {
+  const original = mocks.request.getMockImplementation()!;
+  if (mode === "missing") mocks.request.mockImplementation((path: string, init?: RequestInit) => !init?.method && path.startsWith("/public/reviews/") ? Promise.resolve({ ...publicData, google_review_url: "" }) : original(path, init));
+  else vi.stubGlobal("open", vi.fn(() => { throw new Error("navigation failed"); }));
+  await saveComment();
+  fireEvent.click(screen.getByRole("button", { name: "Copy Review & Continue" }));
+  expect(screen.getByText(/Your feedback has been received/)).toBeVisible();
+  if (mode === "missing") expect(screen.getByText(/Google reviews are currently unavailable/)).toBeVisible();
+  else expect(screen.getByRole("link", { name: "open Google reviews" })).toHaveAttribute("href", google);
 });

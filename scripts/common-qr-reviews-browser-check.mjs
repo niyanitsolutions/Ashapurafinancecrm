@@ -87,10 +87,40 @@ try {
     await page.getByLabel('Your genuine feedback (optional)', { exact: true }).fill(`Customer-edited ${rating}-star genuine browser feedback at ${width}`);
     await page.getByRole('checkbox').check();
     await screenshot(`public-${rating}-before-submit`);
+    if (rating === 1) {
+      const failure = async route => route.request().method() === 'POST'
+        ? route.fulfill({ status: 500, contentType: 'application/json', body: JSON.stringify({ error: { code: 'test_failure', message: 'Please retry your feedback.' } }) })
+        : route.fallback();
+      await page.route('**/api/v1/public/reviews/*', failure);
+      await page.getByRole('button', { name: 'Submit feedback', exact: true }).click();
+      await page.getByRole('alert').waitFor();
+      assert.equal(await page.getByRole('dialog').count(), 0);
+      assert.equal(await page.getByLabel('Your genuine feedback (optional)', { exact: true }).inputValue(), `Customer-edited ${rating}-star genuine browser feedback at ${width}`);
+      await screenshot('public-api-error');
+      await page.unroute('**/api/v1/public/reviews/*', failure);
+    }
     await page.getByRole('button', { name: 'Submit feedback', exact: true }).click();
     await page.getByRole('dialog').waitFor();
-    assert.equal(await page.getByRole('dialog').getByRole('button', { name: 'Optionally review on Google', exact: true }).count(), 1);
+    assert.equal(await page.getByRole('dialog').getByRole('button', { name: 'Copy Review & Continue', exact: true }).count(), 1);
     await screenshot(`public-${rating}-thank-you`);
+    if (rating === 5) await context.grantPermissions(['clipboard-read', 'clipboard-write'], { origin });
+    await page.evaluate(realClipboard => {
+      window.open = () => null;
+      if (!realClipboard) Object.defineProperty(navigator, 'clipboard', { configurable: true, value: { writeText: async text => { window.__copiedReview = text; } } });
+    }, rating === 5);
+    await page.getByRole('button', { name: 'Copy Review & Continue', exact: true }).click();
+    await page.getByText(/Review copied/).waitFor();
+    assert.equal(await page.evaluate(realClipboard => realClipboard ? navigator.clipboard.readText() : window.__copiedReview, rating === 5), `Customer-edited ${rating}-star genuine browser feedback at ${width}`);
+    assert.equal(await page.getByRole('link', { name: 'open Google reviews' }).getAttribute('href'), 'https://search.google.com/local/writereview?placeid=ChIJkZAbnW9trjsR0TuzT-aQzJw');
+    if (rating <= 3) {
+      await page.evaluate(mode => {
+        Object.defineProperty(navigator, 'clipboard', { configurable: true, value: mode === 2 ? undefined : { writeText: async () => { throw new Error('permission denied'); } } });
+        if (mode === 3) window.open = () => { throw new Error('navigation unavailable'); };
+      }, rating);
+      await page.getByRole('button', { name: 'Copy Review & Continue', exact: true }).click();
+      assert.equal(await page.getByLabel(/select and copy/).inputValue(), `Customer-edited ${rating}-star genuine browser feedback at ${width}`);
+      await screenshot(`public-${rating}-manual-copy`);
+    }
   }
   stage = 'existing-login-entry';
   await newPage();
