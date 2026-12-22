@@ -54,6 +54,9 @@ try {
     page.on('pageerror', error => errors.push(error.message));
     for (let section = 0; section < routes.length; section++) {
       await page.goto(origin + routes[section]);
+      // Each section starts an independent managed-tab scenario. The previous
+      // scenario deliberately closed its tab; production retains this guard.
+      await page.evaluate(() => sessionStorage.removeItem('afs-whatsapp-managed-attempt'));
       const links = page.getByRole('link', { name: 'WhatsApp', exact: true });
       await links.first().waitFor();
       assert(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1), 'Table actions must not overflow the page viewport');
@@ -101,7 +104,7 @@ try {
     // Explicit popup denial: the actual anchor takes the current tab to HTTPS.
     await page.goto(origin + '/leads');
     await page.getByRole('link', { name: 'WhatsApp', exact: true }).first().waitFor();
-    await page.evaluate(() => { window.open = () => null; });
+    await page.evaluate(() => { sessionStorage.removeItem('afs-whatsapp-managed-attempt'); window.open = () => null; });
     await page.getByRole('link', { name: 'WhatsApp', exact: true }).first().click();
     await page.waitForURL(`https://wa.me/91${numbers[0]}`);
     await page.goBack();

@@ -30,6 +30,8 @@ export function whatsappHref(value: unknown, callingCode?: string): string | nul
 }
 export const WHATSAPP_TARGET = "afs-crm-whatsapp";
 let chatWindow: Window | null = null;
+const MANAGED_ATTEMPT_KEY = "afs-whatsapp-managed-attempt";
+let managedAttempted = false;
 // A retained handle helps across routes/cross-origin navigation. COOP and browser
 // settings can still sever it; manually opened WhatsApp tabs cannot be controlled.
 export function openWhatsApp(url: string): boolean {
@@ -41,6 +43,13 @@ export function openWhatsApp(url: string): boolean {
       return true;
     }
   } catch { chatWindow = null; }
+  // COOP makes an isolated, still-open tab look closed. Never interpret that as
+  // permission to create a replacement. Persist the guard across CRM refreshes.
+  try {
+    if (managedAttempted || sessionStorage.getItem(MANAGED_ATTEMPT_KEY) === "1") return false;
+    sessionStorage.setItem(MANAGED_ATTEMPT_KEY, "1");
+    managedAttempted = true;
+  } catch { return false; } // Without storage, fail safely to the real HTTPS anchor.
   try {
     // Use only the fixed trusted WhatsApp origin. `noopener`/clearing opener
     // prevents Chromium from reusing this cross-origin target on later clicks.

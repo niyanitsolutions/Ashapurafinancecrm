@@ -16,7 +16,7 @@ it("uses explicit international country information without prepending India", (
   expect(normalizeWhatsAppPhone("+61 412 345 678")).toBe("61412345678");
   expect(normalizeWhatsAppPhone("(7338258995")).toBeNull();
 });
-beforeEach(() => vi.resetModules());
+beforeEach(() => { vi.resetModules(); sessionStorage.clear(); });
 it("reuses a retained browser target for the fixed trusted destination", async () => {
   const { openWhatsApp, WHATSAPP_TARGET } = await import("./whatsapp");
   const popup = { closed: false, opener: {}, location: { href: "" }, focus: vi.fn() };
@@ -27,14 +27,43 @@ it("reuses a retained browser target for the fixed trusted destination", async (
   expect(open).toHaveBeenCalledTimes(1);
   expect(popup.location.href).toBe("https://wa.me/918496030064");
   popup.closed = true;
-  openWhatsApp("https://wa.me/917338258995");
-  expect(open).toHaveBeenCalledTimes(2);
+  expect(openWhatsApp("https://wa.me/917338258995")).toBe(false);
+  expect(open).toHaveBeenCalledTimes(1);
+});
+it("does not reopen a severed target after refreshing the CRM module", async () => {
+  const open = vi.fn(() => ({ closed: true })); vi.stubGlobal("open", open);
+  const first = await import("./whatsapp");
+  expect(first.openWhatsApp("https://wa.me/917338258995")).toBe(true);
+  vi.resetModules();
+  const refreshed = await import("./whatsapp");
+  expect(refreshed.openWhatsApp("https://wa.me/918496030064")).toBe(false);
+  expect(open).toHaveBeenCalledTimes(1);
+});
+it("does not create another tab when access to the retained target throws", async () => {
+  const popup = { closed: false, location: { set href(_: string) { throw new Error("isolated"); } } };
+  const open = vi.fn(() => popup); vi.stubGlobal("open", open);
+  const manager = await import("./whatsapp");
+  expect(manager.openWhatsApp("https://wa.me/917338258995")).toBe(true);
+  expect(manager.openWhatsApp("https://wa.me/918496030064")).toBe(false);
+  expect(open).toHaveBeenCalledTimes(1);
 });
 it("allows HTTPS fallback when opening is blocked or throws", async () => {
   const { openWhatsApp } = await import("./whatsapp");
   vi.stubGlobal("open", vi.fn(() => null));
   expect(openWhatsApp("https://wa.me/917338258995")).toBe(false);
+  sessionStorage.clear();
+  vi.resetModules();
+  const retry = await import("./whatsapp");
   vi.stubGlobal("open", vi.fn(() => { throw new Error("blocked"); }));
-  expect(openWhatsApp("https://wa.me/917338258995")).toBe(false);
+  expect(retry.openWhatsApp("https://wa.me/917338258995")).toBe(false);
   expect(openWhatsApp("https://evil.test/917338258995")).toBe(false);
+});
+it("uses current-tab fallback without opening a tab when session storage is unavailable", async () => {
+  const get = vi.spyOn(Storage.prototype, "getItem").mockImplementation(() => { throw new Error("denied"); });
+  const open = vi.fn(); vi.stubGlobal("open", open);
+  try {
+    const { openWhatsApp } = await import("./whatsapp");
+    expect(openWhatsApp("https://wa.me/917338258995")).toBe(false);
+    expect(open).not.toHaveBeenCalled();
+  } finally { get.mockRestore(); }
 });
