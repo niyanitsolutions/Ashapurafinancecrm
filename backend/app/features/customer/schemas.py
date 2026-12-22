@@ -40,6 +40,7 @@ class DirectRegisterRequest(BaseModel):
 
 
 class CompleteDirectRegistrationRequest(DirectRegisterRequest):
+    qr_entry_token: str | None = Field(default=None, max_length=36)
     authorization: str = Field(min_length=32, max_length=100, repr=False)
 
 
@@ -430,6 +431,7 @@ class SchemaAuditEntryResponse(BaseModel):
 
 
 class StartApplicationRequest(BaseModel):
+    qr_entry_token: str | None = Field(default=None, max_length=36)
     resume_draft: bool = False
     product_category: str
     product_id: str

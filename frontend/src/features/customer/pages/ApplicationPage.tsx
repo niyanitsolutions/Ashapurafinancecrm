@@ -127,7 +127,7 @@ export function ApplicationPage({workflow}: {workflow?: ApplicationWorkflow} = {
     if (!id) return;
     getApplication(id)
       .then(async (app) => {
-        if (!app.customer_id && !app.lead_id && app.submission_source === "customer_portal" && app.product_category === "loan") {
+        if (!app.customer_id && !app.lead_id && ["customer_portal", "qr_customer", "partner_link"].includes(app.submission_source ?? "") && app.product_category === "loan") {
           const profile = await getOwnCustomerProfile();
           if (profile) app = {...app, customer_id:profile.id};
         }
@@ -159,7 +159,7 @@ export function ApplicationPage({workflow}: {workflow?: ApplicationWorkflow} = {
 
   const isSubmitted = application?.status === "submitted" || !!(application && workflow?.readOnly?.(application));
   const needsProfile = application?.customer_id === null && workflow?.profileSupported !== false;
-  const integratedProfile = needsProfile && application?.submission_source === "customer_portal" && application?.product_category === "loan" && !application?.lead_id;
+  const integratedProfile = needsProfile && ["customer_portal", "qr_customer", "partner_link"].includes(application?.submission_source ?? "") && application?.product_category === "loan" && !application?.lead_id;
   const hasUnsavedChanges = saveState === "unsaved" || saveState === "saving";
   const blocker = useBlocker(({ currentLocation, nextLocation }) =>
     hasUnsavedChanges && !workflow?.draftPreview && !isSubmitting && !allowNavigation.current && currentLocation.pathname !== nextLocation.pathname);
@@ -227,7 +227,7 @@ export function ApplicationPage({workflow}: {workflow?: ApplicationWorkflow} = {
       label: sectionName ?? "Application Details",
       fields,
     }));
-    if (workflow?.draftPreview) return [fieldSteps[0] ?? {kind:"fields", key:"referral-details",label:"Application Details",fields:[]}];
+    if (workflow?.draftPreview) return [{kind:"fields", key:"referral-details",label:"Application Details",fields:formDef.fields}];
     return [...fieldSteps, { kind: "documents", key: "__documents__", label: "Documents" }, { kind: "review", key: "__review__", label: "Review" }];
   }, [formDef, workflow?.draftPreview]);
 

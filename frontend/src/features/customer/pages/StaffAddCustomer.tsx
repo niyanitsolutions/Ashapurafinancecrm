@@ -26,7 +26,7 @@ export function StaffAddCustomer({onCreated}: {onCreated:(id:string,canView?:boo
   const [busy,setBusy]=useState(false);
   const lock=useRef(false);
   const requestKey=useRef(sessionStorage.getItem(keyStorage) || crypto.randomUUID());
-  const select=useCallback((id:string)=>{setProduct(id);setSchema(null);setData({});setError(null);},[]);
+  const select=useCallback((id:string)=>{setProduct(id);setSchema(null);setData({});setErrors({});setError(null);},[]);
   useEffect(()=>{if(!product)return;let active=true;getFormDefinition("loan",product).then(value=>{if(active)setSchema(value);}).catch(e=>{if(active)setError(e.message);});return()=>{active=false;};},[product]);
   if(!product)return <ProductSelectionPage onStaffSelect={select}/>;
   return <><ErrorBanner message={error}/>{schema ? <form onSubmit={async event=>{

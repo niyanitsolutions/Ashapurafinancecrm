@@ -516,7 +516,7 @@ class PartnerPortalService:
 
         application = await self.own_application(application_id, actor)
         canonical = CustomerService(self.db, self.redis)
-        form = await canonical.get_form_definition_by_id(application.form_definition_id)
+        form = await canonical.get_form_definition_for_application(application)
         documents = await canonical._documents.find_current_for_application(application_id)
         names = await canonical.resolve_document_type_name_map({item.document_type_id for item in form.required_documents})
         product = await self.db.loan_products.find_one({"_id": to_object_id(application.product_id), "is_deleted": False})
@@ -544,7 +544,7 @@ class PartnerPortalService:
             if existing:
                 raise ConflictError("Only missing or rejected documents may be uploaded after submission.")
         canonical = CustomerService(self.db, self.redis)
-        form = await canonical.get_form_definition_by_id(application.form_definition_id)
+        form = await canonical.get_form_definition_for_application(application)
         required = next((item for item in form.required_documents if item.document_type_id == document_type_id and not item.hidden), None)
         if not required:
             raise ValidationError("This document is not in the application's product form.")

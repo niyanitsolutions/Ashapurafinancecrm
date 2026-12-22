@@ -42,6 +42,9 @@ from app.features.employee.router import router as employee_router
 from app.features.employee_transfers.indexes import install as ensure_employee_transfer_indexes
 from app.features.geo_fencing.indexes import ensure_geo_fencing_indexes
 from app.features.geo_fencing.router import router as geo_fencing_router
+from app.features.google_reviews.catalog import install as install_google_reviews
+from app.features.google_reviews.router import router as google_reviews_router
+from app.features.google_reviews.upload_limits import ReviewBodyLimitsMiddleware
 from app.features.health.router import router as health_router
 from app.features.insurance_management.analytics_router import router as insurance_analytics_router
 from app.features.insurance_management.router import router as insurance_management_router
@@ -113,6 +116,7 @@ async def lifespan(_app: FastAPI) -> AsyncIterator[None]:
     # when an environment has not separately run the manual seed/migration script.
     await install_daily_operations_catalog(get_database())
     await install_dev_tracker(get_database())
+    await install_google_reviews(get_database())
     await ensure_invoice_indexes(get_database())
     await initialize_voice_module(get_database())
     await ensure_lead_indexes(get_database())
@@ -147,6 +151,7 @@ def create_app() -> FastAPI:
     app.add_middleware(SecurityHeadersMiddleware)
     app.add_middleware(VoiceUploadLimitsMiddleware, api_prefix=settings.api_v1_prefix)
     app.add_middleware(DailyUploadLimitsMiddleware, api_prefix=settings.api_v1_prefix)
+    app.add_middleware(ReviewBodyLimitsMiddleware, api_prefix=settings.api_v1_prefix)
     app.add_middleware(PartnerUploadLimitsMiddleware, api_prefix=settings.api_v1_prefix)
     # Rewrites request.client from X-Forwarded-For — but ONLY when the immediate TCP
     # peer is in trusted_hosts (Nginx on this same box by default). Without this, every
@@ -161,6 +166,7 @@ def create_app() -> FastAPI:
     app.add_exception_handler(Exception, unhandled_exception_handler)
 
     app.include_router(dev_tracker_router, prefix=settings.api_v1_prefix)
+    app.include_router(google_reviews_router, prefix=settings.api_v1_prefix)
     app.include_router(health_router, prefix=settings.api_v1_prefix)
     app.include_router(invoices_router, prefix=settings.api_v1_prefix)
     app.include_router(voice_assistant_router, prefix=settings.api_v1_prefix)

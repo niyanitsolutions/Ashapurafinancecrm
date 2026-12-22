@@ -1,3 +1,6 @@
+import { GoogleReviewsPage } from "@/features/google_reviews/GoogleReviewsPage";
+import { PublicReviewPage } from "@/features/google_reviews/PublicReviewPage";
+import { RegistrationQRLanding } from "@/features/public_qr/CommonQR";
 import { RegisteredCustomersPage } from "@/features/customer/pages/RegisteredCustomersPage";
 import { DevTrackerPage } from "@/features/dev_tracker/DevTrackerPage";
 import { TransferredPage } from "@/features/employee_transfers/TransferredPage";
@@ -142,6 +145,8 @@ import { SchemaEditorPage } from "@/features/customer/pages/SchemaEditorPage";
 import { SchemaComparePage } from "@/features/customer/pages/SchemaComparePage";
 
 export const router = createBrowserRouter([
+  { path: "/register-qr/:identity", element: <RegistrationQRLanding /> },
+  { path: "/review/:identity", element: <PublicReviewPage /> },
   {
     path: "/login",
     element: <LoginPage />,
@@ -386,6 +391,7 @@ export const router = createBrowserRouter([
           // Module 6D — Tasks permission-gated server-side (require_permission
           // "reminders"/"tasks"), Notifications self-service (require_staff only, no
           // permission needed — each user reads only their own inbox).
+          { element: <RequirePermission module="google_reviews" resource="feedback" action="view" redirectTo="/" />, children: [{ path: "/google-reviews", element: <GoogleReviewsPage /> }] },
           { element: <RequirePermission module="dev_tracker" resource="tasks" action="view" redirectTo="/" />, children: [{ path: "/dev-tracker", element: <DevTrackerPage /> }] },
           {
             path: "/daily-operations",

@@ -70,7 +70,7 @@ def lead_less_application_to_list_item(
         mobile=customer.mobile if customer else "",
         email=customer.email if customer else None,
         source_id="",
-        source_name="Direct",
+        source_name="QR Customer" if application.submission_source == "qr_customer" else "Direct",
         product_category=application.product_category,
         product_id=application.product_id,
         product_name=product_name,

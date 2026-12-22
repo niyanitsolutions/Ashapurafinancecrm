@@ -1,0 +1,170 @@
+import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { MemoryRouter, Route, Routes } from "react-router-dom";
+import { beforeEach, expect, it, vi } from "vitest";
+import { NAV_SECTIONS } from "@/components/layout/navConfig";
+import { CommonQR, RegistrationQRButton, RegistrationQRLanding } from "@/features/public_qr/CommonQR";
+import { GoogleReviewsPage } from "./GoogleReviewsPage";
+import { PublicReviewPage } from "./PublicReviewPage";
+
+const mocks = vi.hoisted(() => ({ request: vi.fn(), blob: vi.fn(), role: "owner", bootstrapping: false, can: vi.fn() }));
+vi.mock("@/shared/api/client", () => ({ apiRequest: mocks.request, apiBlob: mocks.blob }));
+vi.mock("@/features/auth/useAuth", () => ({ useAuth: () => ({ role: mocks.role, userId: "test-owner", isBootstrapping: mocks.bootstrapping }) }));
+vi.mock("@/features/access_control/usePermissions", () => ({ usePermissions: () => ({ can: mocks.can }) }));
+const google = "https://g.page/r/dummy/review";
+const qr = { public_id: "fixed-identity", url: "https://example.test/review/fixed-identity", active: true, purpose: "reviews" };
+const settings = { business_name: "Ashapura Financial Services", brand_colour: "#ff7900", welcome_heading: "Tell us about your experience", welcome_description: "Honest feedback welcome", thank_you: "Thanks for your honest feedback", google_review_url: google, business_profile_name: "Ashapura", enabled: true, use_company_logo: false, show_name: true, show_phone: false, questions: [], privacy_notice: "Feedback stays in CRM", consent_required: true };
+const publicData = { ...settings, visit_token: "visit", suggestions: [{ prompt: "What could we improve?", language: "en", category: "general" }], logo_url: null };
+function mount(node: React.ReactNode, path = "/google-reviews") {
+  return render(<QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false }, mutations: { retry: false } } })}><MemoryRouter initialEntries={[path]}>{node}</MemoryRouter></QueryClientProvider>);
+}
+beforeEach(() => {
+  vi.clearAllMocks(); mocks.role = "owner"; mocks.bootstrapping = false; mocks.can.mockReturnValue(true);
+  vi.stubGlobal("open", vi.fn()); URL.createObjectURL = vi.fn(() => "blob:preview"); URL.revokeObjectURL = vi.fn();
+  vi.spyOn(HTMLAnchorElement.prototype, "click").mockImplementation(() => {});
+  mocks.blob.mockResolvedValue(new Blob(["dummy"]));
+  mocks.request.mockImplementation(async (path: string, init?: RequestInit) => {
+    if (path.startsWith("/public/reviews/") && !init?.method) return publicData;
+    if (path.startsWith("/public/reviews/")) return { submitted: true, thank_you: settings.thank_you, google_review_url: google };
+    if (path.includes("/overview")) return { total: 5, average: 3, distribution: { 1: 1, 2: 1, 3: 1, 4: 1, 5: 1 }, scans: 8, google_clicks: 2, trends: [{ id: "2026-12-21", count: 5 }], recent: [] };
+    if (path.includes("/feedback")) return { items: [], total: 0 };
+    if (path.endsWith("/settings")) return settings;
+    if (path.startsWith("/common-qr")) return init?.method === "PATCH" ? { ...qr, active: false } : qr;
+    if (path.startsWith("/public/registration-qr")) return { entry_token: "validated-entry" };
+    return [];
+  });
+});
+
+it("adds a real permission-backed sidebar entry", () => {
+  expect(NAV_SECTIONS.flatMap(s => s.items).find(i => i.matchKey === "google_reviews")).toMatchObject({ label: "Google Reviews", to: "/google-reviews" });
+});
+
+it.each([1, 2, 3, 4, 5])("saves genuine %i-star CRM feedback and offers the same Google choice", async rating => {
+  mount(<Routes><Route path="/review/:identity" element={<PublicReviewPage />} /></Routes>, "/review/fixed");
+  await screen.findByText("Tell us about your experience");
+  expect(screen.getByRole("button", { name: "Optionally review on Google" })).toBeVisible();
+  fireEvent.click(screen.getByRole("radio", { name: `${rating} star${rating === 1 ? "" : "s"}` }));
+  fireEvent.click(screen.getByText("Ideas to help describe your experience"));
+  fireEvent.click(screen.getByRole("button", { name: /What could we improve/ }));
+  fireEvent.change(screen.getByLabelText("Your genuine feedback (optional)"), { target: { value: "My independently edited honest feedback" } });
+  fireEvent.click(screen.getByRole("checkbox"));
+  fireEvent.click(screen.getByRole("button", { name: "Submit feedback" }));
+  await screen.findByRole("dialog");
+  const call = mocks.request.mock.calls.find(([, init]) => init?.method === "POST");
+  expect(JSON.parse(call![1].body)).toMatchObject({ rating, comment: "My independently edited honest feedback", consent: true });
+  expect(screen.getAllByRole("button", { name: "Optionally review on Google" })).toHaveLength(2);
+  expect(screen.getByText(/It has not been published on Google/)).toBeVisible();
+});
+
+it("renders overview metrics, feedback filters and exports", async () => {
+  mount(<GoogleReviewsPage />);
+  await screen.findByText("Average CRM rating / 5");
+  expect(screen.getByText("Google link clicks")).toBeVisible();
+  fireEvent.click(screen.getByRole("button", { name: "Feedback" }));
+  fireEvent.change(screen.getByLabelText("Search feedback"), { target: { value: "partial" } });
+  fireEvent.change(screen.getByLabelText("Rating"), { target: { value: "2" } });
+  await waitFor(() => expect(mocks.request.mock.calls.some(([p]) => p.includes("search=partial") && p.includes("rating=2"))).toBe(true));
+  fireEvent.click(screen.getByRole("button", { name: "Export CSV" }));
+  await waitFor(() => expect(mocks.blob).toHaveBeenCalledWith(expect.stringContaining("/google-reviews/export?")));
+});
+
+it("shows permanent QR preview, downloads and Owner lifecycle controls", async () => {
+  mount(<CommonQR purpose="reviews" />);
+  await screen.findByAltText("Permanent reviews QR artwork");
+  fireEvent.click(screen.getByRole("button", { name: "Download PDF" }));
+  await waitFor(() => expect(mocks.blob).toHaveBeenCalledWith("/common-qr/reviews/artwork?format=pdf"));
+  fireEvent.click(screen.getByRole("button", { name: "Disable" }));
+  await screen.findByText("Disabled – new scans are unavailable");
+  expect(screen.getByRole("button", { name: "Reactivate" })).toBeVisible();
+});
+
+it("hides Owner controls from Employees and registration generation without grants", async () => {
+  mocks.role = "employee"; mocks.can.mockReturnValue(false);
+  mount(<><GoogleReviewsPage /><RegistrationQRButton /></>);
+  await screen.findByText("Average CRM rating / 5");
+  expect(screen.queryByRole("button", { name: "Settings" })).not.toBeInTheDocument();
+  expect(screen.queryByRole("button", { name: "QR Generate" })).not.toBeInTheDocument();
+  expect(screen.queryByRole("button", { name: "Export CSV" })).not.toBeInTheDocument();
+});
+
+it("saves Owner settings through the real API boundary", async () => {
+  mount(<GoogleReviewsPage />);
+  fireEvent.click(screen.getByRole("button", { name: "Settings" }));
+  await screen.findByLabelText("Business name");
+  fireEvent.change(screen.getByLabelText("Google review URL"), { target: { value: google } });
+  fireEvent.click(screen.getByRole("button", { name: "Save settings" }));
+  await waitFor(() => expect(mocks.request).toHaveBeenCalledWith("/google-reviews/settings", expect.objectContaining({ method: "PUT" })));
+});
+
+it("opens registration through existing login with a validated server entry", async () => {
+  mount(<Routes><Route path="/register-qr/:identity" element={<RegistrationQRLanding />} /><Route path="/login" element={<p>Existing customer login</p>} /></Routes>, "/register-qr/fixed");
+  await screen.findByText("Existing customer login");
+  expect(sessionStorage.getItem("afs_registration_qr_entry")).toBe("validated-entry");
+});
+
+it("waits for existing authentication before choosing the registration destination", async () => {
+  mocks.bootstrapping = true;
+  const content = <MemoryRouter initialEntries={["/register-qr/fixed"]}><Routes><Route path="/register-qr/:identity" element={<RegistrationQRLanding />} /><Route path="/portal/applications/new" element={<p>Existing product selection</p>} /></Routes></MemoryRouter>;
+  const view = render(content);
+  expect(mocks.request).not.toHaveBeenCalled();
+  mocks.bootstrapping = false; mocks.role = "customer";
+  view.rerender(<MemoryRouter initialEntries={["/register-qr/fixed"]}><Routes><Route path="/register-qr/:identity" element={<RegistrationQRLanding />} /><Route path="/portal/applications/new" element={<p>Existing product selection</p>} /></Routes></MemoryRouter>);
+  await screen.findByText("Existing product selection");
+});
+
+it("shows a safe unavailable state for a disabled public QR", async () => {
+  mocks.request.mockRejectedValue(new Error("This QR entry is unavailable."));
+  mount(<Routes><Route path="/review/:identity" element={<PublicReviewPage />} /></Routes>, "/review/disabled");
+  expect(await screen.findByRole("alert")).toHaveTextContent("This QR entry is unavailable.");
+  expect(screen.queryByRole("button", { name: "Submit feedback" })).not.toBeInTheDocument();
+});
+
+it("previews a suggestion file and imports only the valid rows", async () => {
+  const original = mocks.request.getMockImplementation()!;
+  mocks.request.mockImplementation(async (path: string, init?: RequestInit) => {
+    if (path.endsWith("suggestions/preview")) return { rows: [{ prompt: "How was your visit?", language: "en", category: "service", active: true }], total: 3, duplicate_rows: [3], errors: [{ row: 4, message: "Invalid prompt" }] };
+    if (path.endsWith("suggestions/import")) return { created: 1, duplicates: 0 };
+    return original(path, init);
+  });
+  mount(<GoogleReviewsPage />);
+  fireEvent.click(screen.getByRole("button", { name: "Comment Suggestions" }));
+  fireEvent.change(screen.getByLabelText(/Preview CSV/), { target: { files: [new File(["prompt\nHow was your visit?"], "prompts.csv", { type: "text/csv" })] } });
+  await screen.findByText("3 rows · 1 valid · 1 duplicates · 1 errors");
+  expect(screen.getByText("Row 4: Invalid prompt")).toBeVisible();
+  fireEvent.click(screen.getByRole("button", { name: "Import valid rows" }));
+  await screen.findByText("Imported 1; skipped 0 duplicates.");
+  expect(JSON.parse(mocks.request.mock.calls.find(([p]) => p.endsWith("suggestions/import"))![1].body).rows).toHaveLength(1);
+});
+
+it("creates a real campaign instead of generating customer-specific QR identities", async () => {
+  mount(<GoogleReviewsPage />);
+  fireEvent.click(screen.getByRole("button", { name: "Campaigns" }));
+  fireEvent.change(screen.getByLabelText("Campaign name"), { target: { value: "Service feedback" } });
+  fireEvent.click(screen.getByRole("button", { name: "Create campaign" }));
+  await waitFor(() => expect(mocks.request).toHaveBeenCalledWith("/google-reviews/campaigns", expect.objectContaining({ method: "POST" })));
+  expect(mocks.request.mock.calls.some(([p]) => p.startsWith("/common-qr"))).toBe(false);
+});
+
+it("renders customer HTML as text and keeps staff follow-up separate from the original comment", async () => {
+  const original = mocks.request.getMockImplementation()!;
+  const row = { id: "feedback", rating: 1, name: "Customer", phone: "", comment: '<img src="bad" onerror="alert(1)">', created_at: "2026-12-21T10:00:00Z", follow_up_required: false, assignee_id: null, follow_up_status: "not_started", answers: [], consent: true, privacy_notice: "Original notice" };
+  mocks.request.mockImplementation(async (path: string, init?: RequestInit) => {
+    if (path.includes("/feedback") && init?.method === "PATCH") return { ...row, notes: [{ text: "Staff follow-up note", actor_id: "owner", created_at: row.created_at }] };
+    if (path.includes("/feedback")) return { items: [row], total: 1 };
+    return original(path, init);
+  });
+  mount(<GoogleReviewsPage />);
+  fireEvent.click(screen.getByRole("button", { name: "Feedback" }));
+  await screen.findByText(row.comment);
+  expect(document.querySelector('img[src="bad"]')).toBeNull();
+  fireEvent.click(screen.getByRole("button", { name: "View feedback" }));
+  await screen.findByRole("dialog");
+  fireEvent.change(screen.getByLabelText("New internal note"), { target: { value: "Staff follow-up note" } });
+  fireEvent.click(screen.getByRole("button", { name: "Save follow-up" }));
+  await screen.findByText("Staff follow-up note");
+  const call = mocks.request.mock.calls.find(([path, init]) => path.includes("/feedback/") && init?.method === "PATCH")!;
+  const body = JSON.parse(call[1].body);
+  expect(body.note).toBe("Staff follow-up note");
+  expect(body).not.toHaveProperty("comment");
+  expect(document.querySelector('img[src="bad"]')).toBeNull();
+});

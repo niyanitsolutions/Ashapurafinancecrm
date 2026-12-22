@@ -243,7 +243,8 @@ async def defaults(actor: Owner):
 
 
 @router.get("/referral-partners/kyc/configuration")
-async def current_configuration(svc: Service, actor: Owner, version_id: str | None = None):
+async def current_configuration(svc: Service, actor: Owner, response: Response, version_id: str | None = None):
+    response.headers["Cache-Control"] = "no-store"
     return ApiResponse.ok(public_row(await svc.configuration(version_id)))
 
 
@@ -302,7 +303,8 @@ async def review_document(document_id: str, payload: DocumentReview, svc: Servic
 
 
 @router.get("/referral-partners/me/kyc/configuration")
-async def own_configuration(svc: Service, actor: Partner, version_id: str | None = None):
+async def own_configuration(svc: Service, actor: Partner, response: Response, version_id: str | None = None):
+    response.headers["Cache-Control"] = "no-store"
     await svc.partner(actor)
     if version_id:
         own = await svc.db.partner_kyc.find_one({"partner_id": str((await svc.partner(actor))["_id"])})

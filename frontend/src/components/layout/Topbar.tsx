@@ -1,3 +1,4 @@
+import { RegistrationQRButton } from "@/features/public_qr/CommonQR";
 import { Link, useLocation } from "react-router-dom";
 import { DateScopePill, FiltersButton } from "@/components/layout/HeaderControls";
 import { QuickAddMenu } from "@/components/layout/QuickAddMenu";
@@ -56,6 +57,7 @@ export function Topbar({ onMenuClick }: { onMenuClick: () => void }) {
 
         <div className="flex items-center gap-2 shrink-0">
           {location.pathname === "/dashboard" && <div className="hidden sm:flex items-center gap-2"><DateScopePill /><FiltersButton /></div>}
+          {location.pathname.startsWith("/leads") && <RegistrationQRButton />}
           <QuickAddMenu />
           <NotificationBell />
           <Link

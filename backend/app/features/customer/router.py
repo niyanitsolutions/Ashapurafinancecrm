@@ -109,7 +109,7 @@ async def _resolve_form_definition_response(service: CustomerService, form_def: 
 
 async def _resolve_application_response(service: CustomerService, application: Application, *, customer=False) -> ApplicationDetailResponse:
     customer_map, product_map, employee_map = await service.resolve_names_for_applications([application])
-    form_def = await service.get_form_definition_by_id(application.form_definition_id)
+    form_def = await service.get_form_definition_for_application(application)
     progress_percent = service.compute_progress(form_def, application.form_data)
     case_map = await service.resolve_case_info_for_applications([application])
     case = case_map.get(application.require_id())
@@ -468,7 +468,7 @@ async def application_form_definition(
         application = await service.get_application_for_staff(application_id, actor)
     else:
         raise ForbiddenError("Application access is required.")
-    form_def = await service.get_form_definition_by_id(application.form_definition_id)
+    form_def = await service.get_form_definition_for_application(application)
     from app.features.customer.portal_projection import application_requirements
 
     form_def = await application_requirements(service._db, application, form_def)

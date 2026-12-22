@@ -1,9 +1,10 @@
+import { groupBySection } from "@/components/forms/ProductSchemaForm";
 import {useEffect,useMemo,useState} from "react";
 import {Link,useNavigate,useParams} from "react-router-dom";
 import {useAuth} from "@/features/auth/useAuth";
 import {ErrorBanner} from "@/components/forms/ErrorBanner";
 import {ApplicationPage,type ApplicationWorkflow} from "@/features/customer/pages/ApplicationPage";
-import {getApplication,getFormDefinition,updateApplication,type ApplicationDetail} from "@/features/customer/api";
+import {getApplication,getFormDefinition,getApplicationFormDefinition,updateApplication,type ApplicationDetail} from "@/features/customer/api";
 import {pendingApplicationIntent} from "@/features/customer/applicationIntent";
 import {claimPartnerLink,resolvePartnerLink} from "../portalApi";
 import {referralError} from "../referralContext";
@@ -23,7 +24,7 @@ export function PartnerLinkPage(){
    const result=await claimPartnerLink(token,intent.requestKey,consent);
    const existing=await getApplication(result.application_id);
    if(existing.status==="draft")await updateApplication(existing.id,{form_data:{...existing.form_data,...payload.form_data},pending_profile:{...existing.pending_profile,...payload.pending_profile}});
-   if(existing.status==="draft"){const schema=await getFormDefinition(existing.product_category,existing.product_id);sessionStorage.setItem(`afs_app_step_${existing.id}`,schema.fields.length?"1":"0");}
+   if(existing.status==="draft"){const schema=await getApplicationFormDefinition(existing.id);sessionStorage.setItem(`afs_app_step_${existing.id}`,String(groupBySection(schema.fields).length));}
    navigate(`/portal/applications/${result.application_id}`,{replace:true});intent.complete();
  }}};
  },[link,token,userId,navigate]);

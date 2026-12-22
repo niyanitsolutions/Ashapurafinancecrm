@@ -1,3 +1,4 @@
+import { registrationQRToken } from "@/features/public_qr/registrationContext";
 import { ApiError, apiRequest, apiRequestRaw, type PaginationMeta } from "@/shared/api/client";
 import type { NamedMasterData } from "@/features/system_settings/api";
 
@@ -373,7 +374,7 @@ export function startDirectRegistration(payload: RegistrationDetails) {
   });
 }
 export function completeDirectRegistration(payload: RegistrationDetails & { authorization: string }) {
-  return apiRequest<null>("/customer-registration/complete", { method: "POST", body: JSON.stringify(payload) });
+  return apiRequest<null>("/customer-registration/complete", { method: "POST", body: JSON.stringify({ ...payload, qr_entry_token: registrationQRToken() }) });
 }
 
 export function resolveSecureLink(secureCode: string) {
@@ -538,7 +539,7 @@ export function getProductSchemaAudit(productCategory: string, productId: string
 // ---- applications (customer self-service) ----
 
 export function startApplication(productCategory: string, productId: string, requestKey?: string, createNew = false) {
-  return apiRequest<ApplicationDetail>("/applications", { method: "POST", body: JSON.stringify({ resume_draft: !createNew, product_category: productCategory, product_id: productId, request_key: requestKey }) });
+  return apiRequest<ApplicationDetail>("/applications", { method: "POST", body: JSON.stringify({ qr_entry_token: registrationQRToken(), resume_draft: !createNew, product_category: productCategory, product_id: productId, request_key: requestKey }) });
 }
 
 export function listOwnApplications(status?: string) {

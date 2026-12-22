@@ -25,7 +25,7 @@ SENSITIVE = ("pan_number", "aadhaar_number")
 
 def integrated(application):
     return (
-        application.submission_source == "customer_portal"
+        application.submission_source in {"customer_portal", "qr_customer", "partner_link"}
         and application.product_category == "loan"
         and not application.lead_id
     )

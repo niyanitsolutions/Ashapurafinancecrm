@@ -457,6 +457,10 @@ class CustomerService:
         from app.security.pin import hash_pin
         from app.shared.audit_log import AuditLog
 
+        qr_registration = None
+        if payload.qr_entry_token:
+            from app.features.public_qr.service import PermanentQR
+            qr_registration = await PermanentQR(self._db).validate_registration(payload.qr_entry_token)
         now = utc_now()
         proof_filter = {
             "authorization_hash": digest(payload.authorization), "state": "verified",
@@ -502,7 +506,8 @@ class CustomerService:
                 await self._users.require_available_mobile(payload.mobile, session=session)
                 await self._db.users.insert_one(
                     user.model_dump(by_alias=True, exclude={"id"})
-                    | {"_id": user_id, "registration_method": "mobile_pin"},
+                    | {"_id": user_id, "registration_method": "mobile_pin"}
+                    | ({"registration_source": "qr_customer", "registration_qr_id": qr_registration["qr_id"]} if qr_registration else {}),
                     session=session,
                 )
                 # Public signup never claims historical Leads by mobile-only matching.
@@ -736,6 +741,10 @@ class CustomerService:
     # ================================================================== applications (customer side)
 
     async def start_application(self, payload: StartApplicationRequest, actor: User) -> Application:
+        qr_entry = None
+        if payload.qr_entry_token:
+            from app.features.public_qr.service import PermanentQR
+            qr_entry = await PermanentQR(self._db).validate_registration(payload.qr_entry_token)
         customer = await self.get_own_customer(actor)
         if customer is None:
             registration = await self._db.users.find_one({"_id": to_object_id(actor.require_id()), "registration_method": "mobile_pin", "is_mobile_verified": True, "status": "active", "is_deleted": False})
@@ -771,6 +780,7 @@ class CustomerService:
             product_category=payload.product_category, product_id=payload.product_id, form_definition=form_def, actor=actor,
             initial_assigned_to=initial_assigned_to,
             request_key=payload.request_key,
+            qr_entry=qr_entry,
         )
 
     async def create_application_for_customer(
@@ -916,6 +926,7 @@ class CustomerService:
         form_definition: ApplicationFormDefinition, actor: User, initial_assigned_to: str | None = None,
         request_key: str | None = None,
         partner_attribution: dict[str, Any] | None = None,
+        qr_entry: dict[str, Any] | None = None,
         _defer_auto_assignment: bool = False,
     ) -> Application:
         from pymongo.errors import DuplicateKeyError
@@ -961,7 +972,7 @@ class CustomerService:
             product_category=product_category, product_id=product_id, form_definition_id=form_definition.require_id(),
             assigned_to=initial_assigned_to, created_by=actor.require_id(),
             creation_key=creation_key,
-            submission_source=(f"partner_{partner_attribution['origin']}" if partner_attribution else ("staff_assisted" if actor.role in (OWNER, EMPLOYEE) else ("secure_link" if lead_id else "customer_portal"))),
+            submission_source=(f"partner_{partner_attribution['origin']}" if partner_attribution else ("staff_assisted" if actor.role in (OWNER, EMPLOYEE) else ("secure_link" if lead_id else ("qr_customer" if qr_entry else "customer_portal")))),
             last_customer_activity_at=utc_now() if actor.role == CUSTOMER else None,
         )
         try:
@@ -1101,6 +1112,13 @@ class CustomerService:
                 )
             )
         return items
+
+    async def get_form_definition_for_application(self, application: Application) -> ApplicationFormDefinition:
+        """Resolve a trusted pinned schema; never swap historical drafts to a newer product version."""
+        form = await self.get_form_definition_by_id(application.form_definition_id)
+        if form.product_id != application.product_id or form.product_category != application.product_category:
+            raise ConflictError("Application schema relationship requires Owner review.")
+        return form
 
     async def get_form_definition_by_id(self, form_definition_id: str) -> ApplicationFormDefinition:
         form_def = await self._form_defs.find_by_id(form_definition_id)
@@ -1561,7 +1579,7 @@ class CustomerService:
         updates: dict[str, Any] = {}
         if payload.form_data is not None:
             form_data = dict(payload.form_data)
-            form_def = await self._form_defs.find_by_id(application.form_definition_id)
+            form_def = await self.get_form_definition_for_application(application)
             if form_def is not None:
                 for field in form_def.fields:
                     if field.key in form_data:
@@ -1647,7 +1665,7 @@ class CustomerService:
         if application.status != ApplicationStatus.DRAFT:
             raise ConflictError("This application cannot be submitted.")
 
-        form_def = await self._form_defs.find_by_id(application.form_definition_id)
+        form_def = await self.get_form_definition_for_application(application)
         if form_def is None:
             raise ValidationError("This application's form definition no longer exists.")
 

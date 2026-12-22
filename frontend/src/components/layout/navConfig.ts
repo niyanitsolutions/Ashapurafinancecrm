@@ -55,6 +55,7 @@ export const NAV_SECTIONS: NavSection[] = [
   {
     label: "CRM",
     items: [
+      { label: "Google Reviews", to: "/google-reviews", icon: "communication", matchKey: "google_reviews" },
       { label: "Leads", to: "/leads", icon: "leads", matchKey: "leads" },
       { label: "Registered Customers", to: "/registered-customers", icon: "user", matchKey: "registered_customers" },
       // "Customers" removed from the sidebar (decision 125, Leads workflow redesign

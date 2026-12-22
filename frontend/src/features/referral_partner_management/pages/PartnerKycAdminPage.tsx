@@ -71,7 +71,14 @@ export function PartnerKycAdminPage() {
         try {
           const published = await publishKycForm(form, operation.current.key);
           operation.current = null; setPublishConflict(false); setForm(published);
-          setMessage(`KYC form version ${published.form_version} published.`);
+          let confirmation = `KYC form version ${published.form_version} published.`;
+          try {
+            const current = await getKycForm(true);
+            if ((current.form_version ?? 0) >= (published.form_version ?? 0)) setForm(current);
+          } catch {
+            confirmation = `KYC form version ${published.form_version} published. The latest configuration could not be refreshed; the confirmed publication is retained.`;
+          }
+          setMessage(confirmation);
         } catch (err) {
           const retrySame = err instanceof ApiError && !!err.details && typeof err.details === "object" && "retry_same_request" in err.details && err.details.retry_same_request === true;
           if (err instanceof ApiError && !retrySame && !["network_error", "internal_error", "http_500", "http_502", "http_503", "http_504"].includes(err.code)) operation.current = null;

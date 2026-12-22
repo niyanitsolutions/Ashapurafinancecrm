@@ -199,6 +199,7 @@ def registration_rows() -> dict[str, Any]:
                         "user_id": 1,
                         "created_at": 1,
                         "is_deleted": 1,
+                        "submission_source": "$registration_source",
                         "record_kind": {"$literal": "account"},
                         "assigned_to": {"$literal": None},
                         "status": {"$literal": "not_recorded"},
@@ -661,7 +662,7 @@ async def grouped(
                                 "customer_code": "$customer.customer_code",
                                 "customer_name": "$name",
                                 "mobile": 1,
-                                "source_name": "$source.name",
+                                "source_name": {"$cond": [{"$eq": ["$submission_source", "qr_customer"]}, "QR Customer", "$source.name"]},
                                 "source_id": "$lead.source_id",
                                 "submission_source": 1,
                                 "customer_status": "$account_status",
@@ -681,6 +682,7 @@ async def grouped(
                     "name": {"$first": "$name"},
                     "customer_code": {"$first": "$customer.customer_code"},
                     "mobile": {"$first": "$mobile"},
+                    "submission_source": {"$first": "$submission_source"},
                     "application_count": {
                         "$sum": {"$cond": [{"$in": ["$record_kind", ["lead", "account"]]}, 0, 1]}
                     },
@@ -697,7 +699,7 @@ async def grouped(
                             "status": "$status",
                             "assigned_to": "$assigned_to",
                             "assigned_to_name": "$employee.display_name",
-                            "source_name": {"$cond": [{"$ne": [{"$ifNull": ["$partner_attribution.partner_id", None]}, None]}, "Referral Partner", "$source.name"]},
+                            "source_name": {"$cond": [{"$ne": [{"$ifNull": ["$partner_attribution.partner_id", None]}, None]}, "Referral Partner", {"$cond": [{"$eq": ["$submission_source", "qr_customer"]}, "QR Customer", "$source.name"]}]},
                             "referred_by": "$referral_partner.full_name",
                             "partner_reference": "$referral_partner.partner_code",
                             "submission_mode": "$partner_attribution.submission_mode",
@@ -882,7 +884,7 @@ async def filter_options(db: Db, actor: Actor) -> ApiResponse[dict[str, Any]]:
         value = item.get("value")
         if value and value != "unknown":
             data["source_id"].append(
-                {"value": "submission:" + value, "label": value.replace("_", " ").title()}
+                {"value": "submission:" + value, "label": "QR Customer" if value == "qr_customer" else value.replace("_", " ").title()}
             )
     for key in data:
         for option in data[key]:

@@ -17,6 +17,13 @@ _locks = WeakKeyDictionary()
 class UnitSession:
     def __init__(self, lock):
         self.lock = lock
+        self.in_transaction = False
+
+    async def commit_transaction(self):
+        self.in_transaction = False
+
+    async def abort_transaction(self):
+        self.in_transaction = False
 
     async def with_transaction(self, callback, **kwargs):
         # Only serialize mock callbacks. Rollback/commit guarantees are never
@@ -30,7 +37,8 @@ class UnitSession:
     async def __aexit__(self, *args):
         return False
 
-    def start_transaction(self):
+    def start_transaction(self, **kwargs):
+        self.in_transaction = True
         return self
 
 

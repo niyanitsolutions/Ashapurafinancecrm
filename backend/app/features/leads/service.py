@@ -533,7 +533,7 @@ class LeadService:
             )
             # Batch enrichment, matching the loan path's bounded query shape.
             insurance_apps = [app for app in insurance_apps
-                if app.submission_source in ("customer_portal", "secure_link") and (not product_id or app.product_id == product_id)]
+                if app.submission_source in ("customer_portal", "secure_link", "qr_customer") and (not product_id or app.product_id == product_id)]
             insurance_ids = [app.require_id() for app in insurance_apps]
             cases = await self._workflow_cases.find_many({"application_id": {"$in": insurance_ids}, "case_type": "insurance"}, limit=len(insurance_ids)) if insurance_ids else []
             cases_by_application = {case.application_id: case for case in cases}

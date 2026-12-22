@@ -8,6 +8,7 @@ import asyncio
 import hashlib
 import io
 import json
+import logging
 import re
 import secrets
 from datetime import date, timedelta
@@ -18,10 +19,16 @@ from urllib.parse import urlsplit
 import fitz
 from PIL import Image
 from pymongo import ReturnDocument
-from pymongo.errors import DuplicateKeyError, OperationFailure
+from pymongo.errors import DuplicateKeyError, PyMongoError
 
 from app.config.storage import get_storage_config
-from app.core.exceptions import ConflictError, ForbiddenError, NotFoundError, ValidationError
+from app.core.exceptions import (
+    AppError,
+    ConflictError,
+    ForbiddenError,
+    NotFoundError,
+    ValidationError,
+)
 from app.features.auth.models import User
 from app.features.customer.field_validation import (
     is_field_visible,
@@ -41,6 +48,8 @@ from app.services.storage.client import get_s3_client
 from app.shared.audit_log import AuditLog
 from app.utils.datetime import ensure_utc, utc_now
 from app.utils.helpers import to_object_id
+
+logger = logging.getLogger(__name__)
 
 FILE_TYPES = {"file", "image", "pdf", "signature"}
 
@@ -267,43 +276,86 @@ class PartnerKycService:
         check_base = isinstance(config, KycPublish) and "base_form_version_id" in config.model_fields_set
         data = config.model_dump(exclude={"request_key", "base_form_version_id"})
         fingerprint = hashlib.sha256(json.dumps({"configuration": data, "base": expected}, sort_keys=True).encode()).hexdigest()
-        for attempt in range(4):
-            try:
-                async with await self.db.client.start_session() as session, session.start_transaction():
-                    if request_key:
-                        prior = await self.db.partner_kyc_publish_requests.find_one({"_id": request_key}, session=session)
-                        if prior:
-                            if prior["fingerprint"] != fingerprint or prior["actor_id"] != actor.require_id():
-                                raise ConflictError("This publish request key was already used for different configuration. Start a new publish operation.")
-                            return public_row(await self.configuration(prior["form_id"], session=session))
-                    active = await self.db.partner_kyc_forms.find_one({"published": True}, sort=[("form_version", -1)], session=session)
-                    if check_base and expected != (str(active["_id"]) if active else None):
-                        raise ConflictError("A newer KYC configuration was published. Load the current version, review your changes, and publish again.")
-                    agreement_filenames = {}
-                    for document_id in config.agreement_ids:
-                        document = await self.db.partner_kyc_documents.find_one({"_id": to_object_id(document_id), "kind": "agreement", "content_type": "application/pdf", "is_deleted": False}, session=session)
-                        if not document or document.get("purged_at"):
-                            raise ValidationError("An agreement document is unavailable.")
-                        agreement_filenames[document_id] = document.get("filename", "Agreement PDF")
-                    # Reconcile a missing/stale counter without touching immutable versions.
-                    latest = await self.db.partner_kyc_forms.find_one({}, sort=[("form_version", -1)], session=session)
-                    await self.db.counters.update_one({"_id": "partner_kyc_form"}, {"$max": {"seq": latest["form_version"] if latest else 0}}, upsert=True, session=session)
-                    sequence = await self.db.counters.find_one_and_update({"_id": "partner_kyc_form"}, {"$inc": {"seq": 1}}, return_document=ReturnDocument.AFTER, session=session)
-                    row = {**data, "agreement_filenames": agreement_filenames, "published": True, "form_version": sequence["seq"], "created_at": utc_now(), "created_by": actor.require_id()}
-                    result = await self.db.partner_kyc_forms.insert_one(row, session=session)
-                    if request_key:
-                        await self.db.partner_kyc_publish_requests.insert_one({"_id": request_key, "fingerprint": fingerprint, "actor_id": actor.require_id(), "form_id": str(result.inserted_id)}, session=session)
-                    if config.agreement_ids:
-                        await self.db.partner_agreement_notification_jobs.insert_one({"_id": str(result.inserted_id), "form_version_id": str(result.inserted_id), "last_partner_id": None, "status": "pending", "created_at": utc_now()}, session=session)
-                    await audit(self.db, session, actor, "partner_kyc_form_published", form_id=str(result.inserted_id), form_version=sequence["seq"])
-                return public_row(row)
-            except (DuplicateKeyError, OperationFailure) as exc:
-                retryable = isinstance(exc, DuplicateKeyError) or exc.has_error_label("TransientTransactionError") or (request_key and exc.has_error_label("UnknownTransactionCommitResult"))
-                if not retryable:
-                    raise
-                if attempt == 3:
-                    raise ConflictError("KYC configuration is being updated. Retry this same publish operation; no newer configuration will be overwritten.", details={"retry_same_request": True}) from exc
-                await asyncio.sleep(0.025 * (attempt + 1))
+        phase = "receipt_lookup"
+
+        async def receipt_result(session=None):
+            if request_key:
+                prior = await self.db.partner_kyc_publish_requests.find_one({"_id": request_key}, session=session)
+                if prior:
+                    if prior["fingerprint"] != fingerprint or prior["actor_id"] != actor.require_id():
+                        raise ConflictError("This publish request key was already used for different configuration. Start a new publish operation.")
+                    return public_row(await self.configuration(prior["form_id"], session=session))
+            return None
+
+        async def persist(session):
+            nonlocal phase
+            phase = "receipt_lookup"
+            prior = await receipt_result(session)
+            if prior is not None:
+                return prior
+            active = await self.db.partner_kyc_forms.find_one({"published": True}, sort=[("form_version", -1)], session=session)
+            if check_base and expected != (str(active["_id"]) if active else None):
+                raise ConflictError("A newer KYC configuration was published. Load the current version, review your changes, and publish again.")
+            agreement_filenames = {}
+            for document_id in config.agreement_ids:
+                document = await self.db.partner_kyc_documents.find_one({"_id": to_object_id(document_id), "kind": "agreement", "content_type": "application/pdf", "is_deleted": False}, session=session)
+                if not document or document.get("purged_at"):
+                    raise ValidationError("An agreement document is unavailable.")
+                agreement_filenames[document_id] = document.get("filename", "Agreement PDF")
+            # Reconcile a missing/stale counter without touching immutable versions.
+            latest = await self.db.partner_kyc_forms.find_one({}, sort=[("form_version", -1)], session=session)
+            phase = "version_counter"
+            await self.db.counters.update_one({"_id": "partner_kyc_form"}, {"$max": {"seq": latest["form_version"] if latest else 0}}, upsert=True, session=session)
+            sequence = await self.db.counters.find_one_and_update({"_id": "partner_kyc_form"}, {"$inc": {"seq": 1}}, return_document=ReturnDocument.AFTER, session=session)
+            row = {**data, "agreement_filenames": agreement_filenames, "published": True, "form_version": sequence["seq"], "created_at": utc_now(), "created_by": actor.require_id()}
+            phase = "immutable_version"
+            result = await self.db.partner_kyc_forms.insert_one(row, session=session)
+            if request_key:
+                phase = "publish_receipt"
+                await self.db.partner_kyc_publish_requests.insert_one({"_id": request_key, "fingerprint": fingerprint, "actor_id": actor.require_id(), "form_id": str(result.inserted_id)}, session=session)
+            if config.agreement_ids:
+                await self.db.partner_agreement_notification_jobs.insert_one({"_id": str(result.inserted_id), "form_version_id": str(result.inserted_id), "last_partner_id": None, "status": "pending", "created_at": utc_now()}, session=session)
+            phase = "publication_audit"
+            await audit(self.db, session, actor, "partner_kyc_form_published", form_id=str(result.inserted_id), form_version=sequence["seq"])
+            phase = "commit"
+            return public_row(row)
+
+        from app.features.referral_partner_management.kyc_publish_transaction import (
+            publish_transaction,
+        )
+
+        # Retry commit on the same transaction; receipts recover later transport retries.
+        try:
+            completed = await receipt_result()
+            if completed is not None:
+                return completed
+            async with await self.db.client.start_session() as session:
+                return await publish_transaction(session, persist)
+        except DuplicateKeyError as exc:
+            fields = sorted((exc.details or {}).get("keyPattern", {}).keys())
+            logger.warning("partner_kyc_publish_constraint operation=%s phase=%s code=%s fields=%s", request_key, phase, exc.code, fields)
+            # Do not label a persistent unique-index failure as an active publisher.
+            # No document values/keys (which can contain private data) are disclosed.
+            raise ConflictError(
+                "KYC publication was blocked by a database uniqueness constraint. The draft is preserved; review the conflicting index before retrying.",
+                details={"retry_same_request": False, "database_code": exc.code, "conflicting_fields": fields},
+            ) from exc
+        except PyMongoError as exc:
+            code = getattr(exc, "code", None)
+            logger.warning("partner_kyc_publish_database_error operation=%s phase=%s code=%s error_type=%s", request_key, phase, code, type(exc).__name__)
+            if request_key and exc.has_error_label("UnknownTransactionCommitResult"):
+                try:
+                    confirmed = await receipt_result()
+                    if confirmed is not None:
+                        return confirmed
+                except PyMongoError:
+                    pass  # Outcome remains unknown; retain the original operation key.
+            if exc.has_error_label("TransientTransactionError") or exc.has_error_label("UnknownTransactionCommitResult"):
+                raise ConflictError(
+                    "KYC publication could not yet be confirmed. Retry this same publish operation; the saved receipt prevents duplicate versions.",
+                    details={"retry_same_request": True, "database_code": code},
+                ) from exc
+            raise AppError("KYC publication failed. The draft is preserved; retry after the database issue is resolved.", details={"retry_same_request": False, "database_code": code}) from exc
 
     async def draft_slots(self, pid, state, *, session=None):
         draft = await self.db.partner_kyc_drafts.find_one({"_id": pid}, session=session)
