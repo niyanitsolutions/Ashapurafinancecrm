@@ -1,3 +1,4 @@
+import { WhatsAppAction } from "@/components/buttons/WhatsAppAction";
 import { TransferTools, TransferRowAction } from "@/features/employee_transfers/TransferTools";
 import { CommentHistory } from "./CommentHistory";
 import { StaffApplicationDetailsPage } from "@/features/customer/pages/StaffApplicationDetailsPage";
@@ -163,6 +164,7 @@ export function DailyOperationsPage({ area, rejectedView = false }: { area: Area
             <Td className={`sticky right-0 py-2 ${area === "follow-ups" ? "bg-inherit" : "bg-card"}`}><div className="flex items-center gap-1">
               {area === "follow-ups" && Boolean(row.application_id) && can("customer:customers","view") && <Button variant="ghost" size="sm" onClick={()=>setViewApplication(String(row.application_id))}>View</Button>}
               {area === "follow-ups" && !rejectedView && <TransferRowAction entity="daily" recordId={row.id} code={text(row.customer_name)}/>}
+              {area === "follow-ups" && <WhatsAppAction mobile={row.customer_number} />}
               {(area !== "sessions" && can(`daily_operations:${area}`, "edit")) && <Button variant="ghost" size="sm" className={area === "follow-ups" ? "!text-inherit focus-visible:!outline-current" : ""} onClick={() => void inspect(row, true)}>Edit</Button>}
               <Button variant="ghost" size="sm" className={area === "follow-ups" ? "!text-inherit focus-visible:!outline-current" : ""} onClick={() => void inspect(row, false)}>{area === "sessions" ? "Session history" : "History"}</Button>
               {area === "sessions" && !isOwner && <Button variant="ghost" size="sm" onClick={() => { setRequesting(row); setRequestReason(""); }}>Request correction</Button>}

@@ -1,3 +1,4 @@
+import { WhatsAppAction } from "@/components/buttons/WhatsAppAction";
 import { StaffAddCustomer } from "@/features/customer/pages/StaffAddCustomer";
 import { TransferTools, TransferRowAction } from "@/features/employee_transfers/TransferTools";
 import { StaffApplicationDetailsPage } from "@/features/customer/pages/StaffApplicationDetailsPage";
@@ -53,7 +54,7 @@ function RecordCells({ app, group, canViewApplication }: { app?: Application | n
 </>; }
 
 
-function ApplicationActions({ app, owner, onDelete, onChanged }: {app: Application; group: Group; owner: boolean; onDelete: (id: string) => void; onChanged: (notice?: string) => void}) {
+function ApplicationActions({ app, group, owner, onDelete, onChanged }: {app: Application; group: Group; owner: boolean; onDelete: (id: string) => void; onChanged: (notice?: string) => void}) {
   const { can } = usePermissions();
   const location=useLocation();
   const viewUrl=recordViewUrl(app,location.search,can("customer:customers","view"));
@@ -64,6 +65,7 @@ function ApplicationActions({ app, owner, onDelete, onChanged }: {app: Applicati
   return <><ErrorBanner message={error} /><div className="flex flex-wrap items-center gap-1"><TransferRowAction entity={app.record_kind === "lead" ? "lead" : "application"} recordId={app.id} code={app.application_code} />{can("leads:leads", "view") && viewUrl && <Link className="rounded-full border border-border px-2 py-1 text-xs text-primary" to={viewUrl}>View</Link>}
       {app.lead_id && can("leads:leads", "edit") && <><Button className="!min-h-8 !px-2 !py-1 !text-xs" size="sm" variant="secondary" onClick={async () => { try { setUpdating(await getLead(app.lead_id!)); } catch(err) { setError(err instanceof Error ? err.message : "Unable to load Lead update."); } }}>Update</Button><details className="relative"><summary className="flex min-h-8 cursor-pointer items-center rounded-lg border border-border px-2 py-1 text-xs">More</summary><div className="absolute right-0 z-20 mt-1 flex min-w-36 flex-col gap-2 rounded-lg border border-border bg-card p-2 shadow-card"><Link className="text-xs text-primary underline" to={`/leads/${app.lead_id}`} state={{ startEditing: true }}>Edit Lead</Link><Button size="sm" variant="secondary" onClick={()=>setLink(app)}>Generate Link</Button></div></details></>}
       {!app.lead_id && app.product_category === "loan" && can("leads:leads", "edit") && <Button className="!min-h-8 !px-2 !py-1 !text-xs" size="sm" variant="secondary" onClick={() => setMove(app)}>Update</Button>}
+      <WhatsAppAction mobile={app.mobile || group.mobile} />
       {owner && app.record_kind !== "lead" && <Button className="!min-h-8 !px-2 !py-1 !text-xs" size="sm" variant="danger" aria-label="Delete application" onClick={() => onDelete(app.id)}>Delete</Button>}
       </div>
     {link?.lead_id && <GenerateLinkModal leadId={link.lead_id} leadCode={link.lead_code || link.application_code} onClose={() => setLink(null)} />}
@@ -188,7 +190,7 @@ export function DocumentCollectionPage() {
         <tr data-customer-group={group.id} className="border-t border-border hover:bg-background/50">
           <td className={cell}>{isOwner && <input aria-label={`Select ${group.name}`} type="checkbox" disabled={group.application_count !== 1 || !group.primary?.id || group.primary.record_kind === "lead"} title={group.application_count !== 1 ? "Expand to select individual applications" : undefined} checked={Boolean(group.primary?.id && selected.has(group.primary.id))} onChange={() => { if(group.primary?.id) toggle(group.primary.id); }} />}</td>
           <RecordCells app={group.application_count > 1 ? undefined : group.primary} group={group} canViewApplication={can("customer:customers","view")} />
-          <td className={cell}>{group.application_count > 1 ? <><Button className="!min-h-8 !px-2 !py-1 !text-xs" variant="secondary" size="sm" aria-expanded={open.has(group.id)} aria-controls={`applications-${group.id}`} onClick={() => { setVisited(old => new Set([...old, group.id])); setOpen(old => { const next = new Set(old); if(next.has(group.id)) next.delete(group.id); else next.add(group.id); return next; }); }}>{open.has(group.id) ? "Collapse" : "Expand"}</Button><span className="mt-1 block text-xs text-textSecondary">{group.application_count} Applications</span></> : group.primary && <ApplicationActions app={group.primary} group={group} owner={isOwner} onDelete={setDeleting} onChanged={notice => {setRevision(v => v+1);if(notice)setFollowupNotice(notice);}} />}{group.latest_submission && <small className="mt-1 block text-textSecondary">Latest submitted {formatISTDate(group.latest_submission)}</small>}</td>
+          <td className={cell}>{(group.application_count !== 1 || !group.primary) && <WhatsAppAction mobile={group.mobile} />}{group.application_count > 1 ? <><Button className="!min-h-8 !px-2 !py-1 !text-xs" variant="secondary" size="sm" aria-expanded={open.has(group.id)} aria-controls={`applications-${group.id}`} onClick={() => { setVisited(old => new Set([...old, group.id])); setOpen(old => { const next = new Set(old); if(next.has(group.id)) next.delete(group.id); else next.add(group.id); return next; }); }}>{open.has(group.id) ? "Collapse" : "Expand"}</Button><span className="mt-1 block text-xs text-textSecondary">{group.application_count} Applications</span></> : group.primary && <ApplicationActions app={group.primary} group={group} owner={isOwner} onDelete={setDeleting} onChanged={notice => {setRevision(v => v+1);if(notice)setFollowupNotice(notice);}} />}{group.latest_submission && <small className="mt-1 block text-textSecondary">Latest submitted {formatISTDate(group.latest_submission)}</small>}</td>
         </tr>
         {group.application_count > 1 && visited.has(group.id) && <tr hidden={!open.has(group.id)} id={`applications-${group.id}`}><td colSpan={11} className="p-0"><Applications canViewApplication={can("customer:customers","view")} group={group} query={query} selected={selected} toggle={toggle} owner={isOwner} onDelete={setDeleting} onChanged={notice => {setRevision(v => v+1);if(notice)setFollowupNotice(notice);}} /></td></tr>}
       </Fragment>)}

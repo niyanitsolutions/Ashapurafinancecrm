@@ -1,3 +1,4 @@
+import { WhatsAppAction } from "@/components/buttons/WhatsAppAction";
 import { StaffAddCustomer } from "@/features/customer/pages/StaffAddCustomer";
 import { Modal } from "@/components/overlays/Modal";
 import { TransferTools, TransferRowAction } from "@/features/employee_transfers/TransferTools";
@@ -581,6 +582,7 @@ function UngroupedLeadListPage({ tab }: { tab: LeadTab }) {
                           {!lead.is_lead_less && canEdit && tab !== "rejected" && (
                             <ActionButton to={`/leads/${lead.id}`} state={{ startEditing: true }} variant="edit" />
                           )}
+                          {(tab === "fresh" || tab === "my") && <WhatsAppAction mobile={lead.mobile} />}
                           {del.enabled && !lead.is_lead_less && (
                             <ActionButton variant="delete" onClick={() => del.requestDelete(lead.id)} />
                           )}
