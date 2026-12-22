@@ -56,3 +56,15 @@ Mobile and tablet screenshots were inspected. The full frontend suite is run bec
 Logs: ignored `frontend/node_modules/.cache/login-brand-*.log`. Screenshots and results: ignored `frontend/node_modules/.cache/login-brand-validation/`.
 
 Existing build warnings about annotation placement/chunk size and existing ESLint fast-refresh warnings are unrelated to this change. No migrations or external configuration are required.
+
+## Follow-up: fit login within the viewport
+
+The fixed 650px card minimum, large mobile hero and generous margins caused scrolling on shorter screens. The follow-up changes only `login-brand.css`, the existing browser check and this report. Branding, form handlers and workflows remain unchanged.
+
+The normal login now uses dynamic viewport height, a height-aware header/card, and compact spacing on short screens. Mobile hero height uses the space remaining after the form. On screens up to 760px high, Login/Register share one row to keep every control visible. Taller phones retain stacked buttons. Scrollbars are not merely hidden: browser assertions verify document height, card/shell overflow, footer position, control bounds and non-overlapping marketing text/trust badges.
+
+**Executed follow-up validation:** 18 existing authentication/referral tests passed; ESLint passed with the same eight existing warnings; production build passed. The expanded Chrome check passed **33 scenarios** across all three modes at 320×568, 360×640, 390×667, 390×844, 430×803, 768×1024, 1024×768, 1366×650, 1366×768, 1440×900 and 1920×909. All normal login controls and the footer fit without horizontal/vertical scrolling or clipping. Mobile screenshots at 320×568 and 430×803 were visually inspected.
+
+Long validation messages, recovery steps and very short viewports below 500px (including keyboard/landscape situations) may expand naturally so essential controls cannot become inaccessible. The no-scroll result applies to the tested normal login states with the keyboard closed. No global body scroll lock was introduced.
+
+Follow-up logs: `login-fit-tests.log`, `login-fit-eslint.log`, `login-fit-build.log`, `login-fit-browser.log` in the ignored frontend cache. TypeScript/full frontend and backend tests were not rerun for this CSS-only follow-up. No commit, push, deployment or production change was performed.

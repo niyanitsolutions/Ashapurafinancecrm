@@ -19,9 +19,9 @@ try {
     await new Promise(resolve => setTimeout(resolve, 100));
   }
   assert(ready, 'Local Vite preview did not start');
-  for (const width of [320, 390, 768, 1024, 1440]) {
+  for (const [width, height] of [[320,568],[360,640],[390,667],[390,844],[430,803],[768,1024],[1024,768],[1366,650],[1366,768],[1440,900],[1920,909]]) {
     for (const mode of ['customer', 'employee', 'partner']) {
-      const context = await browser.newContext({ viewport: { width, height: 1000 }, reducedMotion: 'reduce' });
+      const context = await browser.newContext({ viewport: { width, height }, reducedMotion: 'reduce' });
       await context.route('**/*', async route => {
         const url = new URL(route.request().url());
         if (url.pathname.startsWith('/api/v1/')) {
@@ -61,9 +61,22 @@ try {
       await page.evaluate(async () => {
         await Promise.all(document.getAnimations().filter(animation => animation.effect?.getTiming().iterations !== Infinity).map(animation => animation.finished.catch(() => {})));
       });
-      await page.screenshot({ path: `${out}/${width}-${mode}.png`, fullPage: true });
+      const fit = await page.evaluate(() => {
+        const shell = document.querySelector('.ashapura-login-shell');
+        const card = document.querySelector('.ashapura-login-card');
+        const footer = document.querySelector('.ashapura-powered').getBoundingClientRect();
+        const buttons = [...document.querySelectorAll('.ashapura-login-card button, .ashapura-login-card input, .login-register')].filter(el => el.offsetWidth && el.offsetHeight).map(el => el.getBoundingClientRect());
+        return { documentHeight: document.documentElement.scrollHeight, viewportHeight: innerHeight,
+          shellOverflow: shell.scrollHeight - shell.clientHeight, cardOverflow: card.scrollHeight - card.clientHeight,
+          footerBottom: footer.bottom, controlsFit: buttons.every(box => box.top >= 0 && box.bottom <= innerHeight + 1),
+          descriptionBottom: document.querySelector('.ashapura-story-description').getBoundingClientRect().bottom,
+          trustTop: getComputedStyle(document.querySelector('.ashapura-trust')).display === 'none' ? null : document.querySelector('.ashapura-trust').getBoundingClientRect().top };
+      });
+      assert(fit.documentHeight <= height + 1 && fit.shellOverflow <= 1 && fit.cardOverflow <= 1 && fit.footerBottom <= height + 1 && fit.controlsFit, `Vertical fit ${mode}/${width}x${height}: ${JSON.stringify(fit)}`);
+      assert(fit.trustTop === null || fit.descriptionBottom <= fit.trustTop + 1, `Hero text overlap ${mode}/${width}x${height}: ${JSON.stringify(fit)}`);
+      await page.screenshot({ path: `${out}/${width}-${height}-${mode}.png`, fullPage: true });
       assert.deepEqual(errors, []);
-      results.push({ width, mode, no_overflow: true, assets: true, form_controls: true });
+      results.push({ width, height, mode, no_overflow: true, assets: true, form_controls: true });
       await context.close();
     }
   }
