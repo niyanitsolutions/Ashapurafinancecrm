@@ -9,6 +9,7 @@ import { finishPin, loginPin, pinPolicy, startPin, verifyPinOtp, type Challenge,
 import type { LoginResponse } from "../api";
 import { ApiError } from "@/shared/api/client";
 import { getErrorMessage } from "../errors";
+import { Icon } from "@/theme/icons";
 export function PinAuthPanel({ returnTo, onLegacy }: {
   returnTo: string | null;
   onLegacy: () => void;
@@ -141,7 +142,7 @@ export function PinAuthPanel({ returnTo, onLegacy }: {
       <button type="button" className="ml-4" onClick={() => setOfferRegistration(false)}>Cancel</button>
     </Modal>}
     <div className="customer-pin-panel">
-      <h2 className="mb-5 text-lg font-semibold">{title}</h2>
+      <h2 className={`mb-5 text-lg font-semibold ${mode === "login" ? "login-pin-heading" : ""}`}>{title}</h2>
       <ErrorBanner message={error} />
       {mode === "success" ? <>
         <p className="mb-4">Your previous PIN is no longer valid. Log in with your new PIN.</p>
@@ -150,6 +151,7 @@ export function PinAuthPanel({ returnTo, onLegacy }: {
         <form onSubmit={e => { e.preventDefault(); void submit(); }}>
           {(mode === "login" || mode === "start") && (
             <FormField id="pin-mobile" label="Registered mobile number" required inputMode="numeric"
+              placeholder="Enter mobile number"
               pattern="[0-9]{10}" maxLength={10} autoComplete="tel-national" disabled={busy}
               value={mobile} onChange={e => setMobile(e.target.value)} />
           )}
@@ -168,37 +170,35 @@ export function PinAuthPanel({ returnTo, onLegacy }: {
             </button>
           </>}
           {(mode === "login" || mode === "set") && (
-            <FormField id="login-pin" label={mode === "set" ? "New 4-digit PIN" : "4-digit PIN"}
+            <div className="login-pin-field"><FormField id="login-pin" label={mode === "set" ? "New 4-digit PIN" : "4-digit PIN"}
+              placeholder="Enter your PIN"
               type={showPin ? "text" : "password"} required inputMode="numeric" pattern="[0-9]{4}" maxLength={4} disabled={busy}
               autoComplete={mode === "set" ? "new-password" : "current-password"}
               value={pin} onChange={e => setPin(e.target.value)} />
+              <button type="button" className="login-pin-visibility" aria-label={showPin ? "Hide PIN" : "Show PIN"}
+                aria-pressed={showPin} onClick={() => setShowPin(value => !value)}><Icon name={showPin ? "eye-off" : "eye"} /></button></div>
           )}
-          {(mode === "login" || mode === "set") && <button type="button" className="mb-4 text-sm text-primary"
-            aria-pressed={showPin} onClick={() => setShowPin(value => !value)}>{showPin ? "Hide PIN" : "Show PIN"}</button>}
           {mode === "set" && (
             <FormField id="confirm-pin" label="Confirm PIN" type="password" required inputMode="numeric"
               pattern="[0-9]{4}" maxLength={4} autoComplete="new-password" disabled={busy}
               value={confirm} onChange={e => setConfirm(e.target.value)} />
           )}
-          <SubmitButton isSubmitting={busy} disabled={mode === "verify" && now >= expiresAt}>
-            {mode === "login" ? "Log in" : mode === "start" ? "Send verification code"
+          {mode === "login" && <button type="button" className="login-forgot text-primary" disabled={busy} onClick={() => start("FORGOT_PIN")}>Forgot PIN</button>}
+          <div className="login-primary-actions"><SubmitButton aria-label={mode === "login" ? "Log in" : undefined} isSubmitting={busy} disabled={mode === "verify" && now >= expiresAt}>
+            {mode === "login" ? "Login" : mode === "start" ? "Send verification code"
               : mode === "verify" ? "Verify OTP" : "Save PIN"}
           </SubmitButton>
+          {mode === "login" && <Link aria-label="Create New Account" className="login-register" to={registrationPath}>Register <span aria-hidden="true">→</span></Link>}</div>
         </form>
       )}
-      {mode === "login" ? (
-        <div className="mt-4 grid gap-3 text-sm">
-          <button type="button" className="text-primary" disabled={busy} onClick={() => start("FORGOT_PIN")}>Forgot PIN</button>
-          <Link className="text-primary hover:underline text-center" to={registrationPath}>Create New Account</Link>
-        </div>
-      ) : mode !== "success" && (
+      {mode !== "login" && mode !== "success" && (
         <button type="button" className="mt-4 text-primary" disabled={busy} onClick={backToLogin}>Back to login</button>
       )}
     </div>
     {mode === "login" && policy === "enrollment" && (
       <p className="mt-4 text-sm text-white/60 text-center">
-        <button type="button" className="text-white/70" disabled={busy} onClick={onLegacy}>
-          Existing account migration: password sign-in
+        <button type="button" aria-label="Existing account migration: password sign-in" className="login-password-link text-white/70" disabled={busy} onClick={onLegacy}>
+          Sign in with password
         </button>
       </p>
     )}

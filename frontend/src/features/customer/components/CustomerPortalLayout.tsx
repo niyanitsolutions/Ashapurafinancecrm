@@ -28,7 +28,7 @@ export function CustomerPortalLayout({ children }: { children?: ReactNode }) {
   return <div className="customer-portal">
     <a href="#portal-main" className="sr-only focus:not-sr-only">Skip to main content</a>
     <header className="portal-shell-header">
-      <Link to="/portal" className="portal-brand"><span className="portal-brand-mark">AFS</span>
+      <Link to="/portal" className="portal-brand"><img src="/brand/ashapura-logo.png" alt="Ashapura Financial Services" className="h-12 w-16 shrink-0 object-contain" />
         <span>Ashapura Financial Services<small>Your customer portal</small></span></Link>
       <div className="portal-header-actions"><CustomerNotificationBell />
         <button type="button" className="portal-menu-toggle" aria-label="Customer navigation" aria-expanded={open}

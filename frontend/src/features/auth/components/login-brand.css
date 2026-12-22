@@ -1,0 +1,98 @@
+/* Login presentation only. Registration, recovery and authenticated pages keep their styles. */
+.ashapura-login { min-height:100vh; color:#071b3c; background:#f7f8fb; position:relative; overflow:hidden; font-family:inherit; }
+.ashapura-login * { box-sizing:border-box; }
+.ashapura-login-header { min-height:116px; padding:12px 3.8%; display:flex; align-items:center; justify-content:space-between; gap:20px; background:#fff; position:relative; z-index:2; }
+.ashapura-login-logo { width:180px; height:95px; object-fit:contain; }
+.ashapura-login-header nav { display:flex; gap:16px; }
+.ashapura-login .ashapura-mode { display:inline-flex; align-items:center; justify-content:center; gap:12px; border:1.5px solid #ff6b00; border-radius:999px; padding:15px 28px; background:white; color:#06182e; font-size:18px; font-weight:750; min-height:54px; }
+.ashapura-mode svg { width:26px; height:26px; color:#ff6b00; }
+.ashapura-login .ashapura-mode-employee { background:#061a30; color:#fff; border-color:#061a30; }
+.ashapura-login-shell { position:relative; z-index:1; display:grid; grid-template-columns:54% 46%; max-width:1600px; margin:32px auto; width:calc(100% - 64px); min-height:650px; overflow:hidden; border:1px solid #d8deea; border-radius:28px; background:white; }
+.ashapura-login-story { position:relative; min-width:0; overflow:hidden; background:#061a2e; color:white; }
+.ashapura-story-copy { position:relative; z-index:2; padding:40px 9% 0; }
+.ashapura-eyebrow { text-transform:uppercase; letter-spacing:.16em; font-size:17px; font-weight:700; padding-left:18px; border-left:5px solid #ff6b00; margin-bottom:22px; }
+.ashapura-story-copy h1 { font-size:clamp(34px,3.7vw,64px); line-height:1.09; letter-spacing:-.035em; font-weight:800; margin:0 0 16px; }
+.ashapura-story-copy em { color:#ff6b00; font-style:normal; }
+@media(min-width:768px) { .ashapura-story-copy em { display:block; } }
+.ashapura-story-description { font-size:clamp(17px,1.65vw,26px); line-height:1.38; max-width:560px; }
+.ashapura-adviser-photo { position:absolute; bottom:0; width:100%; height:66%; object-fit:cover; object-position:center 60%; mask-image:linear-gradient(transparent,black 24%); }
+.ashapura-trust { display:none; }
+.ashapura-login-card { position:relative; padding:40px clamp(24px,3.4vw,58px) 24px; min-width:0; background:linear-gradient(135deg,#fff,#fdfdff); }
+.ashapura-login .login-welcome { font-size:clamp(27px,3vw,46px); line-height:1.12; font-weight:800; letter-spacing:-.035em; color:#06182e; text-align:left; margin:0 0 8px; }
+.ashapura-login-subtitle { font-size:clamp(16px,1.7vw,24px); line-height:1.4; color:#596477; margin-bottom:30px; }
+.ashapura-login .customer-pin-panel { padding:0; background:none; color:#071b3c; }
+.ashapura-login .login-pin-heading { position:absolute; width:1px; height:1px; overflow:hidden; clip-path:inset(50%); }
+.ashapura-login label { color:#071b3c; font-size:15px; font-weight:650; margin-bottom:9px; }
+.ashapura-login input:not([type=checkbox]) { background:#fff; color:#071b3c; width:100%; min-height:51px; border:1.5px solid #acb5c6; border-radius:11px; font-size:17px; padding:11px 16px; box-shadow:none; }
+.ashapura-login input::placeholder { color:#6b758a; opacity:1; }
+.ashapura-login input:focus { outline:2px solid #ffac69; outline-offset:2px; }
+.ashapura-login input[type=checkbox] { accent-color:#ff6b00; }
+.ashapura-login label:has(input[type=checkbox]) { font-weight:400; font-size:12px; color:#52617b; }
+.ashapura-login div:has(> input[id$="-mobile"]) { position:relative; }
+.ashapura-login div:has(> input[id$="-mobile"])::after { content:'+91'; position:absolute; left:16px; bottom:12px; height:27px; display:flex; align-items:center; padding-right:16px; border-right:1px solid #acb5c6; font-weight:750; font-size:19px; pointer-events:none; }
+.ashapura-login input[id$="-mobile"] { padding-left:82px; }
+.ashapura-login .login-pin-field { position:relative; }
+.ashapura-login #login-pin { padding-right:50px; }
+.login-pin-visibility { position:absolute; right:14px; bottom:12px; color:#596986; background:transparent; }
+.login-pin-visibility svg { width:25px; height:25px; }
+.ashapura-login .login-forgot { display:block; margin:-3px 0 28px auto; font-weight:650; color:#f36400; font-size:16px; }
+.ashapura-login .login-primary-actions { display:flex; gap:14px; align-items:stretch; }
+.ashapura-login button[type=submit] { min-height:54px; background:#061a30; background-image:none; border-radius:12px; color:white; font-weight:750; font-size:20px; box-shadow:0 10px 20px #091b3410; }
+.ashapura-login .login-register { display:flex; align-items:center; justify-content:center; gap:12px; min-height:54px; border-radius:12px; flex:1; background:#ff6b00; color:#fff; font-weight:750; font-size:20px; padding:10px 20px; text-decoration:none; }
+.ashapura-login .login-primary-actions button[type=submit] { flex:1; width:auto; }
+.ashapura-login .login-register span { display:none; }
+.ashapura-login .login-password-link { color:#081c3d; text-decoration:underline; text-underline-offset:4px; font-size:17px; font-weight:550; margin:8px 0 12px; }
+.ashapura-login .ashapura-powered { border-top:1px solid #d5dbe6; padding-top:20px; margin-top:24px; text-align:center; color:#657087; font-size:13px; }
+.ashapura-powered span { color:#ff6b00; }
+.ashapura-login .text-white\/60,.ashapura-login .text-white\/70 { color:#596477; }
+.ashapura-login .auth-error { color:#9b1c1c; background:#fff1f1; border:1px solid #f5bbbb; padding:12px; border-radius:10px; }
+.ashapura-login .auth-field-error { color:#9b1c1c; }
+.ashapura-login .relative > button[aria-label$=password] { color:#596986; }
+.ashapura-login :is(button,a):focus-visible { outline:3px solid #ff8b36; outline-offset:3px; }
+.ashapura-login-wave { display:none; }
+@media(min-width:768px) and (max-width:1100px) {
+  .ashapura-login-shell { width:calc(100% - 32px); grid-template-columns:50% 50%; min-height:620px; margin:20px auto; }
+  .ashapura-story-copy { padding:32px 26px 0; }
+  .ashapura-story-copy h1 { font-size:38px; }
+  .ashapura-story-description { font-size:18px; }
+  .ashapura-login-card { padding:32px 24px 22px; }
+  .ashapura-login .login-welcome { font-size:30px; }
+  .ashapura-login-header { min-height:100px; padding-inline:24px; }
+  .ashapura-login-logo { width:150px; height:80px; }
+  .ashapura-login .ashapura-mode { font-size:15px; padding:12px 22px; }
+}
+@media(max-width:767px) {
+  .ashapura-login { background:radial-gradient(ellipse at 20% 5%,#fff 0%,#edf1fa 45%,#fff5e8 90%); padding-bottom:60px; }
+  .ashapura-login-header { background:transparent; min-height:92px; padding:12px 18px; gap:12px; }
+  .ashapura-login-logo { width:105px; height:68px; }
+  .ashapura-login-header nav { gap:8px; }
+  .ashapura-login .ashapura-mode { min-height:38px; font-size:12px; gap:6px; padding:8px 12px; border:0; box-shadow:0 6px 12px #14234222; }
+  .ashapura-mode svg { width:19px; height:19px; }
+  .ashapura-login-shell { display:block; width:100%; border:0; margin:0; background:transparent; overflow:visible; border-radius:0; min-height:0; }
+  .ashapura-login-story { min-height:310px; background:transparent; color:#071b3c; }
+  .ashapura-story-copy { padding:16px 22px 0; width:83%; }
+  .ashapura-eyebrow { font-size:12px; letter-spacing:.12em; margin-bottom:12px; padding-left:11px; border-left-width:3px; color:#586583; }
+  .ashapura-story-copy h1 { font-size:clamp(29px,7.6vw,48px); line-height:1.08; margin-bottom:12px; text-shadow:0 2px 8px #ffffffaa; }
+  .ashapura-story-description { font-size:14px; font-weight:550; line-height:1.35; color:#526183; max-width:78%; text-shadow:0 1px 5px #fff; }
+  .ashapura-adviser-photo { width:86%; height:230px; right:-21%; object-position:center; mask-image:linear-gradient(90deg,transparent,black 55%),linear-gradient(transparent,black 20%); mask-composite:intersect; opacity:.95; }
+  .ashapura-trust { position:absolute; z-index:3; display:flex; gap:8px; bottom:12px; left:22px; right:22px; }
+  .ashapura-trust span { display:flex; align-items:center; gap:6px; flex:1; font-size:10px; line-height:1.15; font-weight:650; background:#fffffff0; border-radius:10px; padding:9px 7px; box-shadow:0 7px 13px #14234218; }
+  .ashapura-trust svg { width:23px; height:23px; flex-shrink:0; color:#ff7600; }
+  .ashapura-trust span:first-child svg { color:#06214d; }
+  .ashapura-login-card { margin:10px 18px 0; border-radius:28px; padding:25px 23px 20px; background:#fffffff5; box-shadow:0 18px 35px #253c6b22; }
+  .ashapura-login-card::before { content:''; position:absolute; top:0; left:0; width:85px; height:63px; border-top-left-radius:28px; background:linear-gradient(145deg,#ff8a00 0%,#ff8a00 25%,#082149 26%,#082149 36%,transparent 37%); pointer-events:none; }
+  .ashapura-login .login-welcome { font-size:clamp(23px,6vw,34px); text-align:center; margin:0 0 7px; }
+  .ashapura-login-subtitle { font-size:14px; text-align:center; margin-bottom:25px; color:#566589; }
+  .ashapura-login label { font-size:13px; }
+  .ashapura-login input:not([type=checkbox]) { border-radius:999px; min-height:46px; font-size:15px; border-color:#dce1ee; background:#f6f7fc; padding:10px 14px; }
+  .ashapura-login input[id$="-mobile"] { padding-left:74px; }
+  .ashapura-login #login-pin { padding-right:45px; }
+  .ashapura-login div:has(> input[id$="-mobile"])::after { font-size:17px; bottom:10px; height:25px; }
+  .ashapura-login .login-forgot { font-size:13px; margin-bottom:18px; }
+  .ashapura-login .login-primary-actions { flex-direction:column; gap:10px; }
+  .ashapura-login button[type=submit],.ashapura-login .login-register { border-radius:999px; min-height:47px; font-size:18px; }
+  .ashapura-login .login-register span { display:inline; }
+  .ashapura-login .login-password-link { font-size:15px; }
+  .ashapura-login .ashapura-powered { border:0; margin-top:12px; padding-top:3px; font-size:12px; }
+  .ashapura-login-wave { display:block; position:absolute; bottom:-40px; right:-15%; width:120%; height:100px; background:#08224a; border-top:16px solid #ff8b1c; border-radius:70% 0 0 0; transform:rotate(-7deg); pointer-events:none; }
+}

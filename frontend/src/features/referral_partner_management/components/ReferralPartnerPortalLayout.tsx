@@ -57,11 +57,11 @@ export function ReferralPartnerPortalLayout({ children }: { children?: ReactNode
   return <PartnerAccessContext.Provider value={{ access, loading }}>
     <div className="min-h-screen bg-background text-text md:flex">
       <aside className="sticky top-0 hidden h-screen w-64 shrink-0 overflow-y-auto border-r border-border bg-card p-4 md:block">
-        <Link to="/referral-portal" className="mb-6 block rounded-lg px-3 py-2 focus-visible:outline focus-visible:outline-primary"><span className="text-2xl font-bold text-primary-dark">AFS</span><span className="mt-1 block text-sm font-semibold">Referral Partner Portal</span></Link>
+        <Link to="/referral-portal" className="mb-6 block rounded-lg px-3 py-2 focus-visible:outline focus-visible:outline-primary"><img src="/brand/ashapura-logo.png" alt="Ashapura Financial Services" className="mb-2 h-16 w-28 object-contain" /><span className="block text-sm font-semibold">Ashapura Financial Services</span><span className="mt-1 block text-xs text-textSecondary">Referral Partner Portal</span></Link>
         {navigation}
       </aside>
       <div className="min-w-0 flex-1">
-        <header className="flex items-center justify-between gap-3 border-b border-border bg-card p-4 md:hidden"><Link to="/referral-portal" className="font-bold text-primary-dark">AFS Partner Portal</Link><button ref={menuButton} type="button" aria-label="Open partner navigation" aria-expanded={menuOpen} aria-haspopup="dialog" onClick={() => setMenuOpen(true)} className="min-h-11 rounded-lg border border-border p-3 focus-visible:outline focus-visible:outline-primary"><Icon name="menu" className="h-5 w-5" /></button></header>
+        <header className="flex items-center justify-between gap-3 border-b border-border bg-card p-4 md:hidden"><Link to="/referral-portal" className="flex items-center gap-2 text-sm font-semibold"><img src="/brand/ashapura-logo.png" alt="Ashapura Financial Services" className="h-10 w-14 object-contain" /><span>Ashapura Financial Services</span></Link><button ref={menuButton} type="button" aria-label="Open partner navigation" aria-expanded={menuOpen} aria-haspopup="dialog" onClick={() => setMenuOpen(true)} className="min-h-11 rounded-lg border border-border p-3 focus-visible:outline focus-visible:outline-primary"><Icon name="menu" className="h-5 w-5" /></button></header>
         <main id="partner-content" className="min-w-0 p-4 sm:p-6"><PortalFinancialVisibility>{children ?? <Outlet />}</PortalFinancialVisibility></main>
       </div>
       <Modal solid open={menuOpen} onClose={closeMenu} title="Partner navigation" size="sm">{navigation}</Modal>

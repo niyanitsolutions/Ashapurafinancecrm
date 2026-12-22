@@ -1,0 +1,75 @@
+import assert from 'node:assert/strict';
+import { mkdir, writeFile } from 'node:fs/promises';
+import { spawn } from 'node:child_process';
+import { resolve } from 'node:path';
+import { chromium } from '../frontend/node_modules/.cache/voice-ui-audit/node_modules/playwright/index.mjs';
+
+const port = 43871;
+const origin = `http://127.0.0.1:${port}`;
+const out = 'frontend/node_modules/.cache/login-brand-validation';
+await mkdir(out, { recursive: true });
+const preview = spawn(resolve('frontend/node_modules/.cache/voice-node22/node.exe'), [resolve('frontend/node_modules/vite/bin/vite.js'), 'preview', '--host', '127.0.0.1', '--port', String(port), '--strictPort'], { cwd: resolve('frontend'), windowsHide: true, stdio: 'ignore' });
+preview.on('error', () => {});
+const browser = await chromium.launch({ executablePath: 'C:/Program Files/Google/Chrome/Application/chrome.exe', headless: true });
+const results = [];
+try {
+  let ready = false;
+  for (let n = 0; n < 80; n++) {
+    try { if ((await fetch(origin)).ok) { ready = true; break; } } catch { /* Starting. */ }
+    await new Promise(resolve => setTimeout(resolve, 100));
+  }
+  assert(ready, 'Local Vite preview did not start');
+  for (const width of [320, 390, 768, 1024, 1440]) {
+    for (const mode of ['customer', 'employee', 'partner']) {
+      const context = await browser.newContext({ viewport: { width, height: 1000 }, reducedMotion: 'reduce' });
+      await context.route('**/*', async route => {
+        const url = new URL(route.request().url());
+        if (url.pathname.startsWith('/api/v1/')) {
+          if (url.pathname.endsWith('/auth/pin/policy')) return route.fulfill({ json: { success: true, data: { mode: 'enrollment' } } });
+          if (url.pathname.endsWith('/auth/login') || url.pathname.endsWith('/auth/pin/login')) return route.fulfill({ status: 401, json: { error: { code: 'invalid_credentials', message: 'Dummy credentials rejected' } } });
+          return route.fulfill({ status: 401, json: { error: { code: 'unauthorized', message: 'No test session' } } });
+        }
+        return url.origin === origin ? route.continue() : route.abort();
+      });
+      const page = await context.newPage();
+      const errors = [];
+      page.on('pageerror', error => errors.push(error.message));
+      await page.goto(origin + '/login' + (mode === 'customer' ? '' : `?mode=${mode}`));
+      await page.getByRole('heading', { name: `${mode[0].toUpperCase() + mode.slice(1)} Login` }).waitFor();
+      await page.locator('.ashapura-adviser-photo').evaluate(img => img.decode());
+      assert.equal(await page.getByText('Unable to load sign-in policy.', { exact: false }).count(), 0);
+      assert.equal(await page.title(), 'Ashapura Financial services');
+      assert(await page.locator('link[rel="icon"]').getAttribute('href'));
+      assert(await page.locator('.ashapura-login-logo').evaluate(img => img.complete && img.naturalWidth > 0));
+      assert.equal(await page.getByText('Powered By', { exact: false }).count(), 1);
+      assert.equal(await page.getByText('Customer account access', { exact: true }).count(), 0);
+      assert(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1), `Horizontal overflow: ${mode}/${width}`);
+      if (mode === 'customer') {
+        assert.equal(await page.getByRole('link', { name: 'Create New Account' }).getAttribute('href'), '/register');
+        await page.getByRole('button', { name: 'Existing account migration: password sign-in' }).waitFor();
+        const colour = await page.getByRole('link', { name: 'Create New Account' }).evaluate(el => getComputedStyle(el).backgroundColor);
+        assert.equal(colour, 'rgb(255, 107, 0)');
+        await page.getByLabel('Registered mobile number', { exact: true }).fill('9000000000');
+        await page.getByLabel('4-digit PIN', { exact: true }).fill('1234');
+        await page.getByRole('button', { name: 'Show PIN', exact: true }).click();
+        assert.equal(await page.getByLabel('4-digit PIN', { exact: true }).getAttribute('type'), 'text');
+        await page.getByRole('button', { name: 'Hide PIN', exact: true }).click();
+      } else {
+        await page.getByLabel('Mobile number', { exact: true }).fill('9000000000');
+        await page.getByLabel('Password', { exact: true }).fill('DummyPassword1!');
+      }
+      await page.evaluate(async () => {
+        await Promise.all(document.getAnimations().filter(animation => animation.effect?.getTiming().iterations !== Infinity).map(animation => animation.finished.catch(() => {})));
+      });
+      await page.screenshot({ path: `${out}/${width}-${mode}.png`, fullPage: true });
+      assert.deepEqual(errors, []);
+      results.push({ width, mode, no_overflow: true, assets: true, form_controls: true });
+      await context.close();
+    }
+  }
+  await writeFile(`${out}/results.json`, JSON.stringify(results, null, 2));
+  console.log(JSON.stringify({ scenarios: results.length, results }));
+} finally {
+  await browser.close();
+  preview.kill();
+}

@@ -10,6 +10,7 @@ import { resolvePartnerLink } from "@/features/referral_partner_management/porta
 import { referralToken, referralError as getReferralError } from "@/features/referral_partner_management/referralContext";
 import { ErrorBanner } from "@/features/auth/components/ErrorBanner";
 import "@/features/customer/portal.css";
+import { Icon } from "@/theme/icons";
 
 export function LoginPage() {
   const location = useLocation();
@@ -35,10 +36,11 @@ export function LoginPage() {
   }
 
   return (
-    <AuthPageLayout navigation={<>{["customer","employee","partner"].filter(value=>value!==activeTab).map(value=><button key={value} type="button" aria-pressed={activeTab===value} className={`rounded-lg border px-4 py-2 text-sm font-semibold ${activeTab===value?"border-primary bg-primary text-white":"border-white/30 bg-navy text-white"}`} onClick={()=>selectMode(value)}>{value==="customer"?"Customer":value==="employee"?"Employee":"Partner"}</button>)}</>}>
-      <h2 className="mb-4 text-center text-lg font-semibold text-primary animate-fade-in">
-        {activeTab==="employee"?"Employee Login":activeTab==="partner"?"Partner Login":"Customer Login"}
+    <AuthPageLayout navigation={<>{["customer","employee","partner"].filter(value=>value!==activeTab).map(value=><button key={value} type="button" aria-pressed={activeTab===value} className={`ashapura-mode ashapura-mode-${value}`} onClick={()=>selectMode(value)}><Icon name={value==="partner"?"referral":value==="employee"?"employees":"user"}/>{value==="customer"?"Customer":value==="employee"?"Employee":"Partner"}</button>)}</>}>
+      <h2 aria-label={activeTab==="employee"?"Employee Login":activeTab==="partner"?"Partner Login":"Customer Login"} className="login-welcome mb-4 text-center text-lg font-semibold text-primary animate-fade-in">
+        Welcome to Ashapura
       </h2>
+      <p className="ashapura-login-subtitle">Sign in to manage your loan journey.</p>
       {infoMessage && <p role="status" className={activeTab==="customer"?"mb-4 rounded-lg border border-sky-300 bg-sky-50 p-3 text-sm text-sky-900":"mb-4 text-sm text-white/60 text-center"}>{infoMessage}</p>}
       {token && activeTab==="customer" && <section className="customer-auth-feedback mb-4">
         <ErrorBanner message={referralError}/>{!referral && !referralError && <p role="status">Checking referral...</p>}

@@ -138,8 +138,8 @@ export function Sidebar({
       >
         <div className="h-16 flex items-center justify-between px-4 border-b border-white/10 shrink-0">
           <div className="flex items-center gap-2.5 overflow-hidden">
-            <div className="h-9 w-9 shrink-0 rounded-xl bg-gradient-to-br from-primary to-primary-dark flex items-center justify-center font-bold text-sm shadow-card">AFS</div>
-            {!isCollapsed && <span className="text-base font-semibold text-white truncate">Financial CRM</span>}
+            <img src="/brand/ashapura-logo.png" alt="Ashapura Financial Services" className="h-11 w-12 shrink-0 rounded-md bg-white object-contain p-1" />
+            {!isCollapsed && <span className="text-sm font-semibold leading-tight text-white">Ashapura<br /><span className="text-xs font-normal text-white/75">Financial Services</span></span>}
           </div>
         </div>
 

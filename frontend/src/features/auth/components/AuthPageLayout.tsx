@@ -1,5 +1,7 @@
 import type { ReactNode } from "react";
 import loginBackground from "@/assets/images/login-bg.jpg";
+import { Icon } from "@/theme/icons";
+import "./login-brand.css";
 
 // Full-screen glassmorphism over a real dark-navy fintech/network background photo (free,
 // standard-license Unsplash image — see src/assets/images/ — chosen deliberately over an
@@ -9,6 +11,25 @@ import loginBackground from "@/assets/images/login-bg.jpg";
 // (see LoginPage.tsx) and passes no title, while ForgotPassword/OtpVerification/
 // ResetPassword keep using the built-in heading unchanged.
 export function AuthPageLayout({ title, subtitle, children, navigation }: { title?: string; subtitle?: string; children: ReactNode; navigation?: ReactNode }) {
+  if (navigation) return <main className="ashapura-login">
+    <header className="ashapura-login-header">
+      <img src="/brand/ashapura-logo.png" alt="Ashapura Financial Services" className="ashapura-login-logo" />
+      <nav aria-label="Login mode">{navigation}</nav>
+    </header>
+    <section className="ashapura-login-shell">
+      <aside className="ashapura-login-story" aria-label="Loan assistance">
+        <div className="ashapura-story-copy">
+          <p className="ashapura-eyebrow">Loan assistance</p>
+          <h1>Loans designed for <em>your success.</em></h1>
+          <p className="ashapura-story-description">Simple, transparent loan guidance connecting you with the right banking partners.</p>
+        </div>
+        <picture><source media="(max-width: 767px)" srcSet="/brand/loan-assistance-mobile.png" /><img className="ashapura-adviser-photo" src="/brand/loan-assistance.png" alt="A financial adviser helping customers with their loan journey" /></picture>
+        <div className="ashapura-trust"><span><Icon name="shield-check" />Trusted<br />Process</span><span><Icon name="trending-up" />Fast<br />Assistance</span><span><Icon name="referral" />Best Partner<br />Network</span></div>
+      </aside>
+      <div className="ashapura-login-card">{children}<p className="ashapura-powered">Powered By <span aria-label="love">♥️</span> Niyan IT Solutions</p></div>
+    </section>
+    <div className="ashapura-login-wave" aria-hidden="true" />
+  </main>;
   return (
     <div className={`relative min-h-screen overflow-hidden bg-navy flex items-center justify-center px-4 py-10${navigation ? " login-screen" : ""}`}>
       <div
