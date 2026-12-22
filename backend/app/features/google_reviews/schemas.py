@@ -45,7 +45,7 @@ class ReviewSettings(Strict):
     )
     business_profile_name: str = Field(default="Ashapura Financial Services", max_length=120)
     google_review_url: str = Field(
-        default="https://search.google.com/local/writereview?placeid=ChIJkZAbnW9trjsR0TuzT-aQzJw",
+        default="https://search.google.com/local/writereview?placeid=ChIJkZAbnW9trjsR0TuzT-aQ",
         max_length=500,
     )
     enabled: bool = True

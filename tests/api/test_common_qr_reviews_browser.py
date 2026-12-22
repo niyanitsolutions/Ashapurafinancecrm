@@ -46,7 +46,7 @@ async def test_browser_real_api_all_ratings_four_widths(
         BASE + "/google-reviews/settings",
         headers=owner_headers,
         json=ReviewSettings(
-            google_review_url="https://search.google.com/local/writereview?placeid=ChIJkZAbnW9trjsR0TuzT-aQzJw"
+            google_review_url="https://search.google.com/local/writereview?placeid=ChIJkZAbnW9trjsR0TuzT-aQ"
         ).model_dump(),
     )
     reviews = (
@@ -138,7 +138,18 @@ async def test_browser_real_api_all_ratings_four_widths(
         assert await mock_db.google_review_feedback.count_documents({}) == 20
         rows = await mock_db.google_review_feedback.find({}).to_list(20)
         assert {r["rating"] for r in rows} == {1, 2, 3, 4, 5}
-        assert all("Customer-edited" in r["comment"] for r in rows)
+        assert all(
+            r["comment"]
+            == (
+                "Loan processing was delayed."
+                if r["rating"] == 2
+                else "Excellent service. The team explained everything clearly and helped me with my loan."
+                if r["rating"] == 5
+                else r["comment"]
+            )
+            and (r["rating"] in {2, 5} or "Customer-edited" in r["comment"])
+            for r in rows
+        )
         report = (
             root
             / "frontend/node_modules/.cache/common-qr-validation/browser/results.json"
