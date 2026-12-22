@@ -68,3 +68,9 @@ The normal login now uses dynamic viewport height, a height-aware header/card, a
 Long validation messages, recovery steps and very short viewports below 500px (including keyboard/landscape situations) may expand naturally so essential controls cannot become inaccessible. The no-scroll result applies to the tested normal login states with the keyboard closed. No global body scroll lock was introduced.
 
 Follow-up logs: `login-fit-tests.log`, `login-fit-eslint.log`, `login-fit-build.log`, `login-fit-browser.log` in the ignored frontend cache. TypeScript/full frontend and backend tests were not rerun for this CSS-only follow-up. No commit, push, deployment or production change was performed.
+
+## Follow-up: mobile lift and desktop alignment
+
+The mobile card now sits up to 40px higher when viewport height permits; very short screens retain the space needed to keep all controls visible. On desktop/tablet, the welcome heading and subtitle are centered, and the entire form block is vertically centered in its panel, moving it downward into the previously unused bottom space. No fields, branding or workflow logic changed.
+
+Only the scoped login stylesheet, existing browser check and this report changed. The production build passed. All **33 browser scenarios** passed again, including added assertions for desktop heading/content centering and the mobile card lift, while retaining overflow, footer, control visibility and hero-overlap checks. Mobile 430×803 and desktop 1920×909 screenshots were visually inspected. Logs: `login-position-build.log` and `login-position-browser.log`. No commit, push or deployment.

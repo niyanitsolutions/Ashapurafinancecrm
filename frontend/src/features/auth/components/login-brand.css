@@ -179,3 +179,12 @@
   .ashapura-login { height:auto; }
   .ashapura-login-shell { height:auto; min-height:0; }
 }
+
+/* Balance the form in the desktop panel; lift the mobile card where height allows. */
+@media(min-width:768px) {
+  .ashapura-login-card { display:flex; flex-direction:column; justify-content:safe center; }
+  .ashapura-login .login-welcome,.ashapura-login-subtitle { text-align:center; }
+}
+@media(max-width:767px) {
+  .ashapura-login-shell { grid-template-rows:minmax(112px,1fr) auto clamp(0px,calc(40dvh - 288px),40px); }
+}

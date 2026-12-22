@@ -65,15 +65,22 @@ try {
         const shell = document.querySelector('.ashapura-login-shell');
         const card = document.querySelector('.ashapura-login-card');
         const footer = document.querySelector('.ashapura-powered').getBoundingClientRect();
+        const cardBox = card.getBoundingClientRect();
+        const heading = document.querySelector('.login-welcome');
         const buttons = [...document.querySelectorAll('.ashapura-login-card button, .ashapura-login-card input, .login-register')].filter(el => el.offsetWidth && el.offsetHeight).map(el => el.getBoundingClientRect());
         return { documentHeight: document.documentElement.scrollHeight, viewportHeight: innerHeight,
           shellOverflow: shell.scrollHeight - shell.clientHeight, cardOverflow: card.scrollHeight - card.clientHeight,
           footerBottom: footer.bottom, controlsFit: buttons.every(box => box.top >= 0 && box.bottom <= innerHeight + 1),
+          headingAlign: getComputedStyle(heading).textAlign,
+          spaceAbove: heading.getBoundingClientRect().top - cardBox.top, spaceBelow: cardBox.bottom - footer.bottom,
+          mobileLift: parseFloat(getComputedStyle(shell).gridTemplateRows.split(' ')[2]) || 0,
           descriptionBottom: document.querySelector('.ashapura-story-description').getBoundingClientRect().bottom,
           trustTop: getComputedStyle(document.querySelector('.ashapura-trust')).display === 'none' ? null : document.querySelector('.ashapura-trust').getBoundingClientRect().top };
       });
       assert(fit.documentHeight <= height + 1 && fit.shellOverflow <= 1 && fit.cardOverflow <= 1 && fit.footerBottom <= height + 1 && fit.controlsFit, `Vertical fit ${mode}/${width}x${height}: ${JSON.stringify(fit)}`);
       assert(fit.trustTop === null || fit.descriptionBottom <= fit.trustTop + 1, `Hero text overlap ${mode}/${width}x${height}: ${JSON.stringify(fit)}`);
+      if (width >= 768) assert(fit.headingAlign === 'center' && Math.abs(fit.spaceAbove - fit.spaceBelow) < 26, `Desktop centering ${mode}/${width}x${height}: ${JSON.stringify(fit)}`);
+      if (width < 768 && height > 760) assert(fit.mobileLift >= 16, `Mobile card lift ${mode}/${width}x${height}: ${JSON.stringify(fit)}`);
       await page.screenshot({ path: `${out}/${width}-${height}-${mode}.png`, fullPage: true });
       assert.deepEqual(errors, []);
       results.push({ width, height, mode, no_overflow: true, assets: true, form_controls: true });
