@@ -74,3 +74,9 @@ Follow-up logs: `login-fit-tests.log`, `login-fit-eslint.log`, `login-fit-build.
 The mobile card now sits up to 40px higher when viewport height permits; very short screens retain the space needed to keep all controls visible. On desktop/tablet, the welcome heading and subtitle are centered, and the entire form block is vertically centered in its panel, moving it downward into the previously unused bottom space. No fields, branding or workflow logic changed.
 
 Only the scoped login stylesheet, existing browser check and this report changed. The production build passed. All **33 browser scenarios** passed again, including added assertions for desktop heading/content centering and the mobile card lift, while retaining overflow, footer, control visibility and hero-overlap checks. Mobile 430×803 and desktop 1920×909 screenshots were visually inspected. Logs: `login-position-build.log` and `login-position-browser.log`. No commit, push or deployment.
+
+## Follow-up: remove mobile trust tiles and overlap the laptop
+
+The three trust tiles are now hidden on mobile, and the login card is raised another 20–36px to overlap approximately the middle of the laptop image. Desktop rules, assets and authentication logic remain unchanged. Only the mobile stylesheet rules, browser assertions and this report changed.
+
+The production build and all **33 browser scenarios** passed. New assertions verify hidden mobile trust tiles, card/photo overlap, no covered marketing text, and retained viewport fit/control visibility. Desktop centering checks still pass. The 430×803 mobile screenshot was visually inspected. Logs: `login-mobile-overlap-build.log`, `login-mobile-overlap-browser.log`. No commit, push or deployment.

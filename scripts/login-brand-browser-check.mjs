@@ -74,6 +74,8 @@ try {
           headingAlign: getComputedStyle(heading).textAlign,
           spaceAbove: heading.getBoundingClientRect().top - cardBox.top, spaceBelow: cardBox.bottom - footer.bottom,
           mobileLift: parseFloat(getComputedStyle(shell).gridTemplateRows.split(' ')[2]) || 0,
+          cardTop: cardBox.top,
+          imageOverlap: document.querySelector('.ashapura-adviser-photo').getBoundingClientRect().bottom - cardBox.top,
           descriptionBottom: document.querySelector('.ashapura-story-description').getBoundingClientRect().bottom,
           trustTop: getComputedStyle(document.querySelector('.ashapura-trust')).display === 'none' ? null : document.querySelector('.ashapura-trust').getBoundingClientRect().top };
       });
@@ -81,6 +83,7 @@ try {
       assert(fit.trustTop === null || fit.descriptionBottom <= fit.trustTop + 1, `Hero text overlap ${mode}/${width}x${height}: ${JSON.stringify(fit)}`);
       if (width >= 768) assert(fit.headingAlign === 'center' && Math.abs(fit.spaceAbove - fit.spaceBelow) < 26, `Desktop centering ${mode}/${width}x${height}: ${JSON.stringify(fit)}`);
       if (width < 768 && height > 760) assert(fit.mobileLift >= 16, `Mobile card lift ${mode}/${width}x${height}: ${JSON.stringify(fit)}`);
+      if (width < 768) assert(fit.trustTop === null && fit.imageOverlap >= 10 && fit.imageOverlap <= 40 && fit.descriptionBottom <= fit.cardTop, `Mobile laptop overlap ${mode}/${width}x${height}: ${JSON.stringify(fit)}`);
       await page.screenshot({ path: `${out}/${width}-${height}-${mode}.png`, fullPage: true });
       assert.deepEqual(errors, []);
       results.push({ width, height, mode, no_overflow: true, assets: true, form_controls: true });

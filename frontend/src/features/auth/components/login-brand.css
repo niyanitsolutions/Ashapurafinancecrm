@@ -187,4 +187,6 @@
 }
 @media(max-width:767px) {
   .ashapura-login-shell { grid-template-rows:minmax(112px,1fr) auto clamp(0px,calc(40dvh - 288px),40px); }
+  .ashapura-login .ashapura-trust { display:none; }
+  .ashapura-login-card { z-index:3; transform:translateY(clamp(-36px,-4dvh,-20px)); }
 }
