@@ -11,6 +11,15 @@ vi.mock("@/shared/api/client", () => ({ apiRequest: mocks.request }));
 vi.mock("@/features/daily_operations/RecordForm", () => ({ RecordForm: () => <p>Existing follow-up form</p> }));
 const ref = { entity: "lead" as const, record_id: "123456789012345678901234" };
 
+it("can place the unchanged transfer controls inside a page toolbar", async () => {
+    render(<TransferTools toolbarTargetId="test-inline-transfer" onTransferred={vi.fn()}><div id="test-inline-transfer" data-testid="inline-transfer" /><TransferRowAction entity="lead" recordId={ref.record_id} code="INLINE" /></TransferTools>);
+    const bulk = await screen.findByRole("button", { name: "Bulk Transfer (0)" });
+    expect(screen.getByTestId("inline-transfer")).toContainElement(bulk);
+    expect(bulk).toBeDisabled();
+    fireEvent.click(screen.getByRole("checkbox", { name: "Select INLINE for transfer" }));
+    expect(screen.getByRole("button", { name: "Bulk Transfer (1)" })).toBeEnabled();
+});
+
 it("coalesces StrictMode row registration into one eligibility request", async () => {
     render(<StrictMode><TransferTools onTransferred={vi.fn()}>{Array.from({ length: 20 }, (_, index) => <TransferRowAction key={index} entity="lead" recordId={String(index).padStart(24, "0")} code={`ROW-${index}`} />)}</TransferTools></StrictMode>);
     await waitFor(() => expect(mocks.request.mock.calls.filter(([url]) => url.endsWith("/eligibility"))).toHaveLength(1));

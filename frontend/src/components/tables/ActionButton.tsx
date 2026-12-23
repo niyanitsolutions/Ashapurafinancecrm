@@ -49,28 +49,30 @@ export function ActionButton({
   state,
   variant,
   onClick,
+  iconOnly = false,
 }: {
   to?: string;
   state?: unknown;
   variant: ActionVariant;
   onClick?: () => void;
+  iconOnly?: boolean;
 }) {
-  const className = `inline-flex h-[34px] items-center gap-1.5 rounded-full border bg-card px-3 text-xs font-semibold transition-colors shadow-sm hover:shadow ${VARIANT_CLASSES[variant]}`;
+  const className = `inline-flex h-[34px] items-center ${iconOnly ? "relative w-8 justify-center rounded-lg" : "gap-1.5 rounded-full px-3"} border bg-card text-xs font-semibold transition-colors shadow-sm hover:shadow ${VARIANT_CLASSES[variant]}`;
   const content = (
     <>
       <Icon name={VARIANT_ICON[variant]} className="h-3.5 w-3.5" />
-      {VARIANT_LABEL[variant]}
+      <span className={iconOnly ? "sr-only" : undefined}>{VARIANT_LABEL[variant]}</span>
     </>
   );
   if (to) {
     return (
-      <Link to={to} state={state} className={className}>
+      <Link to={to} state={state} className={className} title={iconOnly ? VARIANT_LABEL[variant] : undefined}>
         {content}
       </Link>
     );
   }
   return (
-    <button type="button" onClick={onClick} className={className}>
+    <button type="button" onClick={onClick} className={className} title={iconOnly ? VARIANT_LABEL[variant] : undefined}>
       {content}
     </button>
   );

@@ -34,6 +34,7 @@ import { leadSourcesApi, type NamedMasterData } from "@/features/system_settings
 import { getAccessToken } from "@/shared/api/client";
 import { followUpTone, formatISTDate, formatISTDateTime, formatISTTime } from "@/shared/dateFormat";
 import { Icon } from "@/theme/icons";
+import "./leads-reference.css";
 
 // Leads (including Meta Lead Ads, which arrive via a server-side webhook the browser
 // has no way to be pushed by) must appear without the user pressing refresh. This
@@ -181,7 +182,10 @@ function UngroupedLeadListPage({ tab }: { tab: LeadTab }) {
   // Collection only; read-only enrichment from the existing Application entity.
   const showApplicationStatus = tab === "document_collection";
 
-  const menuColumns = showAssignedTo ? ALL_OPTIONAL_COLUMNS : ALL_OPTIONAL_COLUMNS.filter((c) => c.key !== "assigned_to");
+  const menuColumns = [
+    ...(tab === "fresh" ? [{ key: "code", label: "Lead Code" }, { key: "name", label: "Customer Name" }] : []),
+    ...(showAssignedTo ? ALL_OPTIONAL_COLUMNS : ALL_OPTIONAL_COLUMNS.filter((c) => c.key !== "assigned_to")),
+  ];
   const [visibleColumns, setVisibleColumns] = useState<Set<string>>(() => new Set(ALL_OPTIONAL_COLUMNS.map((c) => c.key)));
   const toggleColumn = (key: string) =>
     setVisibleColumns((prev) => {
@@ -192,7 +196,7 @@ function UngroupedLeadListPage({ tab }: { tab: LeadTab }) {
     });
   const isVisible = (key: string) => visibleColumns.has(key);
   const columnCount =
-    3 +
+    (tab === "fresh" ? 1 : 3) +
     (del.enabled || canBulkAssign ? 1 : 0) +
     menuColumns.filter((c) => isVisible(c.key)).length +
     (showNextFollowUp ? 1 : 0) +
@@ -282,7 +286,8 @@ function UngroupedLeadListPage({ tab }: { tab: LeadTab }) {
   const meta = TAB_META[tab];
 
   return (
-    <TransferTools onTransferred={refreshAfterAction}>
+    <div className={tab === "fresh" ? "leads-reference-page leads-fresh" : undefined}>
+    <TransferTools onTransferred={refreshAfterAction} toolbarTargetId={tab === "fresh" ? "fresh-transfer-toolbar" : undefined}>
     <div className="min-h-screen bg-background">
       {showBulk && <BulkUploadModal kind="leads" onClose={() => setShowBulk(false)} onImported={refreshAfterAction} />}
       {assignmentIds && <BulkAssignmentModal collection={tab === "document_collection" ? "applications" : "leads"} ids={assignmentIds} onClose={() => setAssignmentIds(null)} onDone={result => {
@@ -293,7 +298,7 @@ function UngroupedLeadListPage({ tab }: { tab: LeadTab }) {
         for (const row of remaining) if (!row.is_lead_less && del.enabled) del.toggle(row.id);
         refreshAfterAction();
       }} />}
-      <div className="p-6">
+      <div className="leads-page-content p-6">
         <ErrorBanner message={error} />
         <ErrorBanner message={del.error} />
         {del.bulkBar}
@@ -306,8 +311,9 @@ function UngroupedLeadListPage({ tab }: { tab: LeadTab }) {
           <ul>{assignmentResult.results.filter(row => row.status !== "assigned").map(row => <li key={row.id} className="break-all">{row.id}: {row.reason}</li>)}</ul>
         </div>}
 
-        <div className="bg-card border border-border rounded-card shadow-card overflow-hidden">
-          <div className="p-6 flex flex-wrap items-start justify-between gap-4">
+        <div className="leads-main-card bg-card border border-border rounded-card shadow-card overflow-hidden">
+          <div className="leads-toolbar-card">
+          <div className="leads-page-heading p-6 flex flex-wrap items-start justify-between gap-4">
             <div className="flex items-start gap-3.5">
               <span className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl bg-primary/10 text-primary">
                 <Icon name="leads" className="h-5 w-5" />
@@ -317,7 +323,7 @@ function UngroupedLeadListPage({ tab }: { tab: LeadTab }) {
                 <p className="text-sm text-textSecondary mt-0.5">{meta.description}</p>
               </div>
             </div>
-            <div className="flex items-center gap-3">
+            <div className="leads-heading-actions flex flex-wrap items-center gap-3">
               {canExport && (
                 <Button
                   variant="secondary"
@@ -342,7 +348,7 @@ function UngroupedLeadListPage({ tab }: { tab: LeadTab }) {
             </div>
           </div>
 
-          <div className="px-6 pb-6 flex flex-wrap items-center gap-3">
+          <div className="leads-filter-row px-6 pb-6 flex flex-wrap items-center gap-3">
             <div className="relative flex-1 min-w-[240px] max-w-sm">
               <Icon name="search" className="pointer-events-none absolute left-3.5 top-1/2 h-4 w-4 -translate-y-1/2 text-textSecondary" />
               <input
@@ -383,12 +389,14 @@ function UngroupedLeadListPage({ tab }: { tab: LeadTab }) {
                 </option>
               ))}
             </select>
-            <div className="ml-auto">
+            {tab === "fresh" && <div id="fresh-transfer-toolbar" className="leads-transfer-slot" />}
+            <div className="leads-columns ml-auto">
               <ColumnsMenu columns={menuColumns} visible={visibleColumns} onToggle={toggleColumn} />
             </div>
           </div>
+          </div>
 
-          <div className="overflow-x-auto">
+          <div className="leads-table-scroll overflow-x-auto">
             <Table>
               <TableHead>
                 <TableHeadRow>
@@ -404,8 +412,8 @@ function UngroupedLeadListPage({ tab }: { tab: LeadTab }) {
                       />
                     </Th>
                   )}
-                  <Th>Code</Th>
-                  <Th>Name</Th>
+                  {(tab !== "fresh" || isVisible("code")) && <Th>Code</Th>}
+                  {(tab !== "fresh" || isVisible("name")) && <Th>Name</Th>}
                   {isVisible("mobile") && <Th>Mobile</Th>}
                   {isVisible("source") && <Th>Source</Th>}
                   {isVisible("product") && <Th>Product</Th>}
@@ -454,7 +462,7 @@ function UngroupedLeadListPage({ tab }: { tab: LeadTab }) {
                 {items.map((lead) => {
                   const created = formatDateTime(lead.created_at);
                   return (
-                    <TableRow key={lead.id}>
+                    <TableRow key={lead.id} className={(del.enabled || canBulkAssign) && selected(lead.id) ? "leads-selected-row" : undefined}>
                       {(del.enabled || canBulkAssign) && (
                         <Td>
                           {(!lead.is_lead_less || canBulkAssign) && (
@@ -469,7 +477,7 @@ function UngroupedLeadListPage({ tab }: { tab: LeadTab }) {
                           )}
                         </Td>
                       )}
-                      <Td className="whitespace-nowrap">
+                      {(tab !== "fresh" || isVisible("code")) && <Td className="whitespace-nowrap">
                         {lead.is_lead_less ? (
                           // Production fix "DC vs LM" — a Lead-less row has no Lead to
                           // view; its own Application page is the only real detail view.
@@ -487,10 +495,11 @@ function UngroupedLeadListPage({ tab }: { tab: LeadTab }) {
                         {lead.is_potential_duplicate && (
                           <span className="ml-2 inline-block rounded-full bg-warning/10 text-warning text-xs px-2 py-0.5">Possible duplicate</span>
                         )}
-                      </Td>
-                      <Td className="font-semibold text-text">{lead.full_name}</Td>
+                      </Td>}
+                      {(tab !== "fresh" || isVisible("name")) && <Td className="font-semibold text-text">{lead.full_name}</Td>}
                       {isVisible("mobile") && (
-                        <Td>
+                        <Td className={tab === "fresh" ? "relative" : undefined}>
+                          {tab === "fresh" && !isVisible("name") && <span className="sr-only">{lead.full_name}</span>}
                           <span className="inline-flex items-center gap-1.5 text-text">
                             <Icon name="phone" className="h-3.5 w-3.5 text-textSecondary" />
                             {lead.mobile}
@@ -546,7 +555,7 @@ function UngroupedLeadListPage({ tab }: { tab: LeadTab }) {
                         </Td>
                       )}
                       <Td>
-                        <div className="flex items-center gap-2">
+                        <div className="lead-row-actions flex items-center gap-2">
                           {/* Document Collection's View opens the existing, unmodified
                               staff Application page (spec §20) once one exists — the
                               same real Accept/Reject/Re-upload/version-history flow
@@ -556,6 +565,7 @@ function UngroupedLeadListPage({ tab }: { tab: LeadTab }) {
                               else to show. */}
                           {(tab === "fresh" || tab === "my") && <TransferRowAction entity={lead.is_lead_less ? "application" : "lead"} recordId={lead.id} code={lead.lead_code} />}
                           {canView && <ActionButton
+                            iconOnly={tab === "fresh"}
                             to={
                               tab === "document_collection" && lead.application_id
                                 ? `/applications/${lead.application_id}?from=document-collection`
@@ -566,9 +576,9 @@ function UngroupedLeadListPage({ tab }: { tab: LeadTab }) {
                           {/* Production fix "DC vs LM" — a Lead-less row has no Lead to
                               generate a link for, edit, or follow up on; its only real
                               action is Update (Move to Loan Management). */}
-                          {!lead.is_lead_less && tab !== "rejected" && canEdit && <ActionButton variant="link" onClick={() => setLinkModalLead(lead)} />}
+                          {!lead.is_lead_less && tab !== "rejected" && canEdit && <ActionButton iconOnly={tab === "fresh"} variant="link" onClick={() => setLinkModalLead(lead)} />}
                           {!lead.is_lead_less && (tab === "fresh" || tab === "my") && canEdit && (
-                            <ActionButton variant="followup" onClick={() => setFollowUpLead(lead)} />
+                            <ActionButton iconOnly={tab === "fresh"} variant="followup" onClick={() => setFollowUpLead(lead)} />
                           )}
                           {/* A Lead-less row's only "Update" action is Move to Loan
                               Management — there's no Reject/financial-assessment
@@ -580,11 +590,11 @@ function UngroupedLeadListPage({ tab }: { tab: LeadTab }) {
                             <ActionButton variant="update" onClick={() => setUpdateStageLead(lead)} />
                           )}
                           {!lead.is_lead_less && canEdit && tab !== "rejected" && (
-                            <ActionButton to={`/leads/${lead.id}`} state={{ startEditing: true }} variant="edit" />
+                            <ActionButton iconOnly={tab === "fresh"} to={`/leads/${lead.id}`} state={{ startEditing: true }} variant="edit" />
                           )}
                           {(tab === "fresh" || tab === "my") && <WhatsAppAction mobile={lead.mobile} />}
                           {del.enabled && !lead.is_lead_less && (
-                            <ActionButton variant="delete" onClick={() => del.requestDelete(lead.id)} />
+                            <ActionButton iconOnly={tab === "fresh"} variant="delete" onClick={() => del.requestDelete(lead.id)} />
                           )}
                         </div>
                       </Td>
@@ -635,5 +645,6 @@ function UngroupedLeadListPage({ tab }: { tab: LeadTab }) {
       {del.dialog}
     </div>
     </TransferTools>
+    </div>
   );
 }

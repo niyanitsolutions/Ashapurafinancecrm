@@ -44,3 +44,16 @@ it.each(["fresh", "my"] as const)("%s keeps Add Customer and Create Lead under t
  expect(screen.getByRole("button",{name:"+ Add Customer"})).toBeVisible();
  expect(screen.getByRole("link",{name:"Create Lead"})).toHaveAttribute("href","/leads/new");
 });
+
+it("Fresh Leads uses the reference columns and keeps identity columns available in Columns", async () => {
+ mount(); await screen.findByText("Employee Prospect");
+ expect(screen.getByRole("columnheader", {name: "Mobile"})).toBeVisible();
+ expect(screen.queryByRole("columnheader", {name: "Code"})).not.toBeInTheDocument();
+ expect(screen.queryByRole("columnheader", {name: "Name"})).not.toBeInTheDocument();
+ fireEvent.click(screen.getByRole("button", {name: "Columns"}));
+ fireEvent.click(screen.getByRole("checkbox", {name: "Lead Code"}));
+ fireEvent.click(screen.getByRole("checkbox", {name: "Customer Name"}));
+ expect(screen.getByRole("columnheader", {name: "Code"})).toBeVisible();
+ expect(screen.getByRole("columnheader", {name: "Name"})).toBeVisible();
+ expect(screen.getByRole("link", {name: "AFS-LEAD-1"})).toHaveAttribute("href", "/leads/lead-1");
+});
