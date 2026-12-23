@@ -1,9 +1,11 @@
-import { render, screen } from "@testing-library/react";
+import { render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { MemoryRouter, Route, Routes } from "react-router-dom";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { StaffApplicationDetailsPage } from "./StaffApplicationDetailsPage";
 import type { ApplicationDetail, ApplicationDocument } from "@/features/customer/api";
+import { assignApplication } from "@/features/customer/api";
+import { ApiError } from "@/shared/api/client";
 
 // Regression tests for the "Document Collection → View Full Application → Back"
 // navigation-context fix. Root cause: this page always hardcoded
@@ -65,6 +67,8 @@ const uploadedDocument: ApplicationDocument = {
 };
 
 let documentsToReturn: ApplicationDocument[] = mockDocuments;
+let testRole = "employee";
+beforeEach(() => { testRole = "employee"; });
 
 vi.mock("@/features/customer/api", async () => {
   const actual = await vi.importActual<typeof import("@/features/customer/api")>("@/features/customer/api");
@@ -72,11 +76,16 @@ vi.mock("@/features/customer/api", async () => {
     ...actual,
     getApplication: vi.fn(() => Promise.resolve(mockApplication)),
     listDocuments: vi.fn(() => Promise.resolve(documentsToReturn)),
+    assignApplication: vi.fn(),
   };
 });
 
 vi.mock("@/features/auth/useAuth", () => ({
-  useAuth: () => ({ role: "employee" }),
+  useAuth: () => ({ role: testRole }),
+}));
+
+vi.mock("@/components/forms/EmployeeSelect", () => ({
+  EmployeeSelect: ({ onChange }: { onChange: (value: string) => void }) => <button onClick={() => onChange("employee-lucky")}>Choose Lucky Kumar</button>,
 }));
 
 vi.mock("@/features/access_control/usePermissions", () => ({
@@ -120,6 +129,7 @@ function renderWithDocumentCollectionDestination(path: string) {
 
 describe("StaffApplicationDetailsPage navigation context", () => {
   beforeEach(() => {
+    testRole = "employee";
     vi.clearAllMocks();
     documentsToReturn = mockDocuments;
   });
@@ -170,6 +180,36 @@ describe("StaffApplicationDetailsPage navigation context", () => {
       "href",
       "/leads/document-collection",
     );
+  });
+});
+
+describe("Owner reassignment refresh", () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    testRole = "owner";
+    documentsToReturn = mockDocuments;
+  });
+
+  it("refreshes its parent list only after the backend assignment succeeds", async () => {
+    vi.mocked(assignApplication).mockResolvedValue(mockApplication);
+    const saved = vi.fn();
+    render(<MemoryRouter><StaffApplicationDetailsPage applicationIdOverride="app-1" onApplicationSaved={saved} /></MemoryRouter>);
+    await userEvent.click(await screen.findByRole("button", { name: "Choose Lucky Kumar" }));
+    await userEvent.click(screen.getByRole("button", { name: "Assign" }));
+    await waitFor(() => expect(saved).toHaveBeenCalledTimes(1));
+    expect(assignApplication).toHaveBeenCalledWith("app-1", "employee-lucky");
+    expect(screen.getByText("Application assigned.")).toBeInTheDocument();
+  });
+
+  it("keeps the parent unchanged and shows an error when reassignment fails", async () => {
+    vi.mocked(assignApplication).mockRejectedValue(new ApiError("assignment_failed", "Assignment failed"));
+    const saved = vi.fn();
+    render(<MemoryRouter><StaffApplicationDetailsPage applicationIdOverride="app-1" onApplicationSaved={saved} /></MemoryRouter>);
+    await userEvent.click(await screen.findByRole("button", { name: "Choose Lucky Kumar" }));
+    await userEvent.click(screen.getByRole("button", { name: "Assign" }));
+    expect(await screen.findByText("Assignment failed")).toBeInTheDocument();
+    expect(saved).not.toHaveBeenCalled();
+    expect(screen.queryByText("Application assigned.")).not.toBeInTheDocument();
   });
 });
 

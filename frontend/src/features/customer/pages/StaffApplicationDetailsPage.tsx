@@ -145,6 +145,7 @@ export function StaffApplicationDetailsPage({applicationIdOverride,onClose,onApp
     try {
       await assignApplication(applicationId, employeeId);
       setMessage("Application assigned.");
+      onApplicationSaved?.();
       load();
     } catch (err) {
       setError(getErrorMessage(err));

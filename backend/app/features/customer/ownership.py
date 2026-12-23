@@ -1,5 +1,7 @@
 """Canonical Customer ownership. Never infer identity from a name or phone number."""
 
+from bson import ObjectId
+
 from app.core.exceptions import ConflictError, ForbiddenError, NotFoundError, ValidationError
 from app.features.referral_partner_management.kyc import audit
 from app.features.referral_partner_management.session_db import PartnerSessionDB
@@ -201,6 +203,8 @@ class CustomerOwnership:
     async def reassign(self, customer_id, employee_id, actor, *, version=None, enforce_eligibility=True, allow_owner_identity=False):
         if actor.role != "owner":
             raise ForbiddenError("Only Owners can change a Customer's primary employee.")
+        if not ObjectId.is_valid(employee_id):
+            raise ValidationError("Invalid employee_id.")
         from app.features.leads.assignment_engine import AssignmentEngine
         from app.features.leads.auto_assignment import AutoAssignment
 
@@ -210,6 +214,12 @@ class CustomerOwnership:
             revision = customer.get("assignment_version", 0)
             if customer.get("account_bin_batch") or customer.get("account_deleted_at"):
                 raise ConflictError("A Customer in Bin cannot be reassigned.")
+            employee = await db.employees.find_one({"_id": to_object_id(employee_id), "is_deleted": False})
+            owner_identity = allow_owner_identity and await db.users.find_one({"_id": to_object_id(employee_id), "role": "owner", "status": "active", "is_deleted": False})
+            if not employee and not owner_identity:
+                raise ValidationError("Unknown employee_id.")
+            if employee and not await AutoAssignment(db).active(employee_id):
+                raise ValidationError("Selected employee or login is inactive.")
             transferred = await service.operational_differences(customer_id, employee_id)
             if prior == employee_id and not transferred:
                 await service.establish(customer_id, employee_id, actor, source="owner")
@@ -217,10 +227,6 @@ class CustomerOwnership:
                 return {"customer_id": customer_id, "kind": self.subject_kind, "status": "already_assigned", "assignment_version": revision}
             if version is not None and revision != version:
                 raise ConflictError("Customer assignment changed. Refresh the preview.")
-            employee = await db.employees.find_one({"_id": to_object_id(employee_id), "is_deleted": False})
-            owner_identity = allow_owner_identity and await db.users.find_one({"_id": to_object_id(employee_id), "role": "owner", "status": "active", "is_deleted": False})
-            if not employee and not owner_identity:
-                raise ValidationError("Unknown employee_id.")
             if enforce_eligibility and not await service.employee_eligible(customer_id, employee_id):
                 raise ValidationError("Selected employee is not eligible for every Customer product.")
             query = {"_id": customer["_id"], self.version_field: revision} if "assignment_version" in customer else {"_id": customer["_id"], self.version_field: {"$exists": False}}

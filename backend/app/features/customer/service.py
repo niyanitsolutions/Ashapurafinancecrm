@@ -2231,11 +2231,14 @@ class CustomerService:
         previous = await self._applications.find_by_id(application_id)
         if previous is None:
             raise NotFoundError("Application not found.")
-        if previous.customer_id and actor.role == OWNER:
-            from app.features.customer.ownership import CustomerOwnership
+        if actor.role == OWNER:
+            from app.features.customer.registration_ownership import subject_for_record
 
-            await CustomerOwnership(self._db).reassign(previous.customer_id, employee_id, actor, enforce_eligibility=False)
-            return await self._applications.find_by_id(application_id)
+            subject = await subject_for_record(self._db, previous.model_dump())
+            if subject:
+                ownership, subject_id = subject
+                await ownership.reassign(subject_id, employee_id, actor, enforce_eligibility=False)
+                return await self._applications.find_by_id(application_id)
         if await self._employees.find_by_id(employee_id) is None:
             raise ValidationError("Unknown employee_id.")
         updated = await self._applications.update(application_id, {"assigned_to": employee_id, "assigned_by": actor.require_id(), "assigned_at": utc_now()}, updated_by=actor.require_id())

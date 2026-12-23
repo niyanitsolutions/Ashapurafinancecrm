@@ -14,6 +14,7 @@ from pymongo.errors import PyMongoError
 from app.core.exceptions import ConflictError, ForbiddenError
 from app.features.access_control.permission_engine import PermissionEngine
 from app.features.auth.models import User
+from app.features.customer.registration_ownership import subject_for_record
 from app.features.leads.assignment_policy import eligible_employees, eligible_record, intake_filter
 from app.features.leads.auto_assignment import AutoAssignment, owner_only
 from app.utils.datetime import utc_now
@@ -82,11 +83,20 @@ async def prepare(
         result: dict[str, Any] = {**item, "status": "eligible", "reason": "Ready for confirmation"}
         try:
             row = await resolve(db, actor, collection, rid)
+            subject = await subject_for_record(db, row) if row and actor.role == "owner" and mode == "bulk" else None
+            primary = None
+            if subject:
+                ownership, subject_id = subject
+                state, primary = await ownership.inspect(subject_id)
+                result["assignment_subject"] = {
+                    "id": subject_id, "kind": ownership.subject_kind,
+                    "version": state.get("assignment_version", 0),
+                }
             if row is None:
                 result.update(status="failed", reason="Record unavailable or invalid ID")
             elif not await eligible_record(db, collection, row):
                 result.update(status="skipped", reason="Record is outside eligible intake")
-            elif row.get("assigned_to") == employee and employee:
+            elif row.get("assigned_to") == employee and employee and (not subject or primary == employee):
                 result.update(status="skipped", reason="Already assigned to this employee")
             elif row.get("assigned_to") and not reassign:
                 result.update(status="skipped", reason="Existing assignment preserved")
@@ -170,6 +180,41 @@ def summary(
     }
 
 
+async def assign_owned(db, actor, collection, rid, employee, snapshot, operation, receipt_id):
+    """Use canonical ownership and the existing receipt in the same transaction."""
+    from app.features.leads.assignment_engine import AssignmentEngine
+
+    async def apply(tx):
+        if await tx.audit_logs.find_one({"_id": receipt_id}):
+            return
+        row = await resolve(tx, actor, collection, rid)
+        if (not row or not await eligible_record(tx, collection, row)
+                or row.get("version", 1) != snapshot["version"]
+                or row.get("assigned_to") != snapshot["previous_employee"]
+                or row.get("assignment_event_pending")):
+            raise ConflictError("Record changed since preview; review again")
+        subject = await subject_for_record(tx, row)
+        expected = snapshot["assignment_subject"]
+        if not subject or (subject[0].subject_kind, subject[1]) != (expected["kind"], expected["id"]):
+            raise ConflictError("Customer identity changed since preview; review again")
+        if not await eligible_employees(tx, [employee], row, collection):
+            raise ConflictError("Employee inactive or lacks required access")
+        ownership, subject_id = subject
+        await ownership.reassign(subject_id, employee, actor, version=expected["version"])
+        # Ownership.mirror already synchronized all dependent records. Preserve its
+        # provenance; deliver_event only adds the established audit/notification.
+        await tx[collection].update_one({"_id": row["_id"]}, {"$set": {
+            "assignment_event_pending": {
+                "employee_id": employee, "old_employee_id": snapshot["previous_employee"],
+                "sequence": operation, "source": "bulk", "actor_id": actor.require_id(),
+                "at": utc_now(), "mirrors": [],
+            },
+        }})
+        await AutoAssignment(tx).deliver_event(collection, rid)
+
+    await AssignmentEngine(AutoAssignment(db)).transaction(apply)
+
+
 async def execute(
     db: AsyncIOMotorDatabase[Any],
     actor: User,
@@ -240,6 +285,13 @@ async def execute(
                     )
             elif not employee or not await eligible_employees(db, [employee], row, collection):
                 result.update(status="failed", reason="Employee inactive or lacks required access")
+            elif actor.role == "owner" and snapshot.get("assignment_subject"):
+                await assign_owned(db, actor, collection, rid, employee, snapshot, operation, receipt_id)
+                result.update(status="assigned", reason="Assigned")
+            elif actor.role == "owner" and await subject_for_record(db, row):
+                # A pre-fix preview (or a newly linked identity) has no canonical
+                # revision fence. Never fall back to a raw-only assignment write.
+                result.update(status="skipped", reason="Customer ownership preview changed; review again")
             else:
                 await service.deliver_event(collection, rid)
                 now = utc_now()

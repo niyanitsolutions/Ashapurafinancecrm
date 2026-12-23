@@ -931,14 +931,19 @@ class LeadService:
 
     async def assign_lead(self, lead_id: str, employee_id: str, actor: User) -> Lead:
         lead = await self.get_lead(lead_id)
-        if lead.customer_id and actor.role == OWNER:
-            from app.features.customer.ownership import CustomerOwnership
+        if actor.role == OWNER and (lead.customer_id or lead.user_id):
+            from app.features.customer.registration_ownership import subject_for_record
             from app.features.leads.assignment_engine import AssignmentEngine
             from app.features.leads.auto_assignment import AutoAssignment
 
             async def assign(db):
                 previous = await LeadRepository(db).find_by_id(lead_id)
-                await CustomerOwnership(db).reassign(lead.customer_id, employee_id, actor, enforce_eligibility=False, allow_owner_identity=True)
+                if previous is None:
+                    raise NotFoundError("Lead not found.")
+                subject = await subject_for_record(db, previous.model_dump())
+                if subject:
+                    ownership, subject_id = subject
+                    await ownership.reassign(subject_id, employee_id, actor, enforce_eligibility=False, allow_owner_identity=True)
                 await LeadService(db)._assign(lead_id, employee_id, actor, _previous=previous)
                 return await LeadRepository(db).find_by_id(lead_id)
 
