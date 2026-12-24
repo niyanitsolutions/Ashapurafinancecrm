@@ -7,6 +7,45 @@ const permissions = vi.hoisted(() => ({ actions: ["view"] as string[], customerV
 vi.mock("@/shared/api/client", () => ({ apiRequest: request }));
 vi.mock("@/features/access_control/usePermissions", () => ({ usePermissions: () => ({ isOwner: false, can: (key: string, action: string) => (key === "leads:leads" && permissions.actions.includes(action)) || (key === "customer:customers" && action === "view" && permissions.customerView) }) }));
 beforeEach(() => { request.mockReset(); permissions.actions = ["view"]; permissions.customerView = true; });
+it("renders the first record page before loading expensive filter choices", async () => {
+  let finish!: (value: {items: {id: string; name: string; application_count: number}[]; total: number}) => void;
+  const rows = new Promise(resolve => { finish = resolve; });
+  request.mockImplementation((url: string) => url.includes("/grouped?") ? rows : url.includes("filter-options") ? new Promise(() => {}) : Promise.resolve({}));
+  render(<MemoryRouter><DocumentCollectionPage /></MemoryRouter>);
+  await waitFor(() => expect(request.mock.calls.some(([url]) => String(url).includes("/grouped?"))).toBe(true));
+  expect(request.mock.calls.some(([url]) => String(url).includes("filter-options"))).toBe(false);
+  await act(async () => finish({items: [{id: "priority", name: "First useful records", application_count: 0}], total: 1}));
+  expect(await screen.findByText("First useful records")).toBeInTheDocument();
+  await waitFor(() => expect(request.mock.calls.some(([url]) => String(url).includes("filter-options"))).toBe(true));
+});
+it("keeps a visible loading error and retries the customer page", async () => {
+  let attempts = 0;
+  request.mockImplementation((url: string) => {
+    if (!url.includes("/grouped?")) return Promise.resolve({});
+    attempts += 1;
+    return attempts === 1 ? Promise.reject(new Error("Temporary loading failure")) : Promise.resolve({ items: [], total: 0 });
+  });
+  render(<MemoryRouter><DocumentCollectionPage /></MemoryRouter>);
+  await screen.findByText("Temporary loading failure");
+  fireEvent.click(screen.getByRole("button", { name: "Retry loading customers" }));
+  await waitFor(() => expect(attempts).toBe(2));
+  await waitFor(() => expect(screen.queryByText("Temporary loading failure")).not.toBeInTheDocument());
+});
+it("retries filter choices independently of the displayed customer page", async () => {
+  let optionsAttempts = 0;
+  request.mockImplementation((url: string) => {
+    if (!url.includes("filter-options")) return Promise.resolve({ items: [], total: 0 });
+    optionsAttempts += 1;
+    return optionsAttempts === 1 ? Promise.reject(new Error("Filter choices unavailable")) : Promise.resolve({});
+  });
+  render(<MemoryRouter><DocumentCollectionPage /></MemoryRouter>);
+  await screen.findByText("Filter choices unavailable");
+  const pageCalls = request.mock.calls.filter(([url]) => String(url).includes("/grouped?")).length;
+  fireEvent.click(screen.getByRole("button", { name: "Retry filter choices" }));
+  await waitFor(() => expect(screen.queryByText("Filter choices unavailable")).not.toBeInTheDocument());
+  expect(optionsAttempts).toBe(2);
+  expect(request.mock.calls.filter(([url]) => String(url).includes("/grouped?")).length).toBe(pageCalls);
+});
 it("defaults to 200 customer rows, expands applications and applies filters server-side", async () => {
   request.mockImplementation((url: string) => Promise.resolve(url.includes("filter-options") ? {} : url.includes("group_key") ? { items: [{ id: "a1", application_code: "AFS-APP-1", product_name: "Home Loan", status: "submitted" }], total: 1 } : { items: [{ id: "c1", name: "Current Customer", customer_code: "AFS-CUS-1", application_count: 2 }], total: 1 }));
   render(<MemoryRouter><DocumentCollectionPage /></MemoryRouter>);
@@ -47,7 +86,7 @@ it("renders the reference table, removed filters are absent, and child pages ret
  const table=await screen.findByRole("table",{name:"Document Collection customers"});await screen.findByText("Current Customer");
  for(const label of ["Application / Lead Code","Customer Name","Mobile","Source","Product","Assigned To","Application Status","Customer Account Status","Created On","Actions"])expect(within(table).getByRole("columnheader",{name:label})).toBeInTheDocument();
  for(const label of ["Assigned from","Assigned until","Created until","Employee designation"])expect(screen.queryByLabelText(label)).not.toBeInTheDocument();
- fireEvent.click(screen.getByText("Advanced filters"));expect(screen.getByRole("option",{name:"Assigning Owner"})).toHaveValue("staff1");expect(screen.getByRole("option",{name:"Awaiting documents"})).toHaveValue("custom:status1");
+ fireEvent.click(screen.getByText("Advanced filters"));expect(await screen.findByRole("option",{name:"Assigning Owner"})).toHaveValue("staff1");expect(await screen.findByRole("option",{name:"Awaiting documents"})).toHaveValue("custom:status1");
  fireEvent.click(screen.getByRole("button",{name:"Expand"}));const region=await screen.findByRole("region",{name:"Applications for Current Customer"});await within(region).findByText("AFS-APP-2");
  expect(within(region).getAllByRole("link",{name:"View"})).toHaveLength(2);expect(within(region).queryAllByRole("columnheader")).toHaveLength(0);fireEvent.click(within(region).getByRole("button",{name:"Next page"}));await waitFor(()=>expect(request).toHaveBeenCalledWith(expect.stringMatching(/group_key=c1.*page=2&page_size=25/)));
  fireEvent.click(screen.getByRole("button",{name:"Collapse"}));expect(screen.queryByRole("region")).not.toBeInTheDocument();

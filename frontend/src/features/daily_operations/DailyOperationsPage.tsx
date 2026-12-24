@@ -67,7 +67,8 @@ export function DailyOperationsPage({ area, rejectedView = false }: { area: Area
   useEffect(() => { setSelectedCustomers([]); }, [selectionScope]);
   const query = useQuery({ queryKey: ["daily-operations", userId, area, params.toString()], queryFn: () => listRecords(area, params.toString()), enabled: !loading && allowed, refetchInterval: area === "sessions" || area === "follow-ups" ? 30000 : false });
   const badgeParams = new URLSearchParams(Object.entries(filters).filter(([key,value]) => !!value && key !== "workflow")).toString();
-  const badges = useQuery({queryKey:["daily-operations","follow-up-counts",userId,badgeParams],queryFn:()=>apiRequest<Record<string,number>>(`${base}/follow-up-counts?${badgeParams}`),enabled:area==="follow-ups"&&!rejectedView&&!loading&&allowed,refetchInterval:30000});
+  // Let the initial records settle before starting the full-cohort badge query.
+  const badges = useQuery({queryKey:["daily-operations","follow-up-counts",userId,badgeParams],queryFn:()=>apiRequest<Record<string,number>>(`${base}/follow-up-counts?${badgeParams}`),enabled:area==="follow-ups"&&!rejectedView&&!loading&&allowed&&!query.isPending,refetchInterval:30000});
   const countBadge = (key:string) => <span className="ml-2 rounded-full bg-primary/10 px-2 py-0.5 text-xs" aria-label={`${key} count`}>{badges.isFetching ? "..." : badges.error ? "!" : badges.data?.[key] ?? "..."}</span>;
   const lookup = useQuery({ queryKey: ["daily-lookups", userId, area, ""], queryFn: () => getLookups("", area === "progress"), enabled: !loading && allowed });
   const [editing, setEditing] = useState<Row | null | undefined>(undefined);

@@ -11,6 +11,7 @@ import json
 from app.config.database import close_client, get_database
 
 INDEXES = {
+    "perf_followup_application_string": ("daily_follow_ups", [("application_id", 1)]),
     "perf_customer_owner": ("customers", [("primary_employee_id", 1), ("is_deleted", 1), ("_id", 1)]),
     "perf_registration_owner": ("users", [("registration_primary_employee_id", 1), ("is_deleted", 1), ("_id", 1)]),
     "perf_submitted_case_sync": ("applications", [("status", 1), ("product_category", 1), ("is_deleted", 1), ("_id", 1)]),

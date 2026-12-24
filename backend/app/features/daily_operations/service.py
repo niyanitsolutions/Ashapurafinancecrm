@@ -547,6 +547,7 @@ class DailyOperationsService:
         workflow: str = "normal",
         customer_view: bool = False,
         count_only: bool = False,
+        _pipeline_only: bool = False,
     ) -> dict[str, Any]:
         await self.authorize(actor, kind)
         now = utc_now()
@@ -934,6 +935,14 @@ class DailyOperationsService:
         )
         if count_only:
             pipeline[-1]["$facet"] = {"total": pipeline[-1]["$facet"]["total"]}
+            if _pipeline_only:
+                # Dashboard plan adapters reuse the full presentation grouping.
+                # Only this private badge-count path needs identity keys alone.
+                pipeline[-1]["$facet"]["total"] = (
+                    [{"$group": {"_id": customer_groups[1]["$group"]["_id"]}}]
+                    if customer_groups else []
+                ) + [{"$count": "value"}]
+                return {"pipeline": pipeline}
             result = (await self.db[COLLECTIONS[kind]].aggregate(pipeline).to_list(1))[0]
             return {"total": result["total"][0]["value"] if result["total"] else 0}
         result = (await self.db[COLLECTIONS[kind]].aggregate(pipeline).to_list(1))[0]
@@ -994,6 +1003,28 @@ class DailyOperationsService:
                 for key in ("by_employee", "by_bank", "by_loan_type")
             },
         }
+
+    async def follow_up_totals(self, actor: User, **filters: Any) -> dict[str, int]:
+        """Reuse the exact list predicates, sharing joins for compatible workflows.
+
+        Financial views intentionally keep their existing legacy-reference rules.
+        Each branch ends in the original distinct-customer or application count;
+        it never nests a $facet inside another $facet or counts just the page.
+        """
+        counts = {}
+        for workflows in (("normal", "reeligible", "rejected"), ("disburse", "topup")):
+            plans = [(await self.list_records(
+                "follow-ups", actor, **filters, workflow=workflow,
+                customer_view=workflow not in {"disburse", "topup"},
+                count_only=True, _pipeline_only=True,
+            ))["pipeline"] for workflow in workflows]
+            length = 0
+            while all(length < len(plan) - 1 for plan in plans) and all(plan[length] == plans[0][length] for plan in plans[1:]):
+                length += 1
+            branches = {workflow: [*plan[length:-1], *plan[-1]["$facet"]["total"]] for workflow, plan in zip(workflows, plans, strict=True)}
+            result = (await self.db.daily_follow_ups.aggregate([*plans[0][:length], {"$facet": branches}]).to_list(1))[0]
+            counts.update({workflow: result[workflow][0]["value"] if result[workflow] else 0 for workflow in workflows})
+        return counts
 
     async def authorize_lead_view(self, actor: User) -> None:
         await self.authorize(actor, "follow-ups")

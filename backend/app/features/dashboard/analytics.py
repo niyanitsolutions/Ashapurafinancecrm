@@ -314,7 +314,7 @@ async def analytics(db, actor, filters, employee=None, *, drilldown=None, page=1
             from datetime import timedelta
             dc_filters.created_from = to_ist(filters.start).date()
             dc_filters.created_until = to_ist(filters.end - timedelta(microseconds=1)).date()
-        dc = await read("applications", await pipeline(db, actor, dc_filters), {"total": [{"$group": {"_id": "$group_key", "name": {"$first": "$name"}, "customer_code": {"$first": "$customer.customer_code"}, "application_code": {"$first": "$application_code"}}}, {"$count": "value"}]})
+        dc = await read("applications", await pipeline(db, actor, dc_filters, decorate=drilldown == "document_collection"), {"total": [{"$group": {"_id": "$group_key", "name": {"$first": "$name"}, "customer_code": {"$first": "$customer.customer_code"}, "application_code": {"$first": "$application_code"}}}, {"$count": "value"}]})
         cards.append(metric("document_collection", "Document Collection", count(dc["total"]), "customer groups", "Exact existing grouped intake pipeline, creation-date filtered before grouping.", "/leads/document-collection"))
         response["sections"]["leads"] = {"cards": cards, "stages": data["stages"], "sources": source_rows, "trend": data["trend"], "notes": ["Lead stages are overlapping business populations with customer-grouped intake. They are not a single additive funnel or conversion percentage.", "Lead sources show the 12 largest source groups, not an exhaustive total."]}
     if (not drilldown or drilldown.startswith("applications_")) and await permitted("customer", "customers"):

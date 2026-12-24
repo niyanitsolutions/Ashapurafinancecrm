@@ -118,6 +118,8 @@ export function DocumentCollectionPage() {
   const [options, setOptions] = useState<Record<string, { value: string; label: string }[]>>({});
   const [optionsLoading,setOptionsLoading] = useState(true);
   const [optionsError,setOptionsError] = useState<string | null>(null);
+  const [optionsRevision,setOptionsRevision] = useState(0);
+  const [initialRequestSettled,setInitialRequestSettled] = useState(false);
   const [data, setData] = useState<Page<Group> | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [open, setOpen] = useState<Set<string>>(new Set());
@@ -146,17 +148,21 @@ export function DocumentCollectionPage() {
   },[draft.search,query,pageSize,setParams]);
   useEffect(() => { setDraft(Object.fromEntries(new URLSearchParams(query))); },[query]);
   useEffect(() => {
+    // Filter choices need a separate full-cohort read; prioritise the first page.
+    if (!initialRequestSettled) return;
     let active = true;
+    setOptionsLoading(true); setOptionsError(null);
     apiRequest<typeof options>(`${base}/filter-options`).then(value => { if(active) setOptions(value); })
       .catch(err => { if(active) setOptionsError(err instanceof Error ? err.message : "Unable to load filter choices."); })
       .finally(() => { if(active) setOptionsLoading(false); });
     return () => { active = false; };
-  }, []);
+  }, [optionsRevision, initialRequestSettled]);
   useEffect(() => {
     let active = true;
     setData(null); setError(null); setOpen(new Set(focusedGroup ? [focusedGroup] : [])); setVisited(new Set(focusedGroup ? [focusedGroup] : []));
     apiRequest<Page<Group>>(`${base}/grouped?${query}&page=${page}&page_size=${pageSize}`)
-      .then(rows => { if (active) setData(rows); }).catch(err => { if (active) setError(err.message); });
+      .then(rows => { if (active) setData(rows); }).catch(err => { if (active) setError(err.message); })
+      .finally(() => { if (active) setInitialRequestSettled(true); });
     return () => { active = false; };
   }, [query, page, pageSize, revision, focusedGroup]);
   useEffect(() => { setSelected(new Set()); },[query,page,pageSize]);
@@ -168,6 +174,8 @@ export function DocumentCollectionPage() {
     <div className="leads-page-heading flex flex-wrap items-center justify-between gap-3"><div className="flex items-center gap-3"><span className="leads-heading-icon"><Icon name="documents" /></span><div><h2 className="text-xl font-semibold">Document Collection</h2><p className="mt-0.5 text-sm text-textSecondary">Manage and collect required documents from customers for loan processing.</p></div></div>{can("leads:leads","create") && <div className="leads-heading-actions flex gap-3"><Button variant="secondary" icon={<Icon name="upload" className="h-4 w-4" />} onClick={() => setBulk(true)}>Bulk Upload</Button>{can("customer:customers","create") && can("customer:customers","view") && <Button onClick={()=>setAddingCustomer(true)}>+ Add Customer</Button>}</div>}</div>
     {bulk && <BulkUploadModal kind="leads" onClose={() => setBulk(false)} onImported={() => { setBulk(false); setRevision(v => v+1); }} />}
     <ErrorBanner message={error || optionsError} />
+    {error && <Button variant="secondary" onClick={() => setRevision(value => value + 1)}>Retry loading customers</Button>}
+    {optionsError && <Button variant="secondary" onClick={() => setOptionsRevision(value => value + 1)}>Retry filter choices</Button>}
     {followupNotice && <p role="status" className="text-sm text-success">{followupNotice}</p>}
     <form className="leads-collection-filters" onSubmit={e => { e.preventDefault(); setParams({ ...Object.fromEntries(Object.entries(draft).filter(([,v]) => v)), page: "1", page_size: String(pageSize) }); }}>
       <div className="leads-filter-row">

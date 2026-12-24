@@ -19,6 +19,16 @@ function mount(component: React.ReactNode, initialEntries = ["/"]) {
 beforeEach(() => { vi.clearAllMocks(); mocks.request.mockResolvedValue(["FOLLOW UP PENDING","NEXT FOLLOW UP","DISBURSE","REJECTED WITH REASON"].map((name,index)=>({id:String(index),value:name,name,color:"#FFF0C2",display_order:index,is_system:true,is_active:true}))); mocks.can.mockReturnValue(true); mocks.list.mockResolvedValue({ items: [], total: 0 }); mocks.getLookups.mockResolvedValue({ self_id: "synthetic-user", employees: [], leads: [], cases: [] }); });
 
 describe("daily operations", () => {
+  it("starts secondary badge counts after the initial record request settles", async () => {
+    let finish!: (value: {items: {id: string; customer_name: string}[]; total: number}) => void;
+    mocks.list.mockReturnValue(new Promise(resolve => { finish = resolve; }));
+    mount(<DailyOperationsPage area="follow-ups" />);
+    await waitFor(() => expect(mocks.list).toHaveBeenCalled());
+    expect(mocks.request.mock.calls.some(([url]) => String(url).includes("follow-up-counts"))).toBe(false);
+    await act(async () => finish({items: [{id: "priority", customer_name: "First useful records"}], total: 1}));
+    expect(await screen.findByText("First useful records")).toBeInTheDocument();
+    await waitFor(() => expect(mocks.request.mock.calls.some(([url]) => String(url).includes("follow-up-counts"))).toBe(true));
+  });
   it.each([
     ["FOLLOW UP PENDING", "#FFF0C2"], ["NEXT FOLLOW UP", "#DCEBFF"],
     ["DISBURSE", "#D9F5E3"], ["REJECTED WITH REASON", "#FFE0E0"],

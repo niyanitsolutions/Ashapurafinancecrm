@@ -12,12 +12,14 @@ from motor.motor_asyncio import AsyncIOMotorDatabase
 from pydantic import BaseModel, Field
 
 from app.config.database import get_database
+from app.core.exceptions import ConflictError
 from app.core.response import ApiResponse
 from app.features.access_control.permission_engine import require_permission
 from app.features.auth.models import User
 from app.features.customer.identity_name import mongo_application_name
 from app.features.leads.constants import LeadStage
 from app.features.leads.service import LeadService
+from app.utils.helpers import to_object_id
 
 router = APIRouter()
 Db = Annotated[AsyncIOMotorDatabase[Any], Depends(get_database)]
@@ -211,7 +213,8 @@ def registration_rows() -> dict[str, Any]:
 
 
 async def pipeline(
-    db: AsyncIOMotorDatabase[Any], actor: User, f: CollectionFilters
+    db: AsyncIOMotorDatabase[Any], actor: User, f: CollectionFilters, *, filter_choices: bool = False,
+    decorate: bool = True, record_ids: dict[str, list] | None = None,
 ) -> list[dict[str, Any]]:
     assigned, _ = await LeadService(db)._scope_query(
         actor, f.assigned_to, LeadStage.DOCUMENT_COLLECTION
@@ -224,11 +227,15 @@ async def pipeline(
     from app.features.leads.repository import LeadRepository
 
     match = await ApplicationRepository(db)._ownership_scope(match)
+    if record_ids is not None:
+        match["_id"] = {"$in": record_ids.get("application", [])}
     p: list[dict[str, Any]] = [{"$match": match}]
     lead_match = {"is_deleted": False, "stage": "document_collection"}
     if assigned:
         lead_match["assigned_to"] = None if assigned == "__unassigned__" else assigned
     lead_match = await LeadRepository(db)._ownership_scope(lead_match)
+    if record_ids is not None:
+        lead_match["_id"] = {"$in": record_ids.get("lead", [])}
     p += [
         {
             "$unionWith": {
@@ -282,7 +289,10 @@ async def pipeline(
         }
     ]
     if (not assigned or assigned == "__unassigned__") and await LeadService(db)._has_broad_visibility(actor):
-        p.append(registration_rows())
+        registration = registration_rows()
+        if record_ids is not None:
+            registration["$unionWith"]["pipeline"][0]["$match"]["_id"] = {"$in": record_ids.get("account", [])}
+        p.append(registration)
     from app.features.employee_transfers.placement import placement_stages
 
     p += await placement_stages(db)
@@ -324,8 +334,9 @@ async def pipeline(
     ]
     p += lookups(("customers", "customer_id", "customer"), ("users", "user_id", "account"))
     # Resolve a missing profile reference only through a unique exact user link.
-    p += [{"$lookup": {"from": "customers", "let": {"uid": "$user_id"},
+    p += [{"$lookup": {"from": "customers", "let": {"uid": "$user_id", "missing_profile": {"$eq": [{"$ifNull": ["$customer_id", None]}, None]}},
                        "pipeline": [{"$match": {"is_deleted": False, "$expr": {"$and": [
+                           "$$missing_profile",
                            {"$ne": [{"$ifNull": ["$$uid", None]}, None]},
                            {"$eq": ["$user_id", "$$uid"]}]}}}, {"$limit": 2}],
                        "as": "user_customers"}},
@@ -369,21 +380,24 @@ async def pipeline(
             }
         }
     ]
-    p += lookups(
-        ("employees", "assigned_to", "employee"),
-        ("loan_products", "product_id", "loan_product"),
-        ("referral_partners", "partner_attribution.partner_id", "referral_partner"),
-        ("insurance_products", "product_id", "insurance_product"),
-    )
+    joins = []
+    if decorate or filter_choices or f.branch_id or f.designation_id:
+        joins.append(("employees", "assigned_to", "employee"))
+    if decorate or filter_choices:
+        joins += [("loan_products", "product_id", "loan_product"), ("insurance_products", "product_id", "insurance_product")]
+    if decorate:
+        joins.append(("referral_partners", "partner_attribution.partner_id", "referral_partner"))
+    if joins:
+        p += lookups(*joins)
     p += [
-        {
+        *([{
             "$lookup": {
                 "from": "application_documents",
                 "localField": "record_id",
                 "foreignField": "application_id",
                 "as": "documents",
             }
-        },
+        }] if f.document_status else []),
         {
             "$lookup": {
                 "from": "daily_follow_ups",
@@ -394,7 +408,7 @@ async def pipeline(
         },
         {
             "$set": {
-                "documents": {
+                **({"documents": {
                     "$filter": {
                         "input": "$documents",
                         "as": "doc",
@@ -406,7 +420,7 @@ async def pipeline(
                             ]
                         },
                     }
-                },
+                }} if f.document_status else {}),
                 "followups": {
                     "$filter": {
                         "input": "$followups",
@@ -417,12 +431,14 @@ async def pipeline(
             }
         },
     ]
-    p += lookup("application_form_definitions", "form_definition_id", "schema")
+    if decorate or f.search.strip() or f.document_status == "missing":
+        p += lookup("application_form_definitions", "form_definition_id", "schema")
+    needs_assignment_history = filter_choices or bool(f.assigned_by or f.assigned_from or f.assigned_until)
     p += [
         {
             "$set": {
-                "name": {"$cond": [{"$eq": ["$record_kind", "account"]}, "Name unavailable", mongo_application_name(prefer_draft=True)]},
-                "mobile": draft_mobile(),
+                "name": {"$cond": [{"$eq": ["$record_kind", "account"]}, "Name unavailable", mongo_application_name(prefer_draft=True) if decorate or f.search.strip() else "$customer.full_name"]},
+                "mobile": draft_mobile() if decorate or f.search.strip() else {"$ifNull": ["$customer.mobile", "$account.mobile"]},
                 "account_status": {"$switch": {"branches": [{"case": {"$eq": ["$record_kind", "account"]}, "then": None}, {"case": {"$and": [{"$eq": ["$status", "draft"]}, {"$ne": [{"$ifNull": ["$record_kind", "application"]}, "lead"]}]}, "then": "draft"}], "default": "$customer.status"}},
                 "product_name": {"$ifNull": ["$loan_product.name", "$insurance_product.name"]},
                 "group_key": {
@@ -441,7 +457,10 @@ async def pipeline(
         {
             "$lookup": {
                 "from": "audit_logs",
-                "let": {"rid": "$record_id"},
+                "let": {"rid": "$record_id", "needs_history": {"$or": [
+                    {"$eq": [{"$ifNull": ["$assigned_by", None]}, None]},
+                    {"$eq": [{"$ifNull": ["$assigned_at", None]}, None]},
+                ]}},
                 "pipeline": [
                     {
                         "$match": {
@@ -452,7 +471,7 @@ async def pipeline(
                                     "crm_bulk_assigned",
                                 ]
                             },
-                            "$expr": {
+                            "$expr": {"$and": ["$$needs_history", {
                                 "$or": [
                                     {"$eq": ["$metadata.application_id", "$$rid"]},
                                     {
@@ -462,7 +481,7 @@ async def pipeline(
                                         ]
                                     },
                                 ]
-                            },
+                            }]},
                         }
                     },
                     {"$sort": {"created_at": -1, "_id": -1}},
@@ -483,27 +502,17 @@ async def pipeline(
                         {"$arrayElemAt": ["$assignment_audit.created_at", 0]},
                     ]
                 },
-                "name": {
-                    "$cond": [
-                        {
-                            "$and": [
-                                {"$eq": ["$record_kind", "lead"]},
-                                {"$eq": ["$name", "Name unavailable"]},
-                            ]
-                        },
-                        {"$ifNull": ["$lead.full_name", "$name"]},
-                        "$name",
-                    ]
-                },
             }
         },
-    ]
-    p += lookups(
-        ("lead_sources", "lead.source_id", "source"),
-        ("branches", "employee.branch_id", "branch"),
-        ("designations", "employee.designation_id", "designation"),
-        ("users", "assigned_by", "assigner_user"),
-    )
+    ] if needs_assignment_history else []
+    source_join = lookup("lead_sources", "lead.source_id", "source") if decorate or filter_choices else [{"$set": {}}]
+    source_join[0]["$set"]["name"] = {"$cond": [
+        {"$and": [{"$eq": ["$record_kind", "lead"]}, {"$eq": ["$name", "Name unavailable"]}]},
+        {"$ifNull": ["$lead.full_name", "$name"]}, "$name",
+    ]}
+    p += source_join
+    if filter_choices:
+        p += lookups(("branches", "employee.branch_id", "branch"), ("users", "assigned_by", "assigner_user"))
     p += [
         {
             "$lookup": {
@@ -513,7 +522,7 @@ async def pipeline(
                 "as": "assigner_employee",
             }
         }
-    ]
+    ] if filter_choices else []
     criteria: dict[str, Any] = {"followups.history.source": {"$ne": "document_collection_moved"}}
     mapping = {
         "product_id": "product_id",
@@ -633,7 +642,10 @@ async def grouped(
     page_size: int = Query(200, ge=1, le=200),
     group_key: str | None = Query(None, max_length=80),
 ) -> ApiResponse[dict[str, Any]]:
-    p = await pipeline(db, actor, filters)
+    # Eligibility, search and grouping still examine the entire permitted cohort.
+    # Display-only joins are hydrated only for the selected page, never used to
+    # limit search or change customer/application counts.
+    p = await pipeline(db, actor, filters, decorate=False)
     if group_key:
         p += [
             {"$match": {"group_key": group_key}},
@@ -727,9 +739,37 @@ async def grouped(
         ]
     rows = await db.applications.aggregate(p, allowDiskUse=True).to_list(1)
     data = rows[0] if rows else {"items": [], "count": []}
+    page_details = [item if group_key else item.get("primary") for item in data["items"]]
+    page_details = [row for row in page_details if row and row.get("id")]
+    ids = {kind: [to_object_id(row["id"]) for row in page_details if (row.get("record_kind") or "application") == kind]
+           for kind in ("application", "lead", "account")}
+    if page_details:
+        detailed = await pipeline(db, actor, filters, record_ids=ids)
+        if group_key:
+            formatter = p[-1]["$facet"]["items"][-1]["$project"]
+            detailed.append({"$project": formatter})
+        else:
+            formatter = next(stage["$group"]["primary"]["$first"] for stage in p if "$group" in stage)
+            detailed.append({"$project": {"_id": 0, "primary": formatter}})
+        hydrated = await db.applications.aggregate(detailed, allowDiskUse=True).to_list(len(page_details))
+        hydrated = [row if group_key else row["primary"] for row in hydrated]
+
+        def detail_key(row):
+            return row.get("record_kind") or "application", row["id"]
+
+        by_id = {detail_key(row): row for row in hydrated if row}
+        if set(by_id) != {detail_key(row) for row in page_details}:
+            raise ConflictError("Records changed while loading. Refresh the page and retry.")
+        if group_key:
+            data["items"] = [by_id[detail_key(row)] for row in data["items"]]
+        else:
+            for item in data["items"]:
+                if item.get("primary"):
+                    item["primary"] = by_id[detail_key(item["primary"])]
+                    item["name"] = item["primary"].get("customer_name")
+                    item["mobile"] = item["primary"].get("mobile")
     from app.features.customer.ownership_reads import OwnershipReadBatch
     from app.shared.bounded_reads import selected
-    from app.utils.helpers import to_object_id
 
     details = [item if group_key else item.get("primary") for item in data["items"]]
     details = [row for row in details if row and row.get("id") and row.get("record_kind") != "account"]
@@ -763,7 +803,7 @@ async def grouped(
 
 @router.get("/document-collection/filter-options")
 async def filter_options(db: Db, actor: Actor) -> ApiResponse[dict[str, Any]]:
-    p = await pipeline(db, actor, CollectionFilters())
+    p = await pipeline(db, actor, CollectionFilters(), filter_choices=True, decorate=False)
     dimensions = {
         "product_id": ("$product_id", "$product_name"),
         "assigned_to": ("$assigned_to", "$employee.display_name"),
