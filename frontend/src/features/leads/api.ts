@@ -176,13 +176,13 @@ function toQuery(params: LeadListParams): string {
   return qs ? `?${qs}` : "";
 }
 
-export async function listLeads(params: LeadListParams): Promise<PaginatedResponse<LeadListItem>> {
-  const envelope = await apiRequestRaw<LeadListItem[]>(`/leads${toQuery(params)}`);
+export async function listLeads(params: LeadListParams, signal?: AbortSignal): Promise<PaginatedResponse<LeadListItem>> {
+  const envelope = await apiRequestRaw<LeadListItem[]>(`/leads${toQuery(params)}`, { signal });
   return { data: envelope.data ?? [], pagination: envelope.meta?.pagination ?? null };
 }
 
-export function getLeadCounts() {
-  return apiRequest<LeadCounts>("/leads/counts");
+export function getLeadCounts(signal?: AbortSignal) {
+  return apiRequest<LeadCounts>("/leads/counts", {signal});
 }
 
 export function getLead(leadId: string) {

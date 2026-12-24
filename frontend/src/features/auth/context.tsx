@@ -62,6 +62,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   }, []);
 
   const setSession: AuthContextValue["setSession"] = ({ accessToken, refreshToken, role, userId, mustChangePassword }) => {
+    window.dispatchEvent(new Event("afs-session-changed"));
     setClientAccessToken(accessToken);
     localStorage.setItem(REFRESH_TOKEN_STORAGE_KEY, refreshToken);
     setState({ accessToken, role, userId, mustChangePassword });
@@ -72,6 +73,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   };
 
   const clearSession = () => {
+    window.dispatchEvent(new Event("afs-session-changed"));
     setClientAccessToken(null);
     localStorage.removeItem(REFRESH_TOKEN_STORAGE_KEY);
     setState(EMPTY_STATE);

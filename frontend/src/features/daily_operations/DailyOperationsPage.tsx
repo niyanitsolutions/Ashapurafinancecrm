@@ -1,3 +1,4 @@
+import { recordPagePolicy, invalidateRecordPages } from "@/shared/recordCache";
 import { CompactText } from "@/components/tables/CompactText";
 import { useDebouncedValue } from "@/shared/useDebouncedValue";
 import "./management-ui.css";
@@ -71,7 +72,7 @@ export function DailyOperationsPage({ area, rejectedView = false }: { area: Area
   const textFilters = JSON.stringify(["search", "employee_name", "bank", "loan_type", ...(area === "progress" ? ["status"] : [])].map(key => filters[key] ?? ""));
   const settledTextFilters = useDebouncedValue(textFilters);
   const textFiltersPending = settledTextFilters !== textFilters;
-  const query = useQuery({ queryKey: ["daily-operations", userId, area, params.toString()], queryFn: ({ signal }) => listRecords(area, params.toString(), signal), enabled: !loading && allowed && !textFiltersPending, refetchInterval: area === "sessions" || area === "follow-ups" ? 30000 : false });
+  const query = useQuery({ ...recordPagePolicy, queryKey: ["daily-operations", userId, area, params.toString()], queryFn: ({ signal }) => listRecords(area, params.toString(), signal), enabled: !loading && allowed && !textFiltersPending, refetchInterval: 30000 });
   const badgeParams = new URLSearchParams(Object.entries(filters).filter(([key,value]) => !!value && key !== "workflow")).toString();
   // Let the initial records settle before starting the full-cohort badge query.
   const badges = useQuery({queryKey:["daily-operations","follow-up-counts",userId,badgeParams],queryFn:()=>apiRequest<Record<string,number>>(`${base}/follow-up-counts?${badgeParams}`),enabled:area==="follow-ups"&&!rejectedView&&!loading&&allowed&&!textFiltersPending&&!query.isPending,refetchInterval:30000});
@@ -102,7 +103,7 @@ export function DailyOperationsPage({ area, rejectedView = false }: { area: Area
     next.delete("page"); pendingParams.current = next; setSearchParams(next, { replace: true });
   }
   const filterField = (key: string, label: string, type = "text") => <FormField label={label} type={type} value={filters[key] ?? ""} onChange={event => filter(key, event.target.value)} />;
-  const refresh = () => { void client.invalidateQueries({ queryKey: ["daily-operations"] }); void client.invalidateQueries({ queryKey: ["daily-disbursement-summary"] }); void client.invalidateQueries({ queryKey: ["application-disbursement"] }); };
+  const refresh = () => invalidateRecordPages(client);
   useEffect(() => {const changed=()=>{void client.invalidateQueries({queryKey:["daily-operations"]});};window.addEventListener("afs-work-transfer-changed",changed);return()=>window.removeEventListener("afs-work-transfer-changed",changed);},[client]);
   async function inspect(row: Row, edit: boolean) {
     setError(null);
@@ -165,7 +166,7 @@ export function DailyOperationsPage({ area, rejectedView = false }: { area: Area
         </div></details>
       </div>
       {area === "progress" && <label className="mb-3 flex gap-2 text-sm text-textSecondary"><input type="checkbox" checked={extraColumns} onChange={event => setExtraColumns(event.target.checked)} />Show login and disbursement details</label>}
-      {query.isLoading || textFiltersPending || loading ? <p role="status">Loading records…</p> : query.isError ? <Button variant="secondary" onClick={() => void query.refetch()}>Retry</Button> : <>
+      {query.isLoading || textFiltersPending || loading ? <p role="status">Loading records…</p> : query.isError && !query.data ? <Button variant="secondary" onClick={() => void query.refetch()}>Retry</Button> : <>
         <TableContainer><Table aria-label={`${areas[area]} records`}><TableHead><TableHeadRow>{isOwner && area === "follow-ups" && <Th><input type="checkbox" aria-label="Select Customers on this page" checked={!!query.data?.items.some(row => assignmentKey(row)) && query.data.items.filter(row => assignmentKey(row)).every(row => selectedCustomers.includes(assignmentKey(row)!))} onChange={event => setSelectedCustomers(event.target.checked ? [...new Set((query.data?.items ?? []).filter(row => assignmentKey(row)).map(row => assignmentKey(row)!))] : [])} /></Th>}{visibleColumns.map(([key, label]) => <Th key={key}>{label}</Th>)}<Th className="sticky right-0 bg-card">Actions</Th></TableHeadRow></TableHead><TableBody>
           {!query.data?.items.length ? <TableRow><Td colSpan={visibleColumns.length + 1 + (isOwner && area === "follow-ups" ? 1 : 0)}><div className="py-8 text-center text-textSecondary">No records match these filters.{area !== "sessions" && " Use Add record to enter your first row."}</div></Td></TableRow> : query.data.items.map(row => <TableRow key={row.id} style={area === "follow-ups" ? statusRowStyle(text(row.status),statuses.data??[]) : undefined} className={area === "follow-ups" ? "[&>td]:!bg-inherit hover:brightness-95 focus-within:outline focus-within:outline-2 focus-within:outline-current" : ""}>
             {isOwner && area === "follow-ups" && <Td>{Boolean(assignmentKey(row)) && <input type="checkbox" aria-label={`Select ${text(row.customer_name)}`} checked={selectedCustomers.includes(assignmentKey(row)!)} onChange={event => setSelectedCustomers(current => event.target.checked ? [...new Set([...current, assignmentKey(row)!])] : current.filter(id => id !== assignmentKey(row)))} />}</Td>}
@@ -194,7 +195,7 @@ export function DailyOperationsPage({ area, rejectedView = false }: { area: Area
         {editing.application_id ? <Link className="text-primary underline" to={`/applications/${String(editing.application_id)}`}>Original application</Link> : null}
         <span>Linked workspace · business status changes remain in the original record.</span>
       </p>}
-      {editing !== undefined && <RecordForm initialIdentity={editing ? undefined : standaloneIdentity} key={editing?.id ?? "new"} area={area} record={editing ?? undefined} onCancel={() => setEditing(undefined)} onSaved={() => { setEditing(undefined); setNotice("Record saved."); refresh(); }} />}
+      {editing !== undefined && <RecordForm initialIdentity={editing ? undefined : standaloneIdentity} key={editing?.id ?? "new"} area={area} record={editing ?? undefined} onCancel={() => setEditing(undefined)} onSaved={async () => { await refresh(); setEditing(undefined); setNotice("Record saved."); }} />}
       {area === "follow-ups" && editing?.application_id && can("customer:customers","view") ? <section className="mt-6 border-t border-border pt-4"><h2 className="mb-3 font-semibold">Linked application details and documents</h2><StaffApplicationDetailsPage workspaceAction={false} applicationIdOverride={String(editing.application_id)}/></section> : null}
     </Modal>
     <Modal open={!!history} title="Record history" onClose={() => setHistory(null)} size="lg">

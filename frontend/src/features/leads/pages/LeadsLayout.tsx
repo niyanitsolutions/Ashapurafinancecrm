@@ -1,8 +1,10 @@
-import { useEffect, useState } from "react";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { useAuth } from "@/features/auth/useAuth";
+import { recordPagePolicy, invalidateRecordPages } from "@/shared/recordCache";
 import { Outlet } from "react-router-dom";
 import { ModuleTabs } from "@/components/layout/ModuleTabs";
 import { usePermissions } from "@/features/access_control/usePermissions";
-import { getLeadCounts, type LeadCounts } from "@/features/leads/api";
+import { getLeadCounts } from "@/features/leads/api";
 import { getLoanCaseCounts } from "@/features/loan_management/api";
 
 // 5-tab Leads pipeline (decision 125, Leads workflow redesign Phase 1) — replaces the
@@ -24,32 +26,16 @@ export function LeadsLayout() {
   // permission) — only their tabs live here. Gated on the same
   // loan_management:applications:view permission the underlying API already enforces.
   const canViewLoanCases = can("loan_management:applications", "view");
-  const [counts, setCounts] = useState<LeadCounts | null>(null);
-  const [topUpCount, setTopUpCount] = useState<number | undefined>(undefined);
-  const [reEligibleCount, setReEligibleCount] = useState<number | undefined>(undefined);
-
-  const loadCounts = () => {
-    getLeadCounts()
-      .then(setCounts)
-      .catch(() => undefined);
-    if (canViewLoanCases) {
-      // Reuses Loan Management's own existing counts endpoint verbatim for these two
-      // badges — no change to Leads' own counts endpoint/business logic.
-      getLoanCaseCounts()
-        .then((c) => {
-          setTopUpCount(c.top_up_eligible);
-          setReEligibleCount(c.re_eligible);
-        })
-        .catch(() => undefined);
-    }
-  };
-
-  useEffect(() => {
-    loadCounts();
-    const interval = window.setInterval(loadCounts, COUNT_POLL_INTERVAL_MS);
-    return () => window.clearInterval(interval);
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [canViewLoanCases]);
+  const {userId, role} = useAuth();
+  const cache=useQueryClient();
+  const leadCounts=useQuery({...recordPagePolicy,refetchInterval:COUNT_POLL_INTERVAL_MS,
+    queryKey:["crm-records",userId,role,"lead-counts"],queryFn:({signal})=>getLeadCounts(signal)});
+  const loanCounts=useQuery({...recordPagePolicy,refetchInterval:COUNT_POLL_INTERVAL_MS,
+    queryKey:["crm-records",userId,role,"loan-lead-counts"],queryFn:getLoanCaseCounts,enabled:canViewLoanCases});
+  const counts=leadCounts.data;
+  const topUpCount=loanCounts.data?.top_up_eligible;
+  const reEligibleCount=loanCounts.data?.re_eligible;
+  const loadCounts=()=>{void invalidateRecordPages(cache);};
 
   const tabs = [
     { label: "Fresh Leads", to: "/leads", matchKey: "leads", exact: true, count: counts?.fresh },

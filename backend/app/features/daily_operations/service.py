@@ -383,7 +383,9 @@ class DailyOperationsService:
             from app.features.daily_operations.reeligible import is_reeligible
 
             eligible = is_reeligible(data["status"], data.get("status_label"))
-            if eligible and not payload.reeligible_date:
+            if eligible and not payload.remarks:
+                raise ValidationError("Remarks are required for Re-Eligible status.")
+            if eligible and payload.reeligible_period != "no" and not payload.reeligible_date:
                 raise ValidationError("Re-Eligible Date is required for Re-Eligible status.")
             if not eligible and old and not payload.reeligible_date:
                 data["reeligible_date"] = old.get("reeligible_date")
@@ -394,7 +396,7 @@ class DailyOperationsService:
             )
             data["reeligible_state"] = (
                 ((old or {}).get("reeligible_state", "waiting") if unchanged else "waiting")
-                if eligible
+                if eligible and payload.reeligible_period != "no"
                 else "inactive"
             )
 

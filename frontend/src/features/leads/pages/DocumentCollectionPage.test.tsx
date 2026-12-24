@@ -1,4 +1,8 @@
-import { act, render, screen, waitFor, fireEvent, within } from "@testing-library/react";
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import type { ReactElement } from "react";
+const render = (element: ReactElement) => testingRender(<QueryClientProvider client={new QueryClient({defaultOptions:{queries:{retry:false}}})}>{element}</QueryClientProvider>);
+vi.mock("@/features/auth/useAuth", () => ({useAuth:()=>({userId:"isolated-cache-user",role:"owner"})}));
+import { act, render as testingRender, screen, waitFor, fireEvent, within } from "@testing-library/react";
 import { MemoryRouter, useLocation } from "react-router-dom";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { DocumentCollectionPage } from "./DocumentCollectionPage";
@@ -104,7 +108,7 @@ it("ignores an older request that finishes after the current search",async()=>{
  vi.useFakeTimers();let finishOld!:(value:unknown)=>void;
  request.mockImplementation((url:string)=>url.includes("search=old")?new Promise(resolve=>{finishOld=resolve;}):Promise.resolve(url.includes("search=new")?{items:[{...groupRow,name:"Newest result"}],total:1}:fixture(url)));
  render(<MemoryRouter><DocumentCollectionPage/></MemoryRouter>);await act(async()=>{});fireEvent.change(screen.getByRole("searchbox"),{target:{value:"old"}});await act(async()=>{await vi.advanceTimersByTimeAsync(351);});fireEvent.change(screen.getByRole("searchbox"),{target:{value:"new"}});await act(async()=>{await vi.advanceTimersByTimeAsync(351);});
- expect(screen.getByText("Newest result")).toBeInTheDocument();await act(async()=>{finishOld({items:[{...groupRow,name:"Stale result"}],total:1});});expect(screen.queryByText("Stale result")).not.toBeInTheDocument();expect(screen.getByText("Newest result")).toBeInTheDocument();
+ await act(async()=>{await vi.advanceTimersByTimeAsync(1);});expect(screen.getByText("Newest result")).toBeInTheDocument();await act(async()=>{finishOld({items:[{...groupRow,name:"Stale result"}],total:1});});expect(screen.queryByText("Stale result")).not.toBeInTheDocument();expect(screen.getByText("Newest result")).toBeInTheDocument();
 });
 
 it("shows direct actions for a single application and no duplicate headings for expanded groups",async()=>{

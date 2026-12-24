@@ -189,3 +189,54 @@ it("reports unavailable counts without inventing zero badges",async()=>{
  expect(screen.getByLabelText("normal count")).toHaveTextContent("!");
  expect(screen.getByRole("button",{name:"Retry counts"})).toBeEnabled();
 });
+
+it("calculates each Re-Eligible preset, preserves Custom, clears No, and persists only a confirmed save", async () => {
+  vi.useFakeTimers({toFake:["Date"]}); vi.setSystemTime(new Date(2026,11,24,12));
+  try {
+    mocks.request.mockResolvedValue([{id:"re",value:"Re-Eligible",name:"Re-Eligible",is_active:true}]);
+    mocks.save.mockResolvedValue({id:"record",version:2});
+    const saved = vi.fn();
+    mount(<RecordForm area="follow-ups" record={{id:"record",version:1,date:"2026-12-24",remarks_date:"2026-12-24",status:"Re-Eligible",bank:"Synthetic Bank",customer_name:"Synthetic",customer_number:"9000000000",remarks:"",reeligible_date:"2027-01-01"}} onSaved={saved} onCancel={()=>{}} />);
+    await screen.findByRole("option", {name:"Re-Eligible"});
+    const period=screen.getByLabelText("Re-Eligible duration");
+    const getDate=()=>screen.getByLabelText("Re-Eligible Date");
+    for(const [value,expected] of [["3","2027-03-24"],["6","2027-06-22"],["9","2027-09-20"],["12","2027-12-24"]]) {
+      fireEvent.change(period,{target:{value}}); expect(getDate()).toHaveValue(expected.split("-").reverse().join("/")); expect(getDate()).toBeDisabled();
+    }
+    fireEvent.change(period,{target:{value:"custom"}}); expect(getDate()).not.toBeDisabled();
+    fireEvent.change(getDate(),{target:{value:"29/02/2028"}});
+    fireEvent.change(period,{target:{value:"custom"}}); expect(getDate()).toHaveValue("29/02/2028");
+    fireEvent.change(getDate(),{target:{value:"31/02/2027"}});
+    fireEvent.change(period,{target:{value:"no"}}); expect(getDate()).toHaveValue("");
+    fireEvent.change(period,{target:{value:"9"}}); expect(getDate()).toHaveValue("20/09/2027");
+    fireEvent.submit(screen.getByRole("button",{name:"Save changes"}).closest("form")!);
+    expect(await screen.findByText("Remarks are required for Re-Eligible status.")).toBeInTheDocument();
+    expect(mocks.save).not.toHaveBeenCalled();
+    fireEvent.change(screen.getByLabelText("Today's case status / remarks"),{target:{value:"Review eligibility later"}});
+    mocks.save.mockRejectedValueOnce(new Error("Save unavailable"));
+    fireEvent.submit(screen.getByRole("button",{name:"Save changes"}).closest("form")!);
+    await screen.findByText("Save unavailable"); expect(saved).not.toHaveBeenCalled(); expect(getDate()).toHaveValue("20/09/2027");
+    fireEvent.submit(screen.getByRole("button",{name:"Save changes"}).closest("form")!);
+    await waitFor(()=>expect(saved).toHaveBeenCalledTimes(1));
+    expect(mocks.save).toHaveBeenLastCalledWith("follow-ups",expect.objectContaining({reeligible_period:"9",reeligible_date:"2027-09-20",remarks:"Review eligibility later"}),"record");
+  } finally { vi.useRealTimers(); }
+});
+
+it("refetches the authoritative saved row before closing, preserving the active filter and page",async()=>{
+  const original={id:"saved-row",version:1,date:"2026-12-23",remarks_date:"2026-12-23",due_date:"2026-12-23",status:"NEXT FOLLOW UP",customer_name:"Visible Customer",customer_number:"9000000000",bank:"Synthetic Bank",remarks:"Before"};
+  mocks.list.mockResolvedValue({items:[original],total:250});
+  mocks.request.mockImplementation((path:string)=>Promise.resolve(path.endsWith("/saved-row")?original:[]));
+  mocks.save.mockImplementation(async()=>{mocks.list.mockResolvedValue({items:[{...original,version:2,due_date:"2026-12-25",remarks:"After saved"}],total:250});return {...original,version:2,due_date:"2026-12-25",remarks:"After saved"};});
+  mount(<DailyOperationsPage area="follow-ups"/>,["/?page=2&search=Visible"]);
+  await screen.findByText("Visible Customer");
+  fireEvent.click(screen.getByRole("button",{name:"Edit"}));
+  const dialog=await screen.findByRole("dialog");
+  fireEvent.change(within(dialog).getByLabelText("Next follow-up date"),{target:{value:"25/12/2026"}});
+  fireEvent.change(within(dialog).getByLabelText("Today's case status / remarks"),{target:{value:"After saved"}});
+  fireEvent.submit(within(dialog).getByRole("button",{name:"Save changes"}).closest("form")!);
+  await waitFor(()=>expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
+  expect(screen.getByText("25/12/2026")).toBeInTheDocument();
+  expect(screen.getByText("After saved")).toBeInTheDocument();
+  expect(mocks.list).toHaveBeenLastCalledWith("follow-ups",expect.stringMatching(/page=2/),expect.any(AbortSignal));
+  expect(mocks.list.mock.lastCall?.[1]).toContain("search=Visible");
+});

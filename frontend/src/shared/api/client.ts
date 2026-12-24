@@ -153,6 +153,9 @@ export async function apiRequestRaw<T>(path: string, init: RequestInit = {}, _is
     throw new ApiError(body.error?.code ?? `http_${response.status}`, body.error?.message ?? "Request failed", body.error?.details);
   }
 
+  if (init.method && !["GET", "HEAD"].includes(init.method.toUpperCase()) && /^\/(leads|customer|customers|daily-operations|bin)(\/|$)/.test(path) && !/preview|export|lookups|eligibility/.test(path)) {
+    window.dispatchEvent(new Event("afs-records-changed"));
+  }
   return body;
 }
 

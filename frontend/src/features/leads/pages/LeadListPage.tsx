@@ -1,3 +1,6 @@
+import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { useAuth } from "@/features/auth/useAuth";
+import { recordPagePolicy, invalidateRecordPages } from "@/shared/recordCache";
 import { CompactText } from "@/components/tables/CompactText";
 import "@/features/daily_operations/management-ui.css";
 import { WhatsAppAction } from "@/components/buttons/WhatsAppAction";
@@ -38,13 +41,9 @@ import { followUpTone, formatISTDate, formatISTDateTime, formatISTTime } from "@
 import { Icon } from "@/theme/icons";
 import "./leads-reference.css";
 
-// Leads (including Meta Lead Ads, which arrive via a server-side webhook the browser
-// has no way to be pushed by) must appear without the user pressing refresh. This
-// project has no WebSocket/SSE infrastructure anywhere yet (see DashboardPage's own
-// `refreshIntervalMs`/`setInterval` widget-refresh for the established precedent) — a
-// short poll on the first page is the same "reuse existing architecture" tradeoff,
-// scoped to the fastest end of a deliberately-chosen 10-15s range rather than a full new
-// realtime transport for a single-tenant, low-volume-webhook CRM.
+// Server-side captures need controlled polling because this application has no
+// record-change push transport. React Query keeps each filter/page scope separate,
+// deduplicates requests and pauses polling while the document is hidden.
 const POLL_INTERVAL_MS = 15_000;
 
 export type LeadTab = "fresh" | "my" | "document_collection" | "rejected" | "assigned";
@@ -162,15 +161,15 @@ function UngroupedLeadListPage({ tab }: { tab: LeadTab }) {
     refreshCounts();
   });
   const clearDeleteSelection = del.clear;
-  const [items, setItems] = useState<LeadListItem[]>([]);
-  const [total, setTotal] = useState(0);
+
+
   const [page, setPage] = useState(1);
   const [pageSize, setPageSize] = useState(10);
   const [search, setSearch] = useState("");
   const [productCategory, setProductCategory] = useState("");
   const [sourceId, setSourceId] = useState("");
   const [sources, setSources] = useState<NamedMasterData[]>([]);
-  const [isLoading, setIsLoading] = useState(true);
+
   const [error, setError] = useState<string | null>(null);
   const [linkModalLead, setLinkModalLead] = useState<LeadListItem | null>(null);
   const [followUpLead, setFollowUpLead] = useState<LeadListItem | null>(null);
@@ -215,52 +214,22 @@ function UngroupedLeadListPage({ tab }: { tab: LeadTab }) {
 
   const hasFilters = Boolean(search || productCategory || sourceId);
 
-  const load = (opts: { silent?: boolean } = {}) => {
-    if (!opts.silent) setIsLoading(true);
-    listLeads({
-      page,
-      page_size: pageSize,
-      search: search || undefined,
-      product_category: productCategory || undefined,
-      source_id: sourceId || undefined,
-      ...TAB_QUERY[tab],
-    })
-      .then((res) => {
-        const nextTotal = res.pagination?.total ?? res.data.length;
-        // Deleting the last row on a page can leave the current page out of range —
-        // snap back to the last valid page (the deps-driven effect refetches).
-        const lastPage = Math.max(1, Math.ceil(nextTotal / pageSize));
-        if (page > lastPage) {
-          setPage(lastPage);
-          return;
-        }
-        setItems(res.data);
-        setTotal(nextTotal);
-      })
-      .catch((err) => {
-        // A poll tick failing (a momentary network blip) shouldn't blow away an
-        // already-visible, still-valid list with an error banner — only the initial,
-        // user-visible load surfaces a failure.
-        if (!opts.silent) setError(getErrorMessage(err));
-      })
-      .finally(() => {
-        if (!opts.silent) setIsLoading(false);
-      });
-  };
-
-  useEffect(load, [page, pageSize, search, productCategory, sourceId, tab, reloadKey]);
-
-  // New leads (Meta Lead Ads webhooks land server-side, with nothing to push the
-  // browser) must appear without a manual refresh — silently re-fetch the current view
-  // in the background. Only polls the first, unfiltered page: a poll tick re-running
-  // for whatever page/search/filter the user has open would otherwise yank them back to
-  // page 1 results while they're mid-review of an older page.
+  const { userId, role } = useAuth();
+  const cache = useQueryClient();
+  const leadParams = { page, page_size: pageSize, search: search || undefined,
+    product_category: productCategory || undefined, source_id: sourceId || undefined, ...TAB_QUERY[tab] };
+  const records = useQuery({ ...recordPagePolicy, queryKey: ["crm-records", userId, role, "leads", tab, leadParams],
+    queryFn: ({ signal }) => listLeads(leadParams, signal), refetchInterval: POLL_INTERVAL_MS });
+  const items = records.data?.data ?? [];
+  const total = records.data?.pagination?.total ?? items.length;
+  const isLoading = records.isPending;
   useEffect(() => {
-    if (page !== 1 || hasFilters) return;
-    const interval = window.setInterval(() => load({ silent: true }), POLL_INTERVAL_MS);
-    return () => window.clearInterval(interval);
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [page, pageSize, search, productCategory, sourceId, tab]);
+    if (!records.data) return;
+    const lastPage = Math.max(1, Math.ceil(total / pageSize));
+    if (page > lastPage) setPage(lastPage);
+  }, [records.data, total, page, pageSize]);
+  useEffect(() => { if (reloadKey) void invalidateRecordPages(cache); }, [reloadKey, cache]);
+  const load = () => { void invalidateRecordPages(cache); };
 
   const clearFilters = () => {
     setSearch("");
@@ -278,7 +247,7 @@ function UngroupedLeadListPage({ tab }: { tab: LeadTab }) {
   const selectAllIds = items.filter(row => canBulkAssign ? tab === "fresh" || Boolean(row.application_id) : !row.is_lead_less).map(row => row.id);
 
   const refreshAfterAction = () => {
-    load({ silent: true });
+    load();
     refreshCounts();
   };
 
@@ -301,7 +270,7 @@ function UngroupedLeadListPage({ tab }: { tab: LeadTab }) {
         refreshAfterAction();
       }} />}
       <div className="leads-page-content p-6">
-        <ErrorBanner message={error} />
+        <ErrorBanner message={error || (records.error ? getErrorMessage(records.error) : null)} />
         <ErrorBanner message={del.error} />
         {del.bulkBar}
         {canBulkAssign && selectedRecordIds.length > 0 && <div className="mb-4 flex flex-wrap items-center gap-3 rounded-xl border border-primary/20 bg-primary/5 p-3 text-sm">

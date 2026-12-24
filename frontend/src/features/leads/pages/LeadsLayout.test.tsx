@@ -1,4 +1,8 @@
-import { render, screen, waitFor } from "@testing-library/react";
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import type { ReactElement } from "react";
+const render=(element:ReactElement)=>testingRender(<QueryClientProvider client={new QueryClient({defaultOptions:{queries:{retry:false}}})}>{element}</QueryClientProvider>);
+vi.mock("@/features/auth/useAuth",()=>({useAuth:()=>({userId:"isolated-counts-user",role:"employee"})}));
+import { render as testingRender, screen, waitFor } from "@testing-library/react";
 import { MemoryRouter, Route, Routes } from "react-router-dom";
 import { describe, expect, it, vi } from "vitest";
 import { LeadsLayout } from "./LeadsLayout";

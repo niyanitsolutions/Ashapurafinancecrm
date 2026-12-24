@@ -267,6 +267,7 @@ async def validate_row(
 
         if (
             is_reeligible(model.status, status_value.get("status_label"))
+            and model.reeligible_period != "no"
             and not model.reeligible_date
         ):
             raise ValidationError("Re-Eligible Date is required for Re-Eligible status.")

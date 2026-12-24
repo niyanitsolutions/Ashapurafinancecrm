@@ -184,11 +184,11 @@ export function PinAuthPanel({ returnTo, onLegacy }: {
               value={confirm} onChange={e => setConfirm(e.target.value)} />
           )}
           {mode === "login" && <button type="button" className="login-forgot text-primary" disabled={busy} onClick={() => start("FORGOT_PIN")}>Forgot PIN</button>}
-          <div className="login-primary-actions"><SubmitButton aria-label={mode === "login" ? "Log in" : undefined} isSubmitting={busy} disabled={mode === "verify" && now >= expiresAt}>
+          <div className="login-primary-actions">{mode === "login" && <Link aria-label="Create New Account" className="login-register" to={registrationPath}>Register <span aria-hidden="true">→</span></Link>}<SubmitButton aria-label={mode === "login" ? "Log in" : undefined} isSubmitting={busy} disabled={mode === "verify" && now >= expiresAt}>
             {mode === "login" ? "Login" : mode === "start" ? "Send verification code"
               : mode === "verify" ? "Verify OTP" : "Save PIN"}
           </SubmitButton>
-          {mode === "login" && <Link aria-label="Create New Account" className="login-register" to={registrationPath}>Register <span aria-hidden="true">→</span></Link>}</div>
+          </div>
         </form>
       )}
       {mode !== "login" && mode !== "success" && (

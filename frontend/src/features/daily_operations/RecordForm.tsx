@@ -1,3 +1,4 @@
+import { reeligibleDate, reeligiblePeriods } from "./reeligibleDates";
 import { CommentHistory } from "./CommentHistory";
 import { eligibilityPreview } from "./topupDates";
 import {useStatusOptions} from "./statusOptions";
@@ -22,7 +23,7 @@ import { base, businessTime, followStatuses, getLookups, issueStatuses, saveReco
 const dateValue = (value: unknown) => value ? /^\d{4}-\d{2}-\d{2}$/.test(String(value)) ? String(value) : istDateKey(String(value)) : "";
 
 export function RecordForm({ area, record, onSaved, onCancel, onSavingChange, initialIdentity, transferId }: {
-  transferId?: string; area: Area; record?: Row; initialIdentity?:Record<string,string>; onSaved: () => void; onCancel: () => void; onSavingChange?: (saving:boolean)=>void;
+  transferId?: string; area: Area; record?: Row; initialIdentity?:Record<string,string>; onSaved: () => void | Promise<void>; onCancel: () => void; onSavingChange?: (saving:boolean)=>void;
 }) {
   const { userId } = useAuth();
   const { isOwner } = usePermissions();
@@ -64,7 +65,7 @@ export function RecordForm({ area, record, onSaved, onCancel, onSavingChange, in
     ...(key === "date" && old.remarks_date === old.date ? { remarks_date: value } : {}),
   }));
   const field = (key: string, label: string, required = false, type = "text", disabled = false) => (
-    <FormField key={key} label={label} type={type} required={required} disabled={disabled} error={fieldErrors[key]}
+    <FormField key={key === "reeligible_date" ? `${key}:${values.reeligible_period || "custom"}` : key} label={label} type={type} required={required} disabled={disabled} error={fieldErrors[key]}
       value={values[key] ?? ""} maxLength={1000} min={type === "number" ? 0 : key === "due_date" ? values.date : undefined}
       step={type === "number" ? "0.01" : undefined} onChange={event => change(key, event.target.value)} />
   );
@@ -95,12 +96,14 @@ export function RecordForm({ area, record, onSaved, onCancel, onSavingChange, in
             status: values.status, resolution_notes: values.status === "RESOLVED" ? values.resolution_notes : "" };
         } else if (area === "follow-ups") {
           if(!banks.length)throw new Error("Select at least one Bank / NBFC.");
-          if(reeligible && !values.reeligible_date)throw new Error("Re-Eligible Date is required.");
+          if(reeligible && values.reeligible_period !== "no" && !values.reeligible_date)throw new Error("Re-Eligible Date is required.");
+          if (reeligible && !values.remarks?.trim()) throw new Error("Remarks are required for Re-Eligible status.");
           if (rejected && !values.rejection_reason?.trim()) throw new Error("Rejection reason is required.");
           payload = { ...payload, banks,
             customer_name: values.customer_name ?? "", customer_number: values.customer_number ?? "",
             loan_type: values.loan_type ?? "", status: values.status,
             reeligible_date: values.reeligible_date || null,
+            reeligible_period: reeligible ? values.reeligible_period || "custom" : null,
             remarks: values.remarks ?? "", remarks_date: values.remarks_date || values.date,
             next_action: values.next_action || values.remarks || "Follow up with customer",
             due_date: showFollowUpDate ? values.due_date || values.date : null,
@@ -144,7 +147,7 @@ export function RecordForm({ area, record, onSaved, onCancel, onSavingChange, in
         if (transferId) await apiRequest(`/leads/employee-transfers/${transferId}/follow-up`, {method:"PUT",body:JSON.stringify({...payload,request_key:submissionKey})});
         else await saveRecord(area, payload, record?.id);
       }
-      onSaved();
+      await onSaved();
     } catch (err) { setError(err instanceof Error ? err.message : "Unable to save this row."); }
     finally { savingLock.current = false; setSaving(false);onSavingChange?.(false); }
   }
@@ -189,10 +192,13 @@ export function RecordForm({ area, record, onSaved, onCancel, onSavingChange, in
       </> : <>
       {crmProgress && <p className="mb-3 text-sm text-textSecondary">Edit the daily update here. Official approvals and amounts stay in Loan Management.</p>}
         {area === "follow-ups" ? <>
-          <TextareaField label="Today's case status / remarks" rows={2} value={values.remarks ?? ""} maxLength={4000} placeholder="What happened today?" onChange={event => change("remarks", event.target.value)} />
+          <TextareaField label="Today's case status / remarks" required={reeligible} rows={2} value={values.remarks ?? ""} maxLength={4000} placeholder="What happened today?" onChange={event => change("remarks", event.target.value)} />
           <div className="grid sm:grid-cols-2 gap-x-4">
             <FollowUpStatusField transferId={transferId} value={values.status} onChange={value=>change("status",value)} historicalValue={record?.status?String(record.status):undefined} historicalLabel={record?.status_display?String(record.status_display):undefined}/>
-            {reeligible && field("reeligible_date", "Re-Eligible Date", true, "date")}
+            {reeligible && <><SelectField label="Re-Eligible duration" value={values.reeligible_period || "custom"} options={reeligiblePeriods} onChange={event => {
+              const period = event.target.value;
+              setValues(old => ({...old, reeligible_period: period, reeligible_date: period === "custom" ? old.reeligible_date || "" : reeligibleDate(period)}));
+            }} />{field("reeligible_date", "Re-Eligible Date", values.reeligible_period !== "no", "date", Boolean(values.reeligible_period && values.reeligible_period !== "custom"))}</>}
             {showFollowUpDate && field("due_date", "Next follow-up date", openFollowUp, "date")}
           </div>
           {values.status === "DISBURSE" && <fieldset className="mb-4 rounded-lg border border-border p-4"><legend className="font-semibold">Disbursement details</legend>

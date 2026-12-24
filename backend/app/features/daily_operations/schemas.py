@@ -48,6 +48,7 @@ class FollowUpInput(BaseModel):
     next_action: str = Field(default="", max_length=1000)
     due_date: CalendarDate | None = None
     reeligible_date: CalendarDate | None = None
+    reeligible_period: Literal["3", "6", "9", "12", "custom", "no"] | None = None
     rejection_reason: str = Field(default="", max_length=2000)
     approved_bank_name: str | None = Field(default=None, max_length=200)
     approved_amount: float | None = Field(default=None, gt=0, multiple_of=0.01, allow_inf_nan=False)
@@ -64,8 +65,12 @@ class FollowUpInput(BaseModel):
     def validate_status(self) -> Self:
         from app.features.daily_operations.reeligible import is_reeligible
 
-        if is_reeligible(self.status) and not self.reeligible_date:
+        if is_reeligible(self.status) and self.reeligible_period != "no" and not self.reeligible_date:
             raise ValueError("Re-Eligible Date is required for Re-Eligible status.")
+        if self.reeligible_period == "no" and self.reeligible_date:
+            raise ValueError("No Re-Eligible duration requires an empty date.")
+        if is_reeligible(self.status) and not self.remarks:
+            raise ValueError("Remarks are required for Re-Eligible status.")
         if self.due_date and self.due_date < self.date:
             raise ValueError("FOLLOW PENDING cannot be before DATE.")
         if self.status in {"FOLLOW UP PENDING", "NEXT FOLLOW UP"} and (

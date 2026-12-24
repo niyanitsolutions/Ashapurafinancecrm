@@ -1,3 +1,6 @@
+import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { useAuth } from "@/features/auth/useAuth";
+import { recordPagePolicy, invalidateRecordPages } from "@/shared/recordCache";
 import { WhatsAppAction } from "@/components/buttons/WhatsAppAction";
 import { StaffAddCustomer } from "@/features/customer/pages/StaffAddCustomer";
 import { TransferTools, TransferRowAction } from "@/features/employee_transfers/TransferTools";
@@ -35,7 +38,7 @@ const compactHeadings: Record<string,string> = {"Application / Lead Code":"App /
 const columns = ["", "Application / Lead Code", "Customer Name", "Mobile", "Source", "Product", "Assigned To", "Application Status", "Customer Account Status", "Created On", "Actions"];
 function Status({ value, account=false }: { value?: string; account?: boolean }) { return <span className={`inline-flex rounded-full px-2 py-0.5 text-xs font-medium ${account && value === "draft" ? "bg-purple-50 text-purple-700" : value === "submitted" ? "bg-blue-50 text-blue-700" : value === "active" ? "bg-green-50 text-green-700" : "bg-orange-50 text-orange-800"}`}>{value === "draft" ? (account ? "Draft" : "Pending") : value ? value.charAt(0).toUpperCase()+value.slice(1) : "Not recorded"}</span>; }
 function sourceName(app?: Application & { referred_by?: string; partner_reference?: string; submission_mode?: string }) {
-  if (app?.referred_by) return ["Referral Partner", app.referred_by, app.partner_reference, app.submission_mode?.replaceAll("_", " ")].filter(Boolean).join(" Â· ");
+  if (app?.referred_by) return ["Referral Partner", app.referred_by, app.partner_reference, app.submission_mode?.replaceAll("_", " ")].filter(Boolean).join(" · ");
   return (app?.submission_source === "qr_customer" ? "QR Customer" : null) || app?.source_name || (app?.submission_source && app.submission_source !== "unknown" ? app.submission_source.replaceAll("_", " ") : "Not recorded");
 }
 const cell = "px-3 py-2.5 align-middle break-words";
@@ -65,7 +68,7 @@ function ApplicationActions({ app, group, owner, onDelete, onChanged }: {app: Ap
   const [updating,setUpdating] = useState<LeadListItem | null>(null);
   const [error,setError] = useState<string | null>(null);
   return <><ErrorBanner message={error} /><div className="lead-row-actions flex flex-nowrap items-center gap-1"><TransferRowAction entity={app.record_kind === "lead" ? "lead" : "application"} recordId={app.id} code={app.application_code} />{can("leads:leads", "view") && viewUrl && <Link className="leads-icon-action leads-view-action" title="View" aria-label="View" to={viewUrl}><Icon name="eye" /></Link>}
-      {app.lead_id && can("leads:leads", "edit") && <><Button title="Update" aria-label="Update" className="leads-icon-action" size="sm" variant="secondary" onClick={async () => { try { setUpdating(await getLead(app.lead_id!)); } catch(err) { setError(err instanceof Error ? err.message : "Unable to load Lead update."); } }}><Icon name="edit" /></Button><details className="relative"><summary title="More actions" className="leads-icon-action cursor-pointer"><span aria-hidden="true">â€¢â€¢â€¢</span><span className="sr-only">More</span></summary><div className="absolute right-0 z-20 mt-1 flex min-w-36 flex-col gap-2 rounded-lg border border-border bg-card p-2 shadow-card"><Link className="text-xs text-primary underline" to={`/leads/${app.lead_id}`} state={{ startEditing: true }}>Edit Lead</Link><Button size="sm" variant="secondary" onClick={()=>setLink(app)}>Generate Link</Button></div></details></>}
+      {app.lead_id && can("leads:leads", "edit") && <><Button title="Update" aria-label="Update" className="leads-icon-action" size="sm" variant="secondary" onClick={async () => { try { setUpdating(await getLead(app.lead_id!)); } catch(err) { setError(err instanceof Error ? err.message : "Unable to load Lead update."); } }}><Icon name="edit" /></Button><details className="relative"><summary title="More actions" className="leads-icon-action cursor-pointer"><span aria-hidden="true">•••</span><span className="sr-only">More</span></summary><div className="absolute right-0 z-20 mt-1 flex min-w-36 flex-col gap-2 rounded-lg border border-border bg-card p-2 shadow-card"><Link className="text-xs text-primary underline" to={`/leads/${app.lead_id}`} state={{ startEditing: true }}>Edit Lead</Link><Button size="sm" variant="secondary" onClick={()=>setLink(app)}>Generate Link</Button></div></details></>}
       {!app.lead_id && app.product_category === "loan" && can("leads:leads", "edit") && <Button title="Update" aria-label="Update" className="leads-icon-action" size="sm" variant="secondary" onClick={() => setMove(app)}><Icon name="edit" /></Button>}
       <WhatsAppAction mobile={app.mobile || group.mobile} />
       {owner && app.record_kind !== "lead" && <Button title="Delete application" className="leads-icon-action leads-delete-action" size="sm" variant="danger" aria-label="Delete application" onClick={() => onDelete(app.id)}><Icon name="trash" /></Button>}
@@ -82,16 +85,11 @@ const control = "w-full rounded-lg border border-border bg-card px-3 py-2 text-s
 
 function Applications({ group, query, selected, toggle, onDelete, owner, onChanged, canViewApplication }: { group: Group; query: string; selected: Set<string>; toggle: (id: string) => void; onDelete: (id: string) => void; owner: boolean; onChanged: (notice?: string) => void; canViewApplication: boolean }) {
   const [page, setPage] = useState(1);
-  const [data, setData] = useState<Page<Application> | null>(null);
-  const [error, setError] = useState<string | null>(null);
-  useEffect(() => {
-    let active = true;
-    const request = new AbortController();
-    setData(null); setError(null);
-    apiRequest<Page<Application>>(`${base}/grouped?${query}&group_key=${encodeURIComponent(group.id)}&page=${page}&page_size=25`, { signal: request.signal })
-      .then(result => { if (active) setData(result); }).catch(err => { if (active) setError(err.message); });
-    return () => { active = false; request.abort(); };
-  }, [group.id, page, query]);
+  const {userId, role} = useAuth();
+  const records = useQuery({...recordPagePolicy, queryKey:["crm-records",userId,role,"collection-applications",query,group.id,page],
+    queryFn:({signal})=>apiRequest<Page<Application>>(`${base}/grouped?${query}&group_key=${encodeURIComponent(group.id)}&page=${page}&page_size=25`,{signal})});
+  const data=records.data;
+  const error=records.error?.message ?? null;
   return <div role="region" aria-label={`Applications for ${group.name}`} className="space-y-3 border-t border-border bg-background py-3">
     <ErrorBanner message={error} />
     {!data && !error && <p role="status">Loading applications...</p>}
@@ -116,12 +114,10 @@ export function DocumentCollectionPage() {
   const pageSize = [10,25,50,100,200].includes(Number(params.get("page_size"))) ? Number(params.get("page_size")) : 200;
   const applied = Object.fromEntries([...params].filter(([key]) => filterKeys.has(key)));
   const [draft, setDraft] = useState<Filters>(applied);
-  const [options, setOptions] = useState<Record<string, { value: string; label: string }[]>>({});
-  const [optionsLoading,setOptionsLoading] = useState(true);
-  const [optionsError,setOptionsError] = useState<string | null>(null);
+
   const [optionsRevision,setOptionsRevision] = useState(0);
   const [initialRequestSettled,setInitialRequestSettled] = useState(false);
-  const [data, setData] = useState<Page<Group> | null>(null);
+
   const [error, setError] = useState<string | null>(null);
   const [open, setOpen] = useState<Set<string>>(new Set());
   const [visited, setVisited] = useState<Set<string>>(new Set());
@@ -148,26 +144,23 @@ export function DocumentCollectionPage() {
     return () => clearTimeout(timer);
   },[draft.search,query,pageSize,setParams]);
   useEffect(() => { setDraft(Object.fromEntries(new URLSearchParams(query))); },[query]);
-  useEffect(() => {
-    // Filter choices need a separate full-cohort read; prioritise the first page.
-    if (!initialRequestSettled) return;
-    let active = true;
-    const request = new AbortController();
-    setOptionsLoading(true); setOptionsError(null);
-    apiRequest<typeof options>(`${base}/filter-options`, { signal: request.signal }).then(value => { if(active) setOptions(value); })
-      .catch(err => { if(active) setOptionsError(err instanceof Error ? err.message : "Unable to load filter choices."); })
-      .finally(() => { if(active) setOptionsLoading(false); });
-    return () => { active = false; request.abort(); };
-  }, [optionsRevision, initialRequestSettled]);
-  useEffect(() => {
-    let active = true;
-    const request = new AbortController();
-    setData(null); setError(null); setOpen(new Set(focusedGroup ? [focusedGroup] : [])); setVisited(new Set(focusedGroup ? [focusedGroup] : []));
-    apiRequest<Page<Group>>(`${base}/grouped?${query}&page=${page}&page_size=${pageSize}`, { signal: request.signal })
-      .then(rows => { if (active) setData(rows); }).catch(err => { if (active) setError(err.message); })
-      .finally(() => { if (active) setInitialRequestSettled(true); });
-    return () => { active = false; request.abort(); };
-  }, [query, page, pageSize, revision, focusedGroup]);
+  const { userId, role } = useAuth();
+  const cache = useQueryClient();
+  const records = useQuery({ ...recordPagePolicy, queryKey: ["crm-records", userId, role, "collection", query, page, pageSize],
+    queryFn: ({ signal }) => apiRequest<Page<Group>>(`${base}/grouped?${query}&page=${page}&page_size=${pageSize}`, { signal }),
+  });
+  const choices=useQuery({...recordPagePolicy, staleTime:60_000, refetchOnMount:true, refetchInterval:false,
+    queryKey:["crm-records",userId,role,"collection-options"], enabled:initialRequestSettled,
+    queryFn:({signal})=>apiRequest<Record<string,{value:string;label:string}[]>>(`${base}/filter-options`,{signal})});
+  const options=choices.data ?? {};
+  const optionsLoading=choices.isPending;
+  const optionsError=choices.error?.message ?? null;
+  const retryChoices=choices.refetch;
+  useEffect(()=>{if(optionsRevision) void retryChoices();},[optionsRevision,retryChoices]);
+  const data = records.data ?? null;
+  useEffect(() => { if (!records.isPending) setInitialRequestSettled(true); }, [records.isPending]);
+  useEffect(() => { setOpen(new Set(focusedGroup ? [focusedGroup] : [])); setVisited(new Set(focusedGroup ? [focusedGroup] : [])); }, [query, page, pageSize, focusedGroup]);
+  useEffect(() => { if (revision) { setError(null); void invalidateRecordPages(cache); } }, [revision, cache]);
   useEffect(() => { setSelected(new Set()); },[query,page,pageSize]);
   function navigate(changes: Filters) { setParams({ ...applied, page: String(page), page_size: String(pageSize), ...changes }); }
   const update = (key: string, value: string) => setDraft(old => ({ ...old, [key]: value }));
@@ -176,8 +169,8 @@ export function DocumentCollectionPage() {
     <div className="leads-toolbar-card">
     <div className="leads-page-heading flex flex-wrap items-center justify-between gap-3"><div className="flex items-center gap-3"><span className="leads-heading-icon"><Icon name="documents" /></span><div><h2 className="text-xl font-semibold">Document Collection</h2><p className="mt-0.5 text-sm text-textSecondary">Manage and collect required documents from customers for loan processing.</p></div></div>{can("leads:leads","create") && <div className="leads-heading-actions flex gap-3"><Button variant="secondary" icon={<Icon name="upload" className="h-4 w-4" />} onClick={() => setBulk(true)}>Bulk Upload</Button>{can("customer:customers","create") && can("customer:customers","view") && <Button onClick={()=>setAddingCustomer(true)}>+ Add Customer</Button>}</div>}</div>
     {bulk && <BulkUploadModal kind="leads" onClose={() => setBulk(false)} onImported={() => { setBulk(false); setRevision(v => v+1); }} />}
-    <ErrorBanner message={error || optionsError} />
-    {error && <Button variant="secondary" onClick={() => setRevision(value => value + 1)}>Retry loading customers</Button>}
+    <ErrorBanner message={error || records.error?.message || optionsError} />
+    {(error || records.error) && <Button variant="secondary" onClick={() => setRevision(value => value + 1)}>Retry loading customers</Button>}
     {optionsError && <Button variant="secondary" onClick={() => setOptionsRevision(value => value + 1)}>Retry filter choices</Button>}
     {followupNotice && <p role="status" className="text-sm text-success">{followupNotice}</p>}
     <form className="leads-collection-filters" onSubmit={e => { e.preventDefault(); setParams({ ...Object.fromEntries(Object.entries(draft).filter(([,v]) => v)), page: "1", page_size: String(pageSize) }); }}>
