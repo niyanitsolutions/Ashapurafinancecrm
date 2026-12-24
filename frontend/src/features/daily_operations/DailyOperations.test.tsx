@@ -19,15 +19,50 @@ function mount(component: React.ReactNode, initialEntries = ["/"]) {
 beforeEach(() => { vi.clearAllMocks(); mocks.request.mockResolvedValue(["FOLLOW UP PENDING","NEXT FOLLOW UP","DISBURSE","REJECTED WITH REASON"].map((name,index)=>({id:String(index),value:name,name,color:"#FFF0C2",display_order:index,is_system:true,is_active:true}))); mocks.can.mockReturnValue(true); mocks.list.mockResolvedValue({ items: [], total: 0 }); mocks.getLookups.mockResolvedValue({ self_id: "synthetic-user", employees: [], leads: [], cases: [] }); });
 
 describe("daily operations", () => {
+  it("coalesces employee-name typing without losing a concurrent date filter", async () => {
+    mount(<DailyOperationsPage area="issues" />);
+    await screen.findByText(/No records match these filters/);
+    const employee = screen.getByLabelText("Employee name",{exact:true});
+    fireEvent.change(employee,{target:{value:"T"}});
+    fireEvent.change(employee,{target:{value:"Team"}});
+    fireEvent.change(screen.getByLabelText("From date",{exact:true}),{target:{value:"01/10/2026"}});
+    expect(mocks.list).toHaveBeenCalledTimes(1);
+    await waitFor(() => expect(mocks.list).toHaveBeenCalledTimes(2));
+    expect(mocks.list.mock.calls[1][1]).toContain("employee_name=Team");
+    expect(mocks.list.mock.calls[1][1]).toContain("date_from=2026-10-01");
+  });
+  it("debounces search, cancels obsolete reads and never displays another search's rows", async () => {
+    let finishOld!: (value: unknown) => void;
+    mocks.list.mockReturnValueOnce(new Promise(resolve => { finishOld = resolve; }));
+    const view = mount(<DailyOperationsPage area="follow-ups" />);
+    await waitFor(() => expect(mocks.list).toHaveBeenCalledTimes(1));
+    const firstSignal = mocks.list.mock.calls[0][2] as AbortSignal;
+    mocks.list.mockResolvedValue({items:[{id:"new",customer_name:"Final result"}],total:1});
+    const input = screen.getByLabelText("Search",{exact:true});
+    fireEvent.change(input,{target:{value:"V"}});
+    fireEvent.change(input,{target:{value:"Vi"}});
+    fireEvent.change(input,{target:{value:"Vijay"}});
+    expect(firstSignal.aborted).toBe(true);
+    expect(screen.queryByText("Previous result")).not.toBeInTheDocument();
+    expect(mocks.list).toHaveBeenCalledTimes(1);
+    await screen.findByText("Final result");
+    expect(mocks.list).toHaveBeenCalledTimes(2);
+    expect(mocks.list.mock.calls[1][1]).toContain("search=Vijay");
+    await act(async () => finishOld({items:[{id:"old",customer_name:"Previous result"}],total:1}));
+    expect(screen.queryByText("Previous result")).not.toBeInTheDocument();
+    view.unmount();
+  });
   it("starts secondary badge counts after the initial record request settles", async () => {
     let finish!: (value: {items: {id: string; customer_name: string}[]; total: number}) => void;
     mocks.list.mockReturnValue(new Promise(resolve => { finish = resolve; }));
     mount(<DailyOperationsPage area="follow-ups" />);
     await waitFor(() => expect(mocks.list).toHaveBeenCalled());
+    expect(mocks.getLookups).not.toHaveBeenCalled();
     expect(mocks.request.mock.calls.some(([url]) => String(url).includes("follow-up-counts"))).toBe(false);
     await act(async () => finish({items: [{id: "priority", customer_name: "First useful records"}], total: 1}));
     expect(await screen.findByText("First useful records")).toBeInTheDocument();
     await waitFor(() => expect(mocks.request.mock.calls.some(([url]) => String(url).includes("follow-up-counts"))).toBe(true));
+    await waitFor(() => expect(mocks.getLookups).toHaveBeenCalled());
   });
   it.each([
     ["FOLLOW UP PENDING", "#FFF0C2"], ["NEXT FOLLOW UP", "#DCEBFF"],
@@ -61,7 +96,7 @@ describe("daily operations", () => {
   });
   it("restores the URL month and preserves employee filtering while resetting pagination", async () => {
     mount(<DailyOperationsPage area="sessions" />, ["/?month=2026-10&employee_name=Synthetic&page=3"]);
-    await waitFor(() => expect(mocks.list).toHaveBeenCalledWith("sessions", expect.stringContaining("page=3")));
+    await waitFor(() => expect(mocks.list).toHaveBeenCalledWith("sessions", expect.stringContaining("page=3"), expect.any(AbortSignal)));
     expect(screen.getByLabelText("Month")).toHaveValue("2026-10");
     fireEvent.change(screen.getByLabelText("Month"), { target: { value: "2026-09" } });
     await waitFor(() => {
@@ -90,7 +125,7 @@ describe("daily operations", () => {
     expect(await screen.findByText(/No records match these filters/)).toBeInTheDocument();
     fireEvent.change(screen.getByLabelText("Search"), { target: { value: "document" } });
     fireEvent.change(screen.getByLabelText("From date"), { target: { value: "01/10/2026" } });
-    await waitFor(() => expect(mocks.list).toHaveBeenLastCalledWith("follow-ups", expect.stringContaining("date_from=2026-10-01")));
+    await waitFor(() => expect(mocks.list).toHaveBeenLastCalledWith("follow-ups", expect.stringContaining("date_from=2026-10-01"), expect.any(AbortSignal)));
   });
   it("shows permission denial and does not request records", async () => {
     mocks.can.mockReturnValue(false); mount(<DailyOperationsPage area="issues" />);

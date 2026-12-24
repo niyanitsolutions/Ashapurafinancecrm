@@ -137,6 +137,20 @@ it("uses identical shared transfer queries and exact columns for both routes",as
  first.unmount();mocks.request.mockClear();
  render(<MemoryRouter><TransferredPage daily/></MemoryRouter>);
  await screen.findByText("No incoming or outgoing transfers.");
- expect(mocks.request).toHaveBeenCalledWith(query);
+ expect(mocks.request).toHaveBeenCalledWith(query, expect.objectContaining({signal:expect.any(AbortSignal)}));
  expect(screen.getByRole("button",{name:"All transfer history"})).toBeEnabled();
+});
+
+it("does not show a previous filter's records or totals and aborts its read", async () => {
+ const oldRow={id:"old-transfer",...ref,customer_name:"Previous customer",direction:"Incoming",status:"accepted",created_at:"2026-12-08T10:00:00Z"};
+ mocks.request.mockImplementation(async(url:string)=>({items:[{...oldRow,customer_name:url.includes("search=New")?"New customer":"Previous customer"}],total:60}));
+ render(<MemoryRouter><TransferredPage/></MemoryRouter>);
+ await screen.findByText("Previous customer");
+ const signal=mocks.request.mock.calls.find(([path])=>path.includes("active_only=true"))![1].signal as AbortSignal;
+ fireEvent.change(screen.getByLabelText("Search lead code, customer or permitted mobile"),{target:{value:"New"}});
+ expect(screen.queryByText("Previous customer")).not.toBeInTheDocument();
+ expect(screen.queryByText(/Showing.*60/)).not.toBeInTheDocument();
+ expect(signal.aborted).toBe(true);
+ await screen.findByText("New customer");
+ expect(screen.queryByText("Previous customer")).not.toBeInTheDocument();
 });

@@ -1,4 +1,5 @@
 import { CompactText } from "@/components/tables/CompactText";
+import { useDebouncedValue } from "@/shared/useDebouncedValue";
 import "./management-ui.css";
 import { WhatsAppAction } from "@/components/buttons/WhatsAppAction";
 import { TransferTools, TransferRowAction } from "@/features/employee_transfers/TransferTools";
@@ -67,12 +68,15 @@ export function DailyOperationsPage({ area, rejectedView = false }: { area: Area
   const [selectedCustomers, setSelectedCustomers] = useState<string[]>([]);
   const [bulkOpen, setBulkOpen] = useState(false);
   useEffect(() => { setSelectedCustomers([]); }, [selectionScope]);
-  const query = useQuery({ queryKey: ["daily-operations", userId, area, params.toString()], queryFn: () => listRecords(area, params.toString()), enabled: !loading && allowed, refetchInterval: area === "sessions" || area === "follow-ups" ? 30000 : false });
+  const textFilters = JSON.stringify(["search", "employee_name", "bank", "loan_type", ...(area === "progress" ? ["status"] : [])].map(key => filters[key] ?? ""));
+  const settledTextFilters = useDebouncedValue(textFilters);
+  const textFiltersPending = settledTextFilters !== textFilters;
+  const query = useQuery({ queryKey: ["daily-operations", userId, area, params.toString()], queryFn: ({ signal }) => listRecords(area, params.toString(), signal), enabled: !loading && allowed && !textFiltersPending, refetchInterval: area === "sessions" || area === "follow-ups" ? 30000 : false });
   const badgeParams = new URLSearchParams(Object.entries(filters).filter(([key,value]) => !!value && key !== "workflow")).toString();
   // Let the initial records settle before starting the full-cohort badge query.
-  const badges = useQuery({queryKey:["daily-operations","follow-up-counts",userId,badgeParams],queryFn:()=>apiRequest<Record<string,number>>(`${base}/follow-up-counts?${badgeParams}`),enabled:area==="follow-ups"&&!rejectedView&&!loading&&allowed&&!query.isPending,refetchInterval:30000});
+  const badges = useQuery({queryKey:["daily-operations","follow-up-counts",userId,badgeParams],queryFn:()=>apiRequest<Record<string,number>>(`${base}/follow-up-counts?${badgeParams}`),enabled:area==="follow-ups"&&!rejectedView&&!loading&&allowed&&!textFiltersPending&&!query.isPending,refetchInterval:30000});
   const countBadge = (key:string) => <span className="ml-2 rounded-full bg-primary/10 px-2 py-0.5 text-xs" aria-label={`${key} count`}>{badges.isFetching ? "..." : badges.error ? "!" : badges.data?.[key] ?? "..."}</span>;
-  const lookup = useQuery({ queryKey: ["daily-lookups", userId, area, ""], queryFn: () => getLookups("", area === "progress"), enabled: !loading && allowed });
+  const lookup = useQuery({ queryKey: ["daily-lookups", userId, area, ""], queryFn: () => getLookups("", area === "progress"), enabled: !loading && allowed && !query.isPending });
   const [editing, setEditing] = useState<Row | null | undefined>(undefined);
   const [history, setHistory] = useState<Row | null>(null);
   const [removing, setRemoving] = useState<Row | null>(null);
@@ -161,7 +165,7 @@ export function DailyOperationsPage({ area, rejectedView = false }: { area: Area
         </div></details>
       </div>
       {area === "progress" && <label className="mb-3 flex gap-2 text-sm text-textSecondary"><input type="checkbox" checked={extraColumns} onChange={event => setExtraColumns(event.target.checked)} />Show login and disbursement details</label>}
-      {query.isLoading || loading ? <p role="status">Loading records…</p> : query.isError ? <Button variant="secondary" onClick={() => void query.refetch()}>Retry</Button> : <>
+      {query.isLoading || textFiltersPending || loading ? <p role="status">Loading records…</p> : query.isError ? <Button variant="secondary" onClick={() => void query.refetch()}>Retry</Button> : <>
         <TableContainer><Table aria-label={`${areas[area]} records`}><TableHead><TableHeadRow>{isOwner && area === "follow-ups" && <Th><input type="checkbox" aria-label="Select Customers on this page" checked={!!query.data?.items.some(row => assignmentKey(row)) && query.data.items.filter(row => assignmentKey(row)).every(row => selectedCustomers.includes(assignmentKey(row)!))} onChange={event => setSelectedCustomers(event.target.checked ? [...new Set((query.data?.items ?? []).filter(row => assignmentKey(row)).map(row => assignmentKey(row)!))] : [])} /></Th>}{visibleColumns.map(([key, label]) => <Th key={key}>{label}</Th>)}<Th className="sticky right-0 bg-card">Actions</Th></TableHeadRow></TableHead><TableBody>
           {!query.data?.items.length ? <TableRow><Td colSpan={visibleColumns.length + 1 + (isOwner && area === "follow-ups" ? 1 : 0)}><div className="py-8 text-center text-textSecondary">No records match these filters.{area !== "sessions" && " Use Add record to enter your first row."}</div></Td></TableRow> : query.data.items.map(row => <TableRow key={row.id} style={area === "follow-ups" ? statusRowStyle(text(row.status),statuses.data??[]) : undefined} className={area === "follow-ups" ? "[&>td]:!bg-inherit hover:brightness-95 focus-within:outline focus-within:outline-2 focus-within:outline-current" : ""}>
             {isOwner && area === "follow-ups" && <Td>{Boolean(assignmentKey(row)) && <input type="checkbox" aria-label={`Select ${text(row.customer_name)}`} checked={selectedCustomers.includes(assignmentKey(row)!)} onChange={event => setSelectedCustomers(current => event.target.checked ? [...new Set([...current, assignmentKey(row)!])] : current.filter(id => id !== assignmentKey(row)))} />}</Td>}

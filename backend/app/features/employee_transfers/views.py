@@ -67,6 +67,10 @@ async def listing(
     scope = {"$or": [{"sender_id": own}, {"recipient_id": own}]} if own else {}
     if own and direction != "all":
         scope = {"recipient_id" if direction == "incoming" else "sender_id": own}
+    if active_only and own:
+        # The existing final active-placement check already requires this actor
+        # to be the recipient. Narrow immutable transfer membership before joins.
+        scope = {"$and": [scope, {"recipient_id": own}]}
     pipeline = [
         {"$match": scope},
         {
@@ -114,8 +118,13 @@ async def listing(
             }
         },
     ]
+    state_filters = []
     if status:
-        pipeline.append({"$match": {"state.status": status}})
+        state_filters.append({"state.status": status})
+    if active_only:
+        state_filters.append({"state.status": {"$in": ["pending", "accepted"]}})
+    if state_filters:
+        pipeline.insert(3, {"$match": {"$and": state_filters}})
     pipeline += [
         {"$lookup": {"from": "daily_follow_ups", "localField": "record_oid", "foreignField": "_id", "as": "standalone"}},
         {"$set": {"source": {"$cond": [{"$eq": ["$entity", "daily"]}, {"$first": "$standalone"}, "$source"]}}},
@@ -184,6 +193,25 @@ async def listing(
             from app.utils.datetime import ist_date_to_utc_midnight
             live["daily.date"] = {op: ist_date_to_utc_midnight(filters[key]) for key, op in [("date_from", "$gte"), ("date_to", "$lte")] if filters.get(key)}
         if live: pipeline.insert(-2, {"$match": live})
+    # Display joins do not decide membership unless a search/filter uses them.
+    # Keep all permission, placement and filter checks over the full cohort;
+    # hydrate only the selected page when these aliases are presentation-only.
+    required = filters or {}
+    needed = {
+        "daily": bool(search.strip()) or any(required.get(key) for key in ("status", "bank", "loan_type", "overdue", "date_from", "date_to")),
+        "product": bool(required.get("loan_type")),
+        "employee": bool(required.get("employee_name")),
+    }
+    deferred = []
+    prefix = []
+    for stage in pipeline[:-2]:
+        alias = stage.get("$lookup", {}).get("as")
+        if alias in needed and not needed[alias]:
+            deferred.append(stage)
+        else:
+            prefix.append(stage)
+    pipeline = [*prefix, *pipeline[-2:]]
+    pipeline[-1]["$facet"]["items"].extend(deferred)
     if count_only:
         pipeline[-1]["$facet"] = {"total": [{"$group": {"_id": "$record_key"}}, {"$count": "count"}]}
     result = (await db.employee_work_transfers.aggregate(pipeline).to_list(1))[0]

@@ -86,7 +86,7 @@ describe("Daily Update navigation", () => {
     for (const name of ["Dashboard", "Leads", "Loan Management", "Insurance Management"]) {
       expect(within(sidebar).getByRole("link", { name })).toBeInTheDocument();
     }
-    await waitFor(() => expect(mocks.list).toHaveBeenCalledWith("follow-ups", expect.any(String)));
+    await waitFor(() => expect(mocks.list).toHaveBeenCalledWith("follow-ups", expect.any(String), expect.any(AbortSignal)));
     expect(new Set(mocks.list.mock.calls.map(call => call[0]))).toEqual(new Set(["follow-ups"]));
   });
 
@@ -102,7 +102,7 @@ describe("Daily Update navigation", () => {
     expect(active).toHaveClass("border-primary", "text-primary");
     expect(screen.getByRole("heading", { name: label })).toBeInTheDocument();
     if (path === "transfers") expect(screen.getByLabelText("Upload CSV or XLSX")).toBeInTheDocument();
-    else await waitFor(() => expect(mocks.list).toHaveBeenCalledWith(path, expect.any(String)));
+    else await waitFor(() => expect(mocks.list).toHaveBeenCalledWith(path, expect.any(String), expect.any(AbortSignal)));
   });
 
   it("switches functional pages with keyboard navigation without fetching inactive work areas", async () => {
@@ -113,7 +113,7 @@ describe("Daily Update navigation", () => {
     target.focus(); await user.keyboard("{Enter}");
     expect(await screen.findByRole("heading", { name: "Inquiry or Issue" })).toBeInTheDocument();
     expect(screen.getByRole("navigation", { name: "Daily Update tabs" })).toBe(bar);
-    await waitFor(() => expect(mocks.list).toHaveBeenCalledWith("issues", expect.any(String)));
+    await waitFor(() => expect(mocks.list).toHaveBeenCalledWith("issues", expect.any(String), expect.any(AbortSignal)));
     expect(new Set(mocks.list.mock.calls.map(call => call[0]))).toEqual(new Set(["issues"]));
   });
 
@@ -147,11 +147,11 @@ describe("Daily Update navigation", () => {
   it("preserves query filters and pagination across direct navigation and a fresh mount", async () => {
     const path = "/daily-operations/issues?search=Internal&status=OPEN&date_from=2026-10-01&page=2";
     const first = mount(path);
-    await waitFor(() => expect(mocks.list).toHaveBeenCalledWith("issues", expect.stringContaining("page=2")));
+    await waitFor(() => expect(mocks.list).toHaveBeenCalledWith("issues", expect.stringContaining("page=2"), expect.any(AbortSignal)));
     expect(screen.getByLabelText("Search")).toHaveValue("Internal");
     expect(screen.getByLabelText("From date")).toHaveValue("01/10/2026");
     first.unmount(); mocks.list.mockClear(); mount(path);
-    await waitFor(() => expect(mocks.list).toHaveBeenCalledWith("issues", expect.stringContaining("status=OPEN")));
+    await waitFor(() => expect(mocks.list).toHaveBeenCalledWith("issues", expect.stringContaining("status=OPEN"), expect.any(AbortSignal)));
     expect(screen.getByLabelText("Search")).toHaveValue("Internal");
     expect(within(screen.getByRole("navigation", { name: "Daily Update tabs" })).getByRole("link", { name: "Inquiry or Issue" })).toHaveAttribute("aria-current", "page");
   });

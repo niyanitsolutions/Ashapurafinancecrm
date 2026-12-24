@@ -50,12 +50,12 @@ it("defaults to 200 customer rows, expands applications and applies filters serv
   request.mockImplementation((url: string) => Promise.resolve(url.includes("filter-options") ? {} : url.includes("group_key") ? { items: [{ id: "a1", application_code: "AFS-APP-1", product_name: "Home Loan", status: "submitted" }], total: 1 } : { items: [{ id: "c1", name: "Current Customer", customer_code: "AFS-CUS-1", application_count: 2 }], total: 1 }));
   render(<MemoryRouter><DocumentCollectionPage /></MemoryRouter>);
   await screen.findByText("Current Customer");
-  expect(request).toHaveBeenCalledWith(expect.stringContaining("page_size=200"));
+  expect(request).toHaveBeenCalledWith(expect.stringContaining("page_size=200"), expect.objectContaining({signal:expect.any(AbortSignal)}));
   fireEvent.click(screen.getByRole("button", {name:"Expand"}));
   expect(await screen.findByRole("link",{name:"AFS-APP-1"})).toHaveAttribute("href","/leads/document-collection?application=a1");
   fireEvent.change(screen.getByRole("searchbox"),{target:{value:"AFS-CUS-1"}});
   fireEvent.click(screen.getByRole("button",{name:"Apply Filters"}));
-  await waitFor(() => expect(request).toHaveBeenCalledWith(expect.stringContaining("search=AFS-CUS-1")));
+  await waitFor(() => expect(request).toHaveBeenCalledWith(expect.stringContaining("search=AFS-CUS-1"), expect.objectContaining({signal:expect.any(AbortSignal)})));
   fireEvent.click(screen.getByRole("button",{name:"Clear Filters"}));
   await waitFor(() => expect(screen.getByRole("searchbox")).toHaveValue(""));
 });
@@ -88,7 +88,7 @@ it("renders the reference table, removed filters are absent, and child pages ret
  for(const label of ["Assigned from","Assigned until","Created until","Employee designation"])expect(screen.queryByLabelText(label)).not.toBeInTheDocument();
  fireEvent.click(screen.getByText("Advanced filters"));expect(await screen.findByRole("option",{name:"Assigning Owner"})).toHaveValue("staff1");expect(await screen.findByRole("option",{name:"Awaiting documents"})).toHaveValue("custom:status1");
  fireEvent.click(screen.getByRole("button",{name:"Expand"}));const region=await screen.findByRole("region",{name:"Applications for Current Customer"});await within(region).findByText("AFS-APP-2");
- expect(within(region).getAllByRole("link",{name:"View"})).toHaveLength(2);expect(within(region).queryAllByRole("columnheader")).toHaveLength(0);fireEvent.click(within(region).getByRole("button",{name:"Next page"}));await waitFor(()=>expect(request).toHaveBeenCalledWith(expect.stringMatching(/group_key=c1.*page=2&page_size=25/)));
+ expect(within(region).getAllByRole("link",{name:"View"})).toHaveLength(2);expect(within(region).queryAllByRole("columnheader")).toHaveLength(0);fireEvent.click(within(region).getByRole("button",{name:"Next page"}));await waitFor(()=>expect(request).toHaveBeenCalledWith(expect.stringMatching(/group_key=c1.*page=2&page_size=25/), expect.objectContaining({signal:expect.any(AbortSignal)})));
  fireEvent.click(screen.getByRole("button",{name:"Collapse"}));expect(screen.queryByRole("region")).not.toBeInTheDocument();
 });
 it("debounces live search, resets page and URL, drops removed payload fields, and clears without Enter",async()=>{
@@ -96,7 +96,7 @@ it("debounces live search, resets page and URL, drops removed payload fields, an
  render(<MemoryRouter initialEntries={["/?page=3&assigned_from=2026-01-01&designation_id=old"]}><DocumentCollectionPage/><Location/></MemoryRouter>);await act(async()=>{});
  const input=screen.getByRole("searchbox");fireEvent.change(input,{target:{value:"Current"}});await act(async()=>{await vi.advanceTimersByTimeAsync(150);});fireEvent.change(input,{target:{value:"9000000000"}});await act(async()=>{await vi.advanceTimersByTimeAsync(349);});
  expect(request.mock.calls.filter(([url])=>String(url).includes("search="))).toHaveLength(0);await act(async()=>{await vi.advanceTimersByTimeAsync(2);});
- expect(request).toHaveBeenCalledWith(expect.stringContaining("search=9000000000&page=1"));expect(screen.getByTestId("location")).toHaveTextContent("search=9000000000");
+ expect(request).toHaveBeenCalledWith(expect.stringContaining("search=9000000000&page=1"), expect.objectContaining({signal:expect.any(AbortSignal)}));expect(screen.getByTestId("location")).toHaveTextContent("search=9000000000");
  expect(request.mock.calls.every(([url])=>!String(url).includes("assigned_from")&&!String(url).includes("designation_id"))).toBe(true);
  fireEvent.change(input,{target:{value:""}});await act(async()=>{await vi.advanceTimersByTimeAsync(351);});expect(screen.getByTestId("location")).not.toHaveTextContent("search=");expect(screen.getByRole("searchbox")).toHaveValue("");
 });

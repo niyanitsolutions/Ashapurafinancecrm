@@ -295,6 +295,21 @@ async def pipeline(
         p.append(registration)
     from app.features.employee_transfers.placement import placement_stages
 
+    # Union branches have now established their original status/product values.
+    # Reject row-local filter misses before joins; identity/ownership and every
+    # original final predicate still execute before grouping and pagination.
+    early = {
+        field: getattr(f, field)
+        for field in ("product_id", "product_category", "application_status")
+        if getattr(f, field)
+    }
+    if "application_status" in early:
+        early["status"] = early.pop("application_status")
+    created = date_range(f.created_from, f.created_until)
+    if created:
+        early["created_at"] = created
+    if early:
+        p.append({"$match": early})
     p += await placement_stages(db)
     lead_join = lookup("leads", "lead_id", "lead")
     lead_join[0]["$set"]["record_id"] = {"$toString": "$_id"}
@@ -404,6 +419,13 @@ async def pipeline(
                 "localField": "record_id",
                 "foreignField": "application_id",
                 "as": "followups",
+                # These joins are filter/placement metadata, not detail records.
+                # Keep history sources for placement, without copying comments,
+                # financial payloads and full audit snapshots into every row.
+                "pipeline": [{"$project": {
+                    "is_deleted": 1, "history.source": 1, "status": 1,
+                    "assigned_to": 1, "due_date": 1, "banks": 1,
+                }}],
             }
         },
         {

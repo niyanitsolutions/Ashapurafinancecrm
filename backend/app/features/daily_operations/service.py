@@ -633,29 +633,27 @@ class DailyOperationsService:
         if kind == "follow-ups":
             from app.features.daily_operations.reeligible import priority_stage
 
+            workflow_predicate: dict[str, Any]
             if workflow in {"disburse", "topup", "topup_upcoming"}:
                 from app.features.daily_operations.disbursement import workflow_filter
 
-                query.setdefault("$and", []).append(workflow_filter(workflow, now))
+                workflow_predicate = workflow_filter(workflow, now)
             elif workflow == "rejected":
-                query.setdefault("$and", []).append(
-                    {
-                        "$or": [
-                            {"status": {"$in": ["REJECTED", "REJECTED WITH REASON"]}},
-                            {"status_label": {"$in": ["REJECTED", "REJECTED WITH REASON"]}},
-                        ]
-                    }
-                )
+                workflow_predicate = {
+                    "$or": [
+                        {"status": {"$in": ["REJECTED", "REJECTED WITH REASON"]}},
+                        {"status_label": {"$in": ["REJECTED", "REJECTED WITH REASON"]}},
+                    ]
+                }
             else:
-                query.setdefault("$and", []).append(
-                    {
-                        "$nor": [
-                            {"status": {"$in": ["REJECTED", "REJECTED WITH REASON"]}},
-                            {"status_label": {"$in": ["REJECTED", "REJECTED WITH REASON"]}},
-                        ]
-                    }
-                )
+                workflow_predicate = {
+                    "$nor": [
+                        {"status": {"$in": ["REJECTED", "REJECTED WITH REASON"]}},
+                        {"status_label": {"$in": ["REJECTED", "REJECTED WITH REASON"]}},
+                    ]
+                }
                 query["reeligible_state"] = "ready" if workflow == "reeligible" else {"$ne": "ready"}
+            query.setdefault("$and", []).append(workflow_predicate)
             from app.features.daily_operations.follow_status import status_stage
 
             pipeline.append(status_stage(now))
@@ -692,9 +690,15 @@ class DailyOperationsService:
             pipeline.append(
                 {
                     "$match": {
-                        key: value
-                        for key, value in query.items()
-                        if key in {"is_deleted", "date", "bank", "loan_type", "status", "due_date"}
+                        # These fields are row-local and unchanged by ownership joins.
+                        # Status projection has already run. Keep the complete final
+                        # query too; live employee/identity checks stay after joins.
+                        "$and": [workflow_predicate],
+                        **{
+                            key: value
+                            for key, value in query.items()
+                            if key in {"is_deleted", "date", "bank", "loan_type", "status", "due_date", "reeligible_state"}
+                        },
                     }
                 }
             )
@@ -874,6 +878,9 @@ class DailyOperationsService:
                 {"$set": {"row.customer_workspaces": "$workspaces"}},
                 {"$replaceRoot": {"newRoot": "$row"}},
             ]
+        count_groups = customer_groups
+        if customer_groups and not count_only:
+            count_groups = [{"$group": {"_id": customer_groups[1]["$group"]["_id"]}}]
         pipeline.extend(
             [
                 {"$match": query},
@@ -906,7 +913,9 @@ class DailyOperationsService:
                         "disbursement_totals": [{"$group": {"_id": None,
                             "approved_amount": {"$sum": "$approved_amount"},
                             "disbursed_amount": {"$sum": "$disbursed_amount"}}}],
-                        "total": [*customer_groups, {"$count": "value"}],
+                        # Counting customers needs only the same identity expression,
+                        # not a second sort/full row/workspace-array construction.
+                        "total": [*count_groups, {"$count": "value"}],
                         "statuses": [{"$group": {"_id": "$status", "count": {"$sum": 1}}}],
                         "by_employee": [
                             {"$group": {"_id": "$assigned_to", "count": {"$sum": 1}}},

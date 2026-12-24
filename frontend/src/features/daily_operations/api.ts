@@ -20,7 +20,7 @@ export interface RowError { column: string; message: string }
 export interface Preview { id: string; policy: string; rows: { row: number; values: Record<string, string>; errors: RowError[]; duplicate?: boolean }[] }
 export interface ImportResult { inserted: number; updated: number; skipped: number; rejected: number; errors: { row: number; errors: RowError[] }[] }
 export const base = "/daily-operations";
-export const listRecords = (area: Area, filters: string) => apiRequest<List>(`${base}/${area}?${filters}`);
+export const listRecords = (area: Area, filters: string, signal?: AbortSignal) => apiRequest<List>(`${base}/${area}?${filters}`, { signal });
 export const getRecord = (area: Area, id: string) => apiRequest<Row>(`${base}/${area}/${id}`);
 export const saveRecord = (area: Area, values: Record<string, unknown>, id?: string) => apiRequest<Row>(`${base}/${area}${id ? `/${id}` : ""}`, { method: id ? "PATCH" : "POST", body: JSON.stringify(values) });
 

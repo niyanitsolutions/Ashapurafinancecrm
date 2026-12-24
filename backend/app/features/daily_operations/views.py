@@ -1,3 +1,4 @@
+import asyncio
 import re
 from datetime import date, datetime
 from typing import Any
@@ -249,13 +250,13 @@ async def progress(service: DailyOperationsService, actor: User, **criteria: Any
     take = page * size
     if take > 2000:
         raise ValidationError("Narrow the date range to browse more than 2,000 progress records.")
-    crm = await _crm_progress(service, actor, page=1, page_size=take, **criteria)
     manual_criteria = {key: value for key, value in criteria.items() if key != "old_days"}
     manual_criteria["sort"] = manual_criteria.get("sort", "-updated_at").replace(
         "current_status", "status"
     )
-    manual = await service.list_records(
-        "progress", actor, page=1, page_size=take, **manual_criteria
+    crm, manual = await asyncio.gather(
+        _crm_progress(service, actor, page=1, page_size=take, **criteria),
+        service.list_records("progress", actor, page=1, page_size=take, **manual_criteria),
     )
     items = [*crm["items"], *manual["items"]]
     field = criteria.get("sort", "-updated_at").lstrip("-")

@@ -86,10 +86,11 @@ function Applications({ group, query, selected, toggle, onDelete, owner, onChang
   const [error, setError] = useState<string | null>(null);
   useEffect(() => {
     let active = true;
+    const request = new AbortController();
     setData(null); setError(null);
-    apiRequest<Page<Application>>(`${base}/grouped?${query}&group_key=${encodeURIComponent(group.id)}&page=${page}&page_size=25`)
+    apiRequest<Page<Application>>(`${base}/grouped?${query}&group_key=${encodeURIComponent(group.id)}&page=${page}&page_size=25`, { signal: request.signal })
       .then(result => { if (active) setData(result); }).catch(err => { if (active) setError(err.message); });
-    return () => { active = false; };
+    return () => { active = false; request.abort(); };
   }, [group.id, page, query]);
   return <div role="region" aria-label={`Applications for ${group.name}`} className="space-y-3 border-t border-border bg-background py-3">
     <ErrorBanner message={error} />
@@ -151,19 +152,21 @@ export function DocumentCollectionPage() {
     // Filter choices need a separate full-cohort read; prioritise the first page.
     if (!initialRequestSettled) return;
     let active = true;
+    const request = new AbortController();
     setOptionsLoading(true); setOptionsError(null);
-    apiRequest<typeof options>(`${base}/filter-options`).then(value => { if(active) setOptions(value); })
+    apiRequest<typeof options>(`${base}/filter-options`, { signal: request.signal }).then(value => { if(active) setOptions(value); })
       .catch(err => { if(active) setOptionsError(err instanceof Error ? err.message : "Unable to load filter choices."); })
       .finally(() => { if(active) setOptionsLoading(false); });
-    return () => { active = false; };
+    return () => { active = false; request.abort(); };
   }, [optionsRevision, initialRequestSettled]);
   useEffect(() => {
     let active = true;
+    const request = new AbortController();
     setData(null); setError(null); setOpen(new Set(focusedGroup ? [focusedGroup] : [])); setVisited(new Set(focusedGroup ? [focusedGroup] : []));
-    apiRequest<Page<Group>>(`${base}/grouped?${query}&page=${page}&page_size=${pageSize}`)
+    apiRequest<Page<Group>>(`${base}/grouped?${query}&page=${page}&page_size=${pageSize}`, { signal: request.signal })
       .then(rows => { if (active) setData(rows); }).catch(err => { if (active) setError(err.message); })
       .finally(() => { if (active) setInitialRequestSettled(true); });
-    return () => { active = false; };
+    return () => { active = false; request.abort(); };
   }, [query, page, pageSize, revision, focusedGroup]);
   useEffect(() => { setSelected(new Set()); },[query,page,pageSize]);
   function navigate(changes: Filters) { setParams({ ...applied, page: String(page), page_size: String(pageSize), ...changes }); }
