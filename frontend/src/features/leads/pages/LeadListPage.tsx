@@ -1,3 +1,5 @@
+import { CompactText } from "@/components/tables/CompactText";
+import "@/features/daily_operations/management-ui.css";
 import { WhatsAppAction } from "@/components/buttons/WhatsAppAction";
 import { StaffAddCustomer } from "@/features/customer/pages/StaffAddCustomer";
 import { Modal } from "@/components/overlays/Modal";
@@ -286,7 +288,7 @@ function UngroupedLeadListPage({ tab }: { tab: LeadTab }) {
   const meta = TAB_META[tab];
 
   return (
-    <div className={tab === "fresh" ? "leads-reference-page leads-fresh" : undefined}>
+    <div className={tab === "fresh" ? "leads-reference-page leads-fresh" : tab === "rejected" ? "crm-management crm-rejected" : undefined}>
     <TransferTools onTransferred={refreshAfterAction} toolbarTargetId={tab === "fresh" ? "fresh-transfer-toolbar" : undefined}>
     <div className="min-h-screen bg-background">
       {showBulk && <BulkUploadModal kind="leads" onClose={() => setShowBulk(false)} onImported={refreshAfterAction} />}
@@ -517,7 +519,7 @@ function UngroupedLeadListPage({ tab }: { tab: LeadTab }) {
                       {showAssignedColumns && <Td>{lead.assigned_at ? formatISTDate(lead.assigned_at) : "—"}</Td>}
                       {showRejectedColumns && <Td>{lead.rejected_by_name || "—"}</Td>}
                       {showRejectedColumns && <Td>{lead.rejected_at ? formatISTDate(lead.rejected_at) : "—"}</Td>}
-                      {showRejectedColumns && <Td className="max-w-xs truncate" title={lead.rejected_reason ?? undefined}>{lead.rejected_reason || "—"}</Td>}
+                      {showRejectedColumns && <Td><CompactText text={lead.rejected_reason || "—"} /></Td>}
                       {showNextFollowUp && (
                         <Td>
                           <NextFollowUp iso={lead.next_follow_up_date} />
@@ -565,7 +567,7 @@ function UngroupedLeadListPage({ tab }: { tab: LeadTab }) {
                               else to show. */}
                           {(tab === "fresh" || tab === "my") && <TransferRowAction entity={lead.is_lead_less ? "application" : "lead"} recordId={lead.id} code={lead.lead_code} />}
                           {canView && <ActionButton
-                            iconOnly={tab === "fresh"}
+                            iconOnly={tab === "fresh" || tab === "rejected"}
                             to={
                               tab === "document_collection" && lead.application_id
                                 ? `/applications/${lead.application_id}?from=document-collection`
@@ -594,7 +596,7 @@ function UngroupedLeadListPage({ tab }: { tab: LeadTab }) {
                           )}
                           {(tab === "fresh" || tab === "my") && <WhatsAppAction mobile={lead.mobile} />}
                           {del.enabled && !lead.is_lead_less && (
-                            <ActionButton iconOnly={tab === "fresh"} variant="delete" onClick={() => del.requestDelete(lead.id)} />
+                            <ActionButton iconOnly={tab === "fresh" || tab === "rejected"} variant="delete" onClick={() => del.requestDelete(lead.id)} />
                           )}
                         </div>
                       </Td>

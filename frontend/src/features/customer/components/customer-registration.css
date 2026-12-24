@@ -1,0 +1,13 @@
+.customer-auth.customer-registration { min-height:100dvh; padding:clamp(16px,4vw,48px); display:grid; place-items:center; background:radial-gradient(ellipse at 8% 8%,#fff0dd,transparent 40%),radial-gradient(ellipse at 95% 90%,#e2eaf5,transparent 45%),#f5f7fb; }
+.customer-registration .customer-auth-card { width:100%; max-width:480px; min-width:0; padding:clamp(22px,4vw,36px); border:1px solid #dce3ed; border-top:4px solid #ff7900; border-radius:22px; box-shadow:0 18px 60px #102b4a12; background:#fff; }
+.customer-registration .portal-brand { display:flex; align-items:center; gap:14px; padding-bottom:22px; margin-bottom:24px; border-bottom:1px solid #e5eaf1; color:#071e36; font-size:16px; font-weight:700; line-height:1.4; }
+.customer-registration .portal-brand img { width:88px; height:66px; object-fit:contain; flex-shrink:0; }
+.customer-registration .portal-brand small { display:block; margin-top:4px; font-size:12px; font-weight:500; color:#64748b; letter-spacing:.08em; text-transform:uppercase; }
+.customer-registration h1 { font-size:clamp(23px,4vw,28px); line-height:1.25; color:#071e36; font-weight:750; letter-spacing:-.6px; }
+.customer-registration input { min-height:46px; border:1px solid #cbd5e1; border-radius:10px; box-shadow:none; }
+.customer-registration input:focus { outline:2px solid #ff790050; outline-offset:2px; border-color:#f47716; }
+.customer-registration button[type=submit] { min-height:46px; border-radius:10px; background:#ff7900; font-weight:700; }
+.customer-registration a:focus-visible,.customer-registration button:focus-visible { outline:2px solid #f47716; outline-offset:3px; }
+.customer-registration .text-white\/70,.customer-registration .text-white\/80 { line-height:1.6; }
+.customer-registration .auth-error,.customer-registration .auth-field-error { overflow-wrap:anywhere; }
+@media(max-width:374px) { .customer-registration .portal-brand { gap:10px; font-size:14px; } .customer-registration .portal-brand img { width:68px; height:54px; } }

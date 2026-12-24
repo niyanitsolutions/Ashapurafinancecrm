@@ -47,7 +47,7 @@ export function RegisterPage() {
     setNow(Date.now()); setResendAt(Date.now() + result.resend_after * 1000);
     setExpiresAt(Date.now() + result.expires_in * 1000); reset();
   }
-  return <AuthPageLayout title={challenge ? "Verify your mobile number" : "Create Customer Account"} subtitle="Use your mobile number and a 4-digit login PIN">
+  return <AuthPageLayout registration title={challenge ? "Verify your mobile number" : "Create Customer Account"} subtitle="Create your secure account to manage your loan journey.">
     <ErrorBanner message={error} />
     {!challenge ? <form onSubmit={handleSubmit(values => act(() => send(values)))} noValidate>
       <FormField label="Mobile Number" inputMode="numeric" autoComplete="tel-national" maxLength={10} disabled={busy} error={errors.mobile?.message} {...register("mobile")} />

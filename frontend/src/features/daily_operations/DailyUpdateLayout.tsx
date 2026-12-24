@@ -1,3 +1,4 @@
+import "./management-ui.css";
 import { Button } from "@/components/buttons/Button";
 import { Navigate, Outlet, useLocation } from "react-router-dom";
 import { ModuleTabs } from "@/components/layout/ModuleTabs";
@@ -19,7 +20,7 @@ export function DailyUpdateLayout() {
   const permitted = pathname === "/daily-operations/transferred" || selected && tabs.some((tab) => tab.to === selected.to);
 
   return (
-    <section aria-label="Daily Update">
+    <section className="crm-daily-layout" aria-label="Daily Update">
       <ModuleTabs tabs={tabs} ariaLabel="Daily Update tabs" />
       {permitted ? <Outlet /> : <p role="alert" className="p-6">You do not have permission to access this Daily Update page.</p>}
     </section>
