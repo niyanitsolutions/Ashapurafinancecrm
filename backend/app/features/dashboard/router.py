@@ -23,6 +23,21 @@ router = APIRouter(prefix="/dashboard", tags=["dashboard"])
 ServiceDep = Annotated[DashboardService, Depends(get_dashboard_service)]
 
 
+@router.get("/overview")
+async def simplified_overview(
+    service: ServiceDep, current_user: CurrentUserDep,
+    date_range: Annotated[str, Query(alias="range")] = "this_month",
+    start_date: date | None = None, end_date: date | None = None,
+    product_category: str | None = None, source_id: str | None = None,
+    employee: str | None = None,
+) -> ApiResponse[dict[str, Any]]:
+    from app.features.dashboard.overview import overview
+
+    filters = resolve_dashboard_filters(date_range=date_range, start_date=start_date,
+        end_date=end_date, product_category=product_category, source_id=source_id)
+    return ApiResponse[dict[str, Any]].ok(await overview(service._db, current_user, filters, employee))
+
+
 @router.get("/analytics")
 async def get_analytics(
     service: ServiceDep, current_user: CurrentUserDep,
@@ -90,14 +105,14 @@ async def analytics_performance(
     product_category: str | None = None, source_id: str | None = None,
     employee: str | None = None,
     page: Annotated[int, Query(ge=1, le=10000)] = 1,
-    sort: str = "name", descending: bool = False,
+    sort: str = "name", descending: bool = False, compact: bool = False,
 ) -> ApiResponse[dict[str, Any]]:
     from app.features.dashboard.performance import employee_performance
 
     filters = resolve_dashboard_filters(date_range=date_range, start_date=start_date,
         end_date=end_date, product_category=product_category, source_id=source_id)
     return ApiResponse[dict[str, Any]].ok(await employee_performance(service._db,
-        current_user, filters, employee, page=page, sort=sort, descending=descending))
+        current_user, filters, employee, page=page, sort=sort, descending=descending, compact=compact))
 
 
 @router.get("/operations")

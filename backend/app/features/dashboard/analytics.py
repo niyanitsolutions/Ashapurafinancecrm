@@ -85,12 +85,13 @@ async def permitted_case_statuses(db, actor, module, statuses):
 class DailyReportDB:
     """Dashboard-only extension of an authorized count pipeline, fail closed on drift."""
 
-    def __init__(self, db, extra, financial=False, selection=None, workflow=None, filters=None):
+    def __init__(self, db, extra, financial=False, selection=None, workflow=None, filters=None, compact=False):
         self.db, self.extra, self.financial = db, extra, financial
         self.pipeline = None
         self.result = {}
         self.selection, self.workflow = selection, workflow
         self.filters = filters
+        self.compact = compact
 
     def __getitem__(self, name):
         return self if name == "daily_follow_ups" else self.db[name]
@@ -110,7 +111,7 @@ class DailyReportDB:
         branches = {
             "total": total,
             "statuses": [*grouped, {"$group": {"_id": "$status", "count": {"$sum": 1}}}],
-            "trend": [*grouped, *date_series(date_field, self.filters)],
+            **({"trend": [*grouped, *date_series(date_field, self.filters)]} if not self.compact else {}),
         }
         if not self.financial:
             from datetime import timedelta
@@ -122,7 +123,8 @@ class DailyReportDB:
             branches["overdue"] = [*grouped, {"$match": {"due_date": {"$lt": today, "$ne": None}, "status": {"$in": OPEN_STATUSES}}}, {"$count": "value"}]
             branches["upcoming"] = [*grouped, {"$match": {"due_date": {"$gte": today}, "status": {"$in": OPEN_STATUSES}}}, {"$count": "value"}]
             branches["due_today"] = [*grouped, {"$match": {"due_date": {"$gte": today, "$lt": today + timedelta(days=1)}, "status": {"$in": OPEN_STATUSES}}}, {"$count": "value"}]
-            branches["priorities"] = [*grouped, {"$match": {"due_date": {"$lt": today, "$ne": None}, "status": {"$in": OPEN_STATUSES}}}, {"$sort": {"due_date": 1, "_id": 1}}, {"$limit": 8}, {"$project": {"_id": 0, "id": {"$toString": "$_id"}, "name": "$customer_name", "due_date": 1, "status": 1}}]
+            if not self.compact:
+                branches["priorities"] = [*grouped, {"$match": {"due_date": {"$lt": today, "$ne": None}, "status": {"$in": OPEN_STATUSES}}}, {"$sort": {"due_date": 1, "_id": 1}}, {"$limit": 8}, {"$project": {"_id": 0, "id": {"$toString": "$_id"}, "name": "$customer_name", "due_date": 1, "status": 1}}]
         if self.financial:
             branches["money"] = [{"$group": {"_id": None,
                 "amount": {"$sum": "$disbursed_amount"}}}]
@@ -144,7 +146,7 @@ class DailyReportCursor:
         return rows
 
 
-async def daily_report(db, actor, filters, employee, selection=None):
+async def daily_report(db, actor, filters, employee, selection=None, compact=False):
     from app.features.daily_operations.service import DailyOperationsService
     from app.features.employee_transfers.views import listing
 
@@ -156,7 +158,7 @@ async def daily_report(db, actor, filters, employee, selection=None):
             extra["linked_application.product_category"] = filters.product_category
         if filters.source_id:
             extra["lead.source_id"] = filters.source_id
-        proxy = DailyReportDB(db, extra, financial=workflow == "disburse", selection=selection, workflow=workflow, filters=filters)
+        proxy = DailyReportDB(db, extra, financial=workflow == "disburse", selection=selection, workflow=workflow, filters=filters, compact=compact)
         await DailyOperationsService(proxy).list_records(
             "follow-ups", actor, employee=employee or "", workflow=workflow,
             customer_view=True, count_only=True,
@@ -201,13 +203,13 @@ async def daily_report(db, actor, filters, employee, selection=None):
     cards.append(metric("daily_transfer_pending", "Pending transfer actions", pending_transfers["total"], "pending transfers", "Existing pending active transfers by transfer creation date. Employee actions include incoming transfers only; acceptance still uses the existing follow-up Save workflow.", "/daily-operations/transferred"))
     cards.append(metric("daily_amount", "Daily disbursed amount", count(reports["disburse"].get("money", []), "amount"),
         "INR", "Actual saved Daily disbursement amount, by disbursement date. Not added to Loan Case disbursements.", "/daily-operations/follow-ups?workflow=disburse"))
-    return {"cards": cards, "statuses": normal["statuses"], "trend": normal["trend"], "priorities": normal["priorities"],
+    return {"cards": cards, "statuses": normal["statuses"], "trend": normal.get("trend", []), "priorities": normal.get("priorities", []),
         "notes": ["Daily has no canonical Completed status; no completion count is inferred.",
                   "Product/source filters count only exactly linked application/lead rows; standalone rows have no authoritative product/source.",
                   "Daily and Loan Case financial totals are separate reporting sources and must not be added."]}
 
 
-async def analytics(db, actor, filters, employee=None, *, drilldown=None, page=1, include_finance=True, partner=None, stage=None):
+async def analytics(db, actor, filters, employee=None, *, drilldown=None, page=1, include_finance=True, partner=None, stage=None, only_sections=None):
     if actor.role not in {OWNER, EMPLOYEE}:
         raise ForbiddenError("Staff access required.")
     if partner and (actor.role != OWNER or not ObjectId.is_valid(partner)):
@@ -239,7 +241,7 @@ async def analytics(db, actor, filters, employee=None, *, drilldown=None, page=1
 
     response = {"generated_at": utc_now(), "range": filters.date_range, "employee_id": employee,
         "sections": {}, "navigation_note": "Open module links use existing routes. Destination lists may show their own filters; dashboard filters are not silently forwarded to unsupported destinations."}
-    if (not drilldown or drilldown.startswith("leads_") or drilldown == "document_collection") and await permitted("leads", "leads"):
+    if (only_sections is None or "leads" in only_sections) and (not drilldown or drilldown.startswith("leads_") or drilldown == "document_collection") and await permitted("leads", "leads"):
         from app.features.leads.repository import ASSIGNED_SENTINEL, UNASSIGNED_SENTINEL
         from app.features.leads.service import LeadService
 
@@ -275,7 +277,7 @@ async def analytics(db, actor, filters, employee=None, *, drilldown=None, page=1
             "assigned_total": [{"$match": assigned_query}, {"$count": "value"}],
             "stages": [{"$group": {"_id": "$stage", "count": {"$sum": 1}}}],
             "sources": [{"$group": {"_id": "$source_id", "count": {"$sum": 1}}}, {"$sort": {"count": -1}}, {"$limit": 12}],
-            "trend": date_series("created_at", filters),
+            **({"trend": date_series("created_at", filters)} if only_sections is None else {}),
         })
         stage_counts = {row["_id"]: row["count"] for row in data["stages"]}
         source_ids = [ObjectId(row["_id"]) for row in data["sources"] if ObjectId.is_valid(row["_id"])]
@@ -290,7 +292,7 @@ async def analytics(db, actor, filters, employee=None, *, drilldown=None, page=1
         response["source_options"] = [{"id": str(row["_id"]), "label": row["name"]} for row in options]
         cards = [metric("leads_total", "Total leads", count(data["total"]), "leads",
                         "Non-deleted leads created in the selected period, using existing ownership and transfer placement.", None)]
-        if not drilldown and filters.date_range != "all_time":
+        if only_sections is None and not drilldown and filters.date_range != "all_time":
             try:
                 previous_start = filters.start - (filters.end - filters.start)
             except OverflowError:
@@ -316,8 +318,8 @@ async def analytics(db, actor, filters, employee=None, *, drilldown=None, page=1
             dc_filters.created_until = to_ist(filters.end - timedelta(microseconds=1)).date()
         dc = await read("applications", await pipeline(db, actor, dc_filters, decorate=drilldown == "document_collection"), {"total": [{"$group": {"_id": "$group_key", "name": {"$first": "$name"}, "customer_code": {"$first": "$customer.customer_code"}, "application_code": {"$first": "$application_code"}}}, {"$count": "value"}]})
         cards.append(metric("document_collection", "Document Collection", count(dc["total"]), "customer groups", "Exact existing grouped intake pipeline, creation-date filtered before grouping.", "/leads/document-collection"))
-        response["sections"]["leads"] = {"cards": cards, "stages": data["stages"], "sources": source_rows, "trend": data["trend"], "notes": ["Lead stages are overlapping business populations with customer-grouped intake. They are not a single additive funnel or conversion percentage.", "Lead sources show the 12 largest source groups, not an exhaustive total."]}
-    if (not drilldown or drilldown.startswith("applications_")) and await permitted("customer", "customers"):
+        response["sections"]["leads"] = {"cards": cards, "stages": data["stages"], "sources": source_rows, "trend": data.get("trend", []), "notes": ["Lead stages are overlapping business populations with customer-grouped intake. They are not a single additive funnel or conversion percentage.", "Lead sources show the 12 largest source groups, not an exhaustive total."]}
+    if (only_sections is None or "applications" in only_sections) and (not drilldown or drilldown.startswith("applications_")) and await permitted("customer", "customers"):
         query = await ApplicationRepository(db)._ownership_scope({"is_deleted": False, **({"assigned_to": employee} if employee else {}), **({"product_category": filters.product_category} if filters.product_category else {})})
         prefix = [{"$match": query}]
         prefix += application_source_stages(filters.source_id)
@@ -329,11 +331,11 @@ async def analytics(db, actor, filters, employee=None, *, drilldown=None, page=1
         response["sections"]["applications"] = {"cards": [
             metric("applications_" + key, label, count(data[key]), "applications", definition, None)
             for key, label, definition in (("created", "Applications created", "Application creation date; includes independent intentional applications."), ("draft", "Draft applications", "Current draft state, by application creation date."), ("submitted", "Applications submitted", "Current submitted state, by submitted_at, independent of creation date."))], "notes": ["Application counts are not customer counts. Approval belongs to the case workflow."]}
-    if (not drilldown or drilldown.startswith("daily_")) and await permitted("daily_operations", "follow-ups"):
-        response["sections"]["daily"] = await daily_report(db, actor, filters, employee, selection)
+    if (only_sections is None or "daily" in only_sections) and (not drilldown or drilldown.startswith("daily_")) and await permitted("daily_operations", "follow-ups"):
+        response["sections"]["daily"] = await daily_report(db, actor, filters, employee, selection, compact=only_sections is not None)
     from app.features.workflow_engine.constants import InsuranceStatus, LoanStatus
 
-    loan_statuses = await permitted_case_statuses(db, actor, "loan_management", LoanStatus.ALL) if (not drilldown or drilldown.startswith("loan_")) and filters.product_category != "insurance" else []
+    loan_statuses = await permitted_case_statuses(db, actor, "loan_management", LoanStatus.ALL) if (only_sections is None or "loans" in only_sections) and (not drilldown or drilldown.startswith("loan_")) and filters.product_category != "insurance" else []
     if loan_statuses:
         from app.features.loan_management.service import LoanCaseService
         from app.features.workflow_engine.repository import ApplicationWorkflowRepository
@@ -363,7 +365,7 @@ async def analytics(db, actor, filters, employee=None, *, drilldown=None, page=1
             *([f"{disbursed['missing']} disbursed cases need amount review; total and average are unavailable."] if disbursed["missing"] else [])]}
         response["sections"]["loans"]["cards"] = [card for card in response["sections"]["loans"]["cards"]
             if ("send_for_disbursement" if card["key"] == "loan_ready" else "rejected" if card["key"] == "loan_rejected" else "disbursed") in loan_statuses]
-    if (not drilldown or drilldown.startswith("invoices_")) and await permitted("invoices", "invoices"):
+    if (only_sections is None or "invoices" in only_sections) and (not drilldown or drilldown.startswith("invoices_")) and await permitted("invoices", "invoices"):
         from app.features.invoices.service import InvoiceService
 
         service = InvoiceService(db, None)
@@ -409,7 +411,7 @@ async def analytics(db, actor, filters, employee=None, *, drilldown=None, page=1
             ]
             response["sections"]["invoices"] = {"cards": cards, "statuses": [{"_id": row["_id"], "count": row["count"]} for row in data["statuses"]],
                 "notes": ["Invoice payment storage contains no partial payment amounts or payment ledger. Exact received/outstanding cash amounts are unavailable; invoice status must not be treated as payment-period receipts."]}
-    insurance_statuses = await permitted_case_statuses(db, actor, "insurance_management", InsuranceStatus.ALL) if (not drilldown or drilldown == "policies_issued") and filters.product_category != "loan" else []
+    insurance_statuses = await permitted_case_statuses(db, actor, "insurance_management", InsuranceStatus.ALL) if (only_sections is None or "insurance" in only_sections) and (not drilldown or drilldown == "policies_issued") and filters.product_category != "loan" else []
     if insurance_statuses:
         query = {"is_deleted": False, "case_type": "insurance", "current_status": {"$in": insurance_statuses}, **({"assigned_to": employee} if employee else {})}
         data = await read("application_workflows", [{"$match": query}, *case_source_stages(filters.source_id)], {
@@ -419,7 +421,7 @@ async def analytics(db, actor, filters, employee=None, *, drilldown=None, page=1
         response["sections"]["insurance"] = {"cards": [metric("policies_issued", "Policies issued", count(data["issued"]), "insurance cases", "Current policy-issued cases, by recorded policy issue date.", "/insurance-management/policy-issued")], "stages": data["stages"]}
         if "policy_issued" not in insurance_statuses:
             response["sections"]["insurance"]["cards"] = []
-    if actor.role == OWNER and (not drilldown or drilldown.startswith("partners_") or drilldown.startswith("partner_") and not drilldown.startswith("partner_confirmed_")):
+    if (only_sections is None or "partners" in only_sections) and actor.role == OWNER and (not drilldown or drilldown.startswith("partners_") or drilldown.startswith("partner_") and not drilldown.startswith("partner_confirmed_")):
         from app.features.referral_partner_management.reporting import referral_pipeline
 
         app_scope = await ApplicationRepository(db)._ownership_scope({"is_deleted": False, "partner_attribution.partner_id": {"$type": "string"}, **({"assigned_to": employee} if employee else {}), **({"product_category": filters.product_category} if filters.product_category else {}), **period(filters, "created_at")})
@@ -455,11 +457,11 @@ async def analytics(db, actor, filters, employee=None, *, drilldown=None, page=1
         else:
             profiles = {"kyc": []}
         response["sections"]["partners"] = {"cards": cards, "statuses": data["states"], "notes": ["Partner profiles are not employee-owned; network registration counts are shown only for All Employees without a product filter.", "Commission and payout period totals are unavailable in this overview. Use the existing Owner financial reports for balances and payment history."], "kyc": profiles["kyc"]}
-    if actor.role == OWNER and (not drilldown or drilldown == "employee_pending") and not (filters.product_category or filters.source_id):
+    if (only_sections is None or "employee_approvals" in only_sections) and actor.role == OWNER and (not drilldown or drilldown == "employee_pending") and not (filters.product_category or filters.source_id):
         pending = {"is_deleted": False, "onboarding.status": "pending_verification", **period(filters, "onboarding.submitted_at"), **({"_id": ObjectId(employee)} if employee else {})}
         profiles = await read("employees", [{"$match": pending}], {"pending": [{"$count": "value"}]})
         response["sections"]["employee_approvals"] = {"cards": [metric("employee_pending", "Employee profiles awaiting verification", count(profiles["pending"]), "employees", "Existing pending_verification onboarding state, by profile submitted_at. Owner only; this report does not change access or approval rules.", None)]}
-    if actor.role == OWNER and include_finance and (not drilldown or drilldown.startswith(("commission_", "partner_confirmed_"))):
+    if (only_sections is None or "commission" in only_sections) and actor.role == OWNER and include_finance and (not drilldown or drilldown.startswith(("commission_", "partner_confirmed_"))):
         from pymongo.errors import OperationFailure
 
         from app.features.dashboard.partner_finance import finance_overview

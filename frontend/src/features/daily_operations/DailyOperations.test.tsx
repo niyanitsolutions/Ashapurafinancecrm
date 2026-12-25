@@ -240,3 +240,13 @@ it("refetches the authoritative saved row before closing, preserving the active 
   expect(mocks.list).toHaveBeenLastCalledWith("follow-ups",expect.stringMatching(/page=2/),expect.any(AbortSignal));
   expect(mocks.list.mock.lastCall?.[1]).toContain("search=Visible");
 });
+
+it("consumes the dashboard employee ID and clears it when the employee name filter is edited",async()=>{
+ mocks.getLookups.mockResolvedValue({self_id:"owner",employees:[{id:"employee-id",name:"Selected Analyst"}],leads:[],cases:[]});
+ mount(<DailyOperationsPage area="follow-ups"/>,["/?employee=employee-id"]);
+ await waitFor(()=>expect(screen.getByLabelText("Employee name")).toHaveValue("Selected Analyst"));
+ expect(mocks.list.mock.lastCall?.[1]).toContain("employee=employee-id");
+ fireEvent.change(screen.getByLabelText("Employee name"),{target:{value:"Other Analyst"}});
+ await waitFor(()=>expect(mocks.list.mock.lastCall?.[1]).toContain("employee_name=Other+Analyst"));
+ expect(mocks.list.mock.lastCall?.[1]).not.toContain("employee=employee-id");
+});

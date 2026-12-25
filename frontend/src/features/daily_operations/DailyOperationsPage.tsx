@@ -31,7 +31,7 @@ import { RecordForm } from "./RecordForm";
 import { CustomerBulkAssignment } from "./CustomerBulkAssignment";
 import { EmployeeNameField } from "./EmployeeNameField";
 
-const FILTER_KEYS = ["month", "sort", "search", "status", "date_from", "date_to", "employee_name", "bank", "loan_type", "overdue", "old_days"];
+const FILTER_KEYS = ["employee", "month", "sort", "search", "status", "date_from", "date_to", "employee_name", "bank", "loan_type", "overdue", "old_days"];
 const columns: Record<Area, [string, string][]> = {
   "follow-ups": [["date", "DATE"], ["loan_type", "LOAN TYPE"], ["bank", "BANK / NBFCs"], ["customer_name", "CX NAME"], ["customer_number", "CX NUMBER"], ["remarks", "TODAY CASE STATUS"], ["employee_name", "EMPLOYEE NAME"], ["due_date", "NEXT FOLLOW-UP"], ["reeligible_date", "RE-ELIGIBLE DATE"]],
   progress: [["date", "DATE"], ["customer_name", "CX NAME"], ["customer_number", "CX NUMBER"], ["bank", "BANK / NBFC"], ["status", "TODAY CASE STAGE"], ["next_action", "WHAT'S NEXT?"], ["due_date", "NEXT FOLLOW-UP"], ["approved_amount", "APPROVED AMOUNT"], ["employee_name", "EMPLOYEE NAME"]],
@@ -99,6 +99,7 @@ export function DailyOperationsPage({ area, rejectedView = false }: { area: Area
   }, [area, allowed, linkedRecordId]);
   function filter(key: string, value: string) {
     const next = new URLSearchParams(pendingParams.current);
+    if (key === "employee_name") next.delete("employee");
     if (value) next.set(key, value); else next.delete(key);
     next.delete("page"); pendingParams.current = next; setSearchParams(next, { replace: true });
   }
@@ -155,7 +156,7 @@ export function DailyOperationsPage({ area, rejectedView = false }: { area: Area
       <div className="flex flex-wrap items-start gap-x-4 mb-2">
         {area === "sessions" && <div className="min-w-48 flex-1"><FormField label="Month" type="month" required value={filters.month ?? query.data?.month ?? ""} onChange={event => filter("month", event.target.value)} /></div>}
         {area !== "sessions" && <div className="min-w-52 flex-1">{filterField("search", "Search")}</div>}
-        <div className="min-w-48 flex-1"><EmployeeNameField label="Employee name" value={filters.employee_name ?? ""} options={lookup.data?.employees ?? []} onChange={name => filter("employee_name", name)} /></div>
+        <div className="min-w-48 flex-1"><EmployeeNameField label="Employee name" value={filters.employee_name ?? lookup.data?.employees.find(employee => employee.id === filters.employee)?.name ?? (filters.employee ? "Selected employee" : "")} options={lookup.data?.employees ?? []} onChange={name => filter("employee_name", name)} /></div>
         <details className="min-w-48 self-start mt-7"><summary className="cursor-pointer rounded-lg border border-border bg-card px-4 py-2.5 text-sm">More filters</summary><div className="mt-3 grid sm:grid-cols-2 lg:grid-cols-3 gap-x-4 rounded-lg border border-border bg-card p-4">
           {filterField("date_from", "From date", "date")}{filterField("date_to", "To date", "date")}
           {area === "progress" ? filterField("status", "Case stage") : area !== "sessions" && <SelectField label="Status" placeholder="All statuses" value={filters.status ?? ""} options={area === "issues" ? issueStatuses.map(value=>({value,label:pretty(value)})) : (statuses.data??[]).map(row=>({value:row.value,label:row.name+(row.is_active?"":" (archived)")}))} onChange={event => filter("status", event.target.value)} />}

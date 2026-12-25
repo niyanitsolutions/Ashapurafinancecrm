@@ -85,11 +85,20 @@ def owned_groups(fields, presentation=None):
         {"$unwind": "$rows"}, {"$replaceRoot": {"newRoot": "$rows"}}]
 
 
-async def employee_performance(db, actor, filters, employee=None, *, page=1, sort="name", descending=False):
+def pending_transfer_filter(value):
+    # The existing transfer reader now nests its status predicates under $and.
+    # A pending-actions subset must not be added to the active transferred stock.
+    if isinstance(value, dict):
+        return value.get("state.status") == "pending" or any(pending_transfer_filter(item) for item in value.values())
+    return isinstance(value, list) and any(pending_transfer_filter(item) for item in value)
+
+
+async def employee_performance(db, actor, filters, employee=None, *, page=1, sort="name", descending=False, compact=False):
     if sort not in {"name", "leads", "followups", "disbursed_cases", "disbursed_amount"}:
         raise ValidationError("Unsupported employee performance sort.")
     capture = PlanDB(db)
-    scope = await analytics(capture, actor, filters, employee, include_finance=False)
+    scope = await analytics(capture, actor, filters, employee, include_finance=False,
+        only_sections={"leads", "daily"} if compact else None)
     employee = scope["employee_id"]
     employee_query = {"is_deleted": False, **({"_id": ObjectId(employee)} if employee and ObjectId.is_valid(employee) else {})}
     if actor.role != OWNER and not ObjectId.is_valid(employee):
@@ -124,7 +133,7 @@ async def employee_performance(db, actor, filters, employee=None, *, page=1, sor
                 fields = {{"disburse": "daily_disburse"}.get(workflow, workflow): 1}
             tail = [*branches["total"][:-1], *grouped(fields)]
         elif collection == "employee_work_transfers":
-            if any(stage.get("$match", {}).get("state.status") == "pending" for stage in prefix):
+            if any(pending_transfer_filter(stage.get("$match", {})) for stage in prefix):
                 continue  # pending-action subset is already in the active total
             fields = {"transferred": 1}
             tail = [{"$group": {"_id": "$record_key", "assigned_to": {"$first": "$source.assigned_to"}}}, *grouped(fields)]
@@ -151,7 +160,7 @@ async def employee_performance(db, actor, filters, employee=None, *, page=1, sor
     result = (await db.employees.aggregate(plan, maxTimeMS=20000, allowDiskUse=True).to_list(1))[0]
     from app.features.dashboard.activity import recent_activities
 
-    events = await recent_activities(db, actor, filters, employee, capture.plans)
+    events = [] if compact else await recent_activities(db, actor, filters, employee, capture.plans)
     return {"items": [{"employee_id": row["_id"], "name": row["name"], **{key: row[key] for key in columns}} for row in result["items"]],
         "columns": [{"key": key, "label": LABELS[key]} for key in columns], "activities": events, "total": result["total"][0]["value"] if result["total"] else 0,
         "page": page, "page_size": 20, "note": "Existing employee profiles, including historical inactive employees, or the selected employee. Owner, unassigned and unresolved-ownership records remain in overall totals. Columns use their own documented business dates and module units; they must not be added across modules. Daily Completed is undefined."}

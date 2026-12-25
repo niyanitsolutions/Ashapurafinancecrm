@@ -23,6 +23,9 @@ export interface DashboardSection {
 export interface DashboardAnalytics {
   generated_at: string; range: string; employee_id: string | null;
   sections: Record<string, DashboardSection>; navigation_note: string;
+  periods?: {total:Record<string,DashboardSection>;today:Record<string,DashboardSection>};
+  period_bounds?: {start_date?:string;end_date?:string};
+  status_labels?: Record<string,string>;
   source_options?: { id: string; label: string }[];
 }
 export function dashboardParams(filters: DashboardFilters) {
@@ -36,6 +39,7 @@ export function dashboardParams(filters: DashboardFilters) {
   if (filters.sourceId) params.set("source_id", filters.sourceId);
   return params;
 }
+export const getOverview = (filters: DashboardFilters) => apiRequest<DashboardAnalytics>(`/dashboard/overview?${dashboardParams(filters)}`);
 export const getAnalytics = (filters: DashboardFilters) => apiRequest<DashboardAnalytics>(`/dashboard/analytics?${dashboardParams(filters)}`);
 export interface DashboardRecords {
   items: { id: string; reference: string; name?: string | null; status?: string | null; route: string | null }[];
@@ -53,8 +57,9 @@ export interface DashboardPerformance {
   columns: { key: string; label: string }[]; total: number; page: number; page_size: number; note: string;
   activities?: DashboardActivity[];
 }
-export const getDashboardPerformance = (filters: DashboardFilters, page: number, sort: string, descending: boolean) => {
+export const getDashboardPerformance = (filters: DashboardFilters, page: number, sort: string, descending: boolean, compact = false) => {
   const params = dashboardParams(filters);
+  if(compact) params.set("compact","true");
   params.set("page", String(page)); params.set("sort", sort); params.set("descending", String(descending));
   return apiRequest<DashboardPerformance>(`/dashboard/analytics/performance?${params}`);
 };
